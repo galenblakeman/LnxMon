@@ -13,6 +13,10 @@ public partial class MainWindow : Window
     private MonitorSample? _current;
     private long? _selectedMoment;
     private bool _updatingHistory;
+    private IncidentRecording? _openedIncident;
+    private string? _openedIncidentName;
+    private string? _historyNotice;
+    private DateTimeOffset _historyNoticeUntil;
     private StartupInventoryResult? _startupInventory;
     private bool _startupLoading;
     private LinuxServiceInventoryResult? _servicesInventory;
@@ -43,6 +47,10 @@ public partial class MainWindow : Window
         UsagePeriodBox.ItemsSource = new[] { "Session", "Today", "Last 7 days" };
         UsagePeriodBox.SelectedIndex = 0;
         UsagePeriodBox.SelectionChanged += (_, _) => ShowUsage();
+        IncidentMetricBox.ItemsSource = new[] { "CPU", "Memory", "Disk activity" };
+        IncidentMetricBox.SelectedIndex = 0;
+        SaveIncidentButton.Click += async (_, _) => await SaveIncidentAsync();
+        OpenIncidentButton.Click += async (_, _) => await OpenIncidentAsync();
         ExportButton.Click += async (_, _) => await ExportAsync();
         ReturnLiveButton.Click += (_, _) => ReturnToLive();
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
@@ -236,13 +244,21 @@ public partial class MainWindow : Window
 
     private void ShowHistory()
     {
-        if (_session is null || _selectedMoment is not null) return;
+        if (_session is null || _selectedMoment is not null || _openedIncident is not null) return;
         var samples = _session.History.Samples;
         HistoryChart.Samples = samples.TakeLast(120).ToArray();
         _updatingHistory = true;
         HistoryList.ItemsSource = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
         _updatingHistory = false;
-        HistoryStatusText.Text = $"{samples.Count} retained observations · select a moment to inspect its processes";
+        HistoryStatusText.Text = _historyNotice is { } notice && DateTimeOffset.UtcNow < _historyNoticeUntil
+            ? notice : $"{samples.Count} retained · select a moment";
+    }
+
+    private void ShowHistoryNotice(string message)
+    {
+        _historyNotice = message;
+        _historyNoticeUntil = DateTimeOffset.UtcNow.AddSeconds(8);
+        HistoryStatusText.Text = message;
     }
 
     private void SelectHistory()
@@ -250,8 +266,10 @@ public partial class MainWindow : Window
         if (_updatingHistory || HistoryList.SelectedItem is not HistoryRow row) return;
         _selectedMoment = row.Sample.MonotonicTimestamp;
         _current = row.Sample;
-        ProcessMomentText.Text = $"Retained processes at {row.Sample.Timestamp:HH:mm:ss}";
-        HistoryStatusText.Text = $"Inspecting {row.Sample.Timestamp:HH:mm:ss}; live recording continues";
+        ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {row.Sample.Timestamp:HH:mm:ss}";
+        HistoryStatusText.Text = _openedIncident is null
+            ? $"Inspecting {row.Sample.Timestamp:HH:mm:ss}; live recording continues"
+            : $"{_openedIncidentName} · {row.Sample.Timestamp:yyyy-MM-dd HH:mm:ss} · saved incident";
         ReturnLiveButton.IsEnabled = true;
         ShowProcesses();
         ShowConnections();
@@ -259,6 +277,8 @@ public partial class MainWindow : Window
 
     private void ReturnToLive()
     {
+        _openedIncident = null;
+        _openedIncidentName = null;
         _selectedMoment = null;
         _current = _session?.LatestFull;
         ProcessMomentText.Text = "Live processes";
@@ -268,9 +288,108 @@ public partial class MainWindow : Window
         ShowHistory();
     }
 
+    private CaptureMetric SelectedIncidentMetric() => IncidentMetricBox.SelectedIndex switch
+    {
+        1 => CaptureMetric.Memory,
+        2 => CaptureMetric.PrimaryDisk,
+        _ => CaptureMetric.Cpu
+    };
+
+    private async Task SaveIncidentAsync()
+    {
+        if (_session is null) return;
+        IncidentRecording recording;
+        try
+        {
+            if (_openedIncident is { } opened)
+            {
+                var selected = HistoryList.SelectedItem is HistoryRow row
+                    ? Array.FindIndex(opened.Observations, item => SampleKey.Of(item.Sample) == SampleKey.Of(row.Sample))
+                    : opened.SelectedIndex;
+                recording = opened with { SelectedIndex = selected, Metric = SelectedIncidentMetric() };
+            }
+            else recording = LinuxIncidentRecording.Capture(_session, _selectedMoment is null ? null : _current,
+                SelectedIncidentMetric());
+        }
+        catch (InvalidOperationException ex)
+        {
+            ShowHistoryNotice(ex.Message);
+            return;
+        }
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save LnxMon incident",
+            SuggestedFileName = $"LnxMon-Incident-{DateTime.Now:yyyyMMdd-HHmmss}.lnxincident",
+            DefaultExtension = "lnxincident",
+            FileTypeChoices = [new FilePickerFileType("LnxMon incident") { Patterns = ["*.lnxincident"] }]
+        });
+        if (file is null) return;
+        var path = file.TryGetLocalPath();
+        if (path is null) { ShowHistoryNotice("Choose a local file for the incident."); return; }
+        try
+        {
+            await Task.Run(() => recording.Save(path));
+            ShowHistoryNotice($"Saved {recording.Observations.Length} observations to {Path.GetFileName(path)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                   System.Text.Json.JsonException)
+        {
+            ShowHistoryNotice($"Incident save failed: {ex.Message}");
+        }
+    }
+
+    private async Task OpenIncidentAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open LnxMon incident",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("LnxMon incident") { Patterns = ["*.lnxincident"] }]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (path is null) return;
+        try
+        {
+            var recording = await Task.Run(() => IncidentRecording.Load(path));
+            if (recording.Observations.Length == 0)
+            {
+                ShowHistoryNotice("This incident has no observations.");
+                return;
+            }
+            _openedIncident = recording;
+            _openedIncidentName = Path.GetFileName(path);
+            IncidentMetricBox.SelectedIndex = recording.Metric switch
+            {
+                CaptureMetric.Memory => 1,
+                CaptureMetric.PrimaryDisk => 2,
+                _ => 0
+            };
+            var samples = recording.Observations.Select(o => o.Sample).ToArray();
+            var rows = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
+            HistoryChart.Samples = samples;
+            _updatingHistory = true;
+            HistoryList.ItemsSource = rows;
+            HistoryList.SelectedItem = rows[samples.Length - 1 - recording.SelectedIndex];
+            _updatingHistory = false;
+            SelectHistory();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                   System.Text.Json.JsonException or OverflowException)
+        {
+            ShowHistoryNotice($"Incident open failed: {ex.Message}");
+        }
+    }
+
     private void ShowConnections()
     {
         if (_session is null) return;
+        if (_openedIncident is not null)
+        {
+            ConnectionsStatusText.Text = "Connection endpoints are not stored in this incident";
+            ConnectionsList.ItemsSource = Array.Empty<string>();
+            return;
+        }
         var capture = _selectedMoment is null ? _session.Connections.Latest :
             _current is { } moment ? _session.Connections.Find(moment) : null;
         if (capture?.Connections is not { } frame)
@@ -427,7 +546,14 @@ public partial class MainWindow : Window
             3 => CsvExportKind.Connections,
             _ => CsvExportKind.ResourceHistory
         };
-        var samples = _session.History.Samples.ToArray();
+        if (_openedIncident is not null && kind is CsvExportKind.UsageTotals or CsvExportKind.Connections)
+        {
+            StatusText.Text = "This incident contains resource and process samples only; choose one of those CSV types.";
+            return;
+        }
+        var samples = _openedIncident is { } incident
+            ? incident.Observations.Select(observation => observation.Sample).ToArray()
+            : _session.History.Samples.ToArray();
         var connections = _session.Connections.Captures.ToArray();
         var apps = _session.Usage.Apps.ToArray();
         var since = _session.Usage.Since;
@@ -465,7 +591,10 @@ public partial class MainWindow : Window
             2 => ProcessSort.Io,
             _ => ProcessSort.Cpu
         };
-        var window = (_session?.History.Samples ?? []).Where(s => s.MonotonicTimestamp <= sample.MonotonicTimestamp)
+        IReadOnlyList<MonitorSample> history = _openedIncident is { } incident
+            ? incident.Observations.Select(o => o.Sample).ToArray() : _session?.History.Samples ?? [];
+        var window = history.Where(s => sample.MonotonicTimestamp > 0
+                ? s.MonotonicTimestamp <= sample.MonotonicTimestamp : s.Timestamp <= sample.Timestamp)
             .TakeLast(6).ToList();
         if (window.Count > 0 && window[^1].MonotonicTimestamp == sample.MonotonicTimestamp) window[^1] = sample;
         else window.Add(sample);
