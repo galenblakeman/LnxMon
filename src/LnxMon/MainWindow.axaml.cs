@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         InitializeTrends();
         InitializeAutomaticCapture();
+        InitializeDashboard();
         SortBox.ItemsSource = new[] { "CPU", "Memory", "Disk I/O", "Name" };
         SortBox.SelectedIndex = 0;
         ExportKindBox.ItemsSource = new[] { "Resources", "Processes", "Usage", "Connections" };
@@ -228,24 +229,10 @@ public partial class MainWindow : Window
             return;
         }
         if (_selectedMoment is null) _current = sample;
-        var resources = sample.Resources;
-        StatusText.Text = $"{sample.Timestamp:HH:mm:ss} · {sample.Processes.Count} processes" +
+        StatusText.Text = $"{sample.Timestamp.ToLocalTime():HH:mm:ss} · {sample.Processes.Count} processes" +
                           (_session.Error is { } error ? $" · partial: {error}" :
                               sample.IsGap ? " · waiting for a complete interval" : "");
-        CpuText.Text = Percent(sample.TotalCpuPercent);
-        CpuBar.Value = sample.TotalCpuPercent ?? 0;
-        var memoryPercent = resources.MemoryPercent;
-        MemoryText.Text = memoryPercent is null ? "—" : $"{memoryPercent:0}% · {Size(resources.UsedMemoryBytes)}";
-        MemoryBar.Value = memoryPercent ?? 0;
-        DiskText.Text = Percent(resources.DiskActivePercent);
-        DiskBar.Value = resources.DiskActivePercent ?? 0;
-        NetworkText.Text = resources.NetworkName.Length == 0 ? "—" :
-            $"{resources.NetworkName}  ↓ {Rate(resources.ReceiveBytesPerSecond)}  ↑ {Rate(resources.SendBytesPerSecond)}";
-        DiskRateText.Text = resources.DiskName.Length == 0 ? "—" :
-            $"{resources.DiskName}  read {Rate(resources.DiskReadBytesPerSecond)}  write {Rate(resources.DiskWriteBytesPerSecond)}";
-        SecondaryDiskRateText.Text = resources.SecondaryDiskName.Length == 0 ? "Disk 2 —" :
-            $"{resources.SecondaryDiskName}  read {Rate(resources.SecondaryDiskReadBytesPerSecond)}  " +
-            $"write {Rate(resources.SecondaryDiskWriteBytesPerSecond)}  active {Percent(resources.SecondaryDiskActivePercent)}";
+        if (_selectedMoment is null) ShowDashboardSample(sample);
         ShowProcesses();
         ShowConnections();
         ShowHistory();
@@ -299,7 +286,7 @@ public partial class MainWindow : Window
     {
         if (_session is null || _selectedMoment is not null || _openedIncident is not null) return;
         var samples = _session.History.Samples;
-        HistoryChart.Samples = samples.TakeLast(120).ToArray();
+        HistoryChart.Samples = samples.ToArray();
         _updatingHistory = true;
         HistoryList.ItemsSource = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
         _updatingHistory = false;
@@ -318,11 +305,13 @@ public partial class MainWindow : Window
     {
         if (_updatingHistory || HistoryList.SelectedItem is not HistoryRow row) return;
         _selectedMoment = row.Sample.MonotonicTimestamp;
+        HistoryChart.Selected = row.Sample;
         _current = row.Sample;
-        ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {row.Sample.Timestamp:HH:mm:ss}";
+        ShowDashboardSample(row.Sample);
+        ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}";
         HistoryStatusText.Text = _openedIncident is null
-            ? $"Inspecting {row.Sample.Timestamp:HH:mm:ss}; live recording continues"
-            : $"{_openedIncidentName} · {row.Sample.Timestamp:yyyy-MM-dd HH:mm:ss} · saved incident";
+            ? $"Inspecting {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}; live recording continues"
+            : $"{_openedIncidentName} · {row.Sample.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss} · saved incident";
         ReturnLiveButton.IsEnabled = true;
         ShowProcesses();
         ShowConnections();
@@ -333,7 +322,9 @@ public partial class MainWindow : Window
         _openedIncident = null;
         _openedIncidentName = null;
         _selectedMoment = null;
+        HistoryChart.Selected = null;
         _current = _session?.LatestFull;
+        if (_current is { } live) ShowDashboardSample(live);
         ProcessMomentText.Text = "Live processes";
         ReturnLiveButton.IsEnabled = false;
         ShowProcesses();
@@ -743,7 +734,7 @@ public partial class MainWindow : Window
     private sealed record HistoryRow(MonitorSample Sample)
     {
         public override string ToString() =>
-            $"{Sample.Timestamp:HH:mm:ss}  CPU {Percent(Sample.TotalCpuPercent),6}  " +
+            $"{Sample.Timestamp.ToLocalTime():HH:mm:ss}  CPU {Percent(Sample.TotalCpuPercent),6}  " +
             $"RAM {Size(Sample.Resources.UsedMemoryBytes),10}  " +
             $"Disk {Percent(Sample.Resources.DiskActivePercent),6}  " +
             $"Network ↓ {Rate(Sample.Resources.ReceiveBytesPerSecond),10}";

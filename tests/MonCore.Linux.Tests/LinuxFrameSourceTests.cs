@@ -105,6 +105,8 @@ public sealed class LinuxFrameSourceTests
             Assert.That(first.Processes.Single().ObservedCpuPercent, Is.Null);
             Assert.That(first.Resources.UsedMemoryBytes, Is.EqualTo(512UL * 1024));
             Assert.That(first.Resources.DiskReadBytesPerSecond, Is.Null);
+            Assert.That(first.Resources.DiskResponseSeconds, Is.Null);
+            Assert.That(first.Resources.LinkBitsPerSecond, Is.EqualTo(1_000_000_000));
         });
 
         fixture.Write(cpuUser: 130, cpuIdle: 970, processCpu: 60, processStart: 200,
@@ -121,6 +123,8 @@ public sealed class LinuxFrameSourceTests
             Assert.That(process.Name, Is.EqualTo("worker) special"));
             Assert.That(process.WorkingSetBytes, Is.EqualTo((ulong)Environment.SystemPageSize * 3));
             Assert.That(second.Resources.DiskReadBytesPerSecond, Is.GreaterThan(0));
+            Assert.That(second.Resources.DiskResponseSeconds, Is.EqualTo(0.003).Within(0.000001));
+            Assert.That(second.Resources.DiskQueueLength, Is.GreaterThan(0));
             Assert.That(second.Resources.ReceiveBytesPerSecond, Is.GreaterThan(0));
         });
     }
@@ -203,6 +207,18 @@ public sealed class LinuxFrameSourceTests
         Assert.That(duplicated.SecondaryDiskName, Is.Empty);
     }
 
+    [Test]
+    public void MountCapacityUsesWholeFilesystemMountsAndDecodesMountInfoPaths()
+    {
+        var volume = LinuxDiskCapacity.ParseMount(@"11 10 8:1 / /data\040disk rw - ext4 /dev/sda1 rw");
+        Assert.Multiple(() =>
+        {
+            Assert.That(volume?.DeviceNumber, Is.EqualTo("8:1"));
+            Assert.That(volume?.Path, Is.EqualTo("/data disk"));
+            Assert.That(LinuxDiskCapacity.ParseMount("11 10 8:1 /nested /data rw - ext4 /dev/sda1 rw"), Is.Null);
+        });
+    }
+
     private sealed class ProcFixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "LnxMon-tests-" + Guid.NewGuid().ToString("N"));
@@ -214,6 +230,8 @@ public sealed class LinuxFrameSourceTests
             Directory.CreateDirectory(Path.Combine(Proc, "net"));
             Directory.CreateDirectory(Path.Combine(Proc, "42"));
             Directory.CreateDirectory(Path.Combine(Sys, "block", "sda"));
+            var network = Directory.CreateDirectory(Path.Combine(Sys, "class", "net", "eth0"));
+            File.WriteAllText(Path.Combine(network.FullName, "speed"), "1000\n");
         }
 
         public LinuxFrameSource CreateSource() => new(Proc, Sys, 100);
@@ -242,7 +260,7 @@ public sealed class LinuxFrameSourceTests
             File.WriteAllText(Path.Combine(Proc, "meminfo"),
                 "MemTotal: 1024 kB\nMemAvailable: 512 kB\nCached: 128 kB\n");
             File.WriteAllText(Path.Combine(Proc, "diskstats"),
-                $"8 0 sda 1 0 {diskReadSectors} 0 0 0 10 0 0 10 0 0 0 0\n");
+                $"8 0 sda {diskReadSectors} 0 {diskReadSectors} {diskReadSectors * 3} 0 0 10 0 0 10 {diskReadSectors * 4} 0 0 0\n");
             File.WriteAllText(Path.Combine(Proc, "net", "dev"),
                 $"Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\neth0: {networkReceived} 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\n");
             var fields = Enumerable.Repeat("0", 22).ToArray();

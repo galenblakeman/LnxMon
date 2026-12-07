@@ -2,13 +2,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LnxMon"
         x:Class="LnxMon.MainWindow"
-        Title="LnxMon" Width="900" Height="680" MinWidth="640" MinHeight="460">
+        Title="LnxMon" Width="900" Height="730" MinWidth="640" MinHeight="510">
   <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="10">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
       <StackPanel Spacing="3">
         <TextBlock Text="LnxMon" FontSize="26" FontWeight="SemiBold" />
         <TextBlock x:Name="StatusText" Text="Waiting for Linux measurements" Opacity="0.7" />
       </StackPanel>
+      <CheckBox x:Name="CompactBox" Grid.Column="3" Content="Compact" VerticalAlignment="Center" />
       <ComboBox x:Name="ExportKindBox" Grid.Column="1" MinWidth="130" VerticalAlignment="Center" />
       <Button x:Name="ExportButton" Grid.Column="2" Content="Export CSV…" VerticalAlignment="Center" />
     </Grid>
@@ -39,14 +40,17 @@
       <StackPanel Grid.Column="0" Spacing="2">
         <TextBlock Text="Network" FontWeight="SemiBold" />
         <TextBlock x:Name="NetworkText" Text="—" />
+        <ToggleButton x:Name="ProcessorDetailsButton" Content="Logical CPUs" HorizontalAlignment="Left" />
+        <TextBlock x:Name="ProcessorDetailsText" TextWrapping="Wrap" IsVisible="False" />
+        <TextBlock x:Name="DashboardMomentText" IsVisible="False" />
       </StackPanel>
       <StackPanel Grid.Column="1" Spacing="2">
         <TextBlock Text="Disk I/O" FontWeight="SemiBold" />
-        <TextBlock x:Name="DiskRateText" Text="—" />
-        <TextBlock x:Name="SecondaryDiskRateText" Text="—" />
+        <TextBlock x:Name="DiskRateText" Text="—" TextWrapping="Wrap" />
+        <TextBlock x:Name="SecondaryDiskRateText" Text="—" TextWrapping="Wrap" />
       </StackPanel>
     </Grid>
-    <Grid Grid.Row="3" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
+    <Grid x:Name="DeviceControls" Grid.Row="3" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
       <StackPanel Spacing="2">
         <TextBlock Text="Disk 1" />
         <ComboBox x:Name="PrimaryDiskBox" MinWidth="100" />
@@ -122,20 +126,27 @@
             <Button x:Name="ReturnLiveButton" Grid.Column="4" Content="Return to live" IsEnabled="False" />
           </Grid>
           <StackPanel Grid.Row="1" Spacing="4">
-            <Expander Header="Automatic capture">
-              <StackPanel Spacing="4">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <ComboBox x:Name="AutomaticMetricBox" AutomationProperties.Name="Capture metric" />
-                  <TextBox x:Name="AutomaticThresholdBox" Width="70" PlaceholderText="Threshold" AutomationProperties.Name="Capture threshold" />
-                  <TextBox x:Name="AutomaticHoldBox" Width="62" PlaceholderText="Samples" AutomationProperties.Name="Consecutive samples" />
-                  <Button x:Name="AutomaticToggleButton" Content="Enable" />
-                  <Button x:Name="OpenLatestCaptureButton" Content="Open latest" />
-                </StackPanel>
-                <TextBlock x:Name="AutomaticStatusText" Text="Threshold in percent or Mbps · consecutive one-second samples" TextWrapping="Wrap" />
-              </StackPanel>
-            </Expander>
-            <TextBlock Text="CPU · blue    Memory · teal    Disk activity · orange" Opacity="0.7" />
-            <local:ResourceHistoryChart x:Name="HistoryChart" Height="110" />
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <ComboBox x:Name="HistoryModeBox" AutomationProperties.Name="History chart metric" />
+              <TextBlock x:Name="HistoryLegend" Grid.Column="1" Opacity="0.7" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <Button Grid.Column="2" Content="Automatic capture">
+                <Button.Flyout>
+                  <Flyout>
+                    <StackPanel Spacing="4">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ComboBox x:Name="AutomaticMetricBox" AutomationProperties.Name="Capture metric" />
+                        <TextBox x:Name="AutomaticThresholdBox" Width="70" PlaceholderText="Threshold" AutomationProperties.Name="Capture threshold" />
+                        <TextBox x:Name="AutomaticHoldBox" Width="62" PlaceholderText="Samples" AutomationProperties.Name="Consecutive samples" />
+                        <Button x:Name="AutomaticToggleButton" Content="Enable" />
+                        <Button x:Name="OpenLatestCaptureButton" Content="Open latest" />
+                      </StackPanel>
+                      <TextBlock x:Name="AutomaticStatusText" Text="Threshold in percent or Mbps · consecutive one-second samples" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+            </Grid>
+            <local:ResourceHistoryChart x:Name="HistoryChart" Height="88" />
           </StackPanel>
           <ListBox x:Name="HistoryList" Grid.Row="2" FontFamily="monospace" />
         </Grid>
@@ -166,7 +177,7 @@
         </Grid>
       </TabItem>
     </TabControl>
-    <TextBlock Grid.Row="5" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
+    <TextBlock x:Name="DashboardFooter" Grid.Row="5" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
                TextWrapping="Wrap" Opacity="0.7" />
   </Grid>
 </Window>

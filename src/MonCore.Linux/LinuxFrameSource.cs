@@ -10,6 +10,7 @@ public sealed class LinuxFrameSource : IFrameSource
 {
     private const int ClockTicksPerSecondSelector = 2; // Linux _SC_CLK_TCK.
     private readonly LinuxProcReader _reader;
+    private readonly LinuxDiskCapacity _diskCapacity;
     private RawFrame? _previous;
     private bool _disposed;
 
@@ -26,6 +27,7 @@ public sealed class LinuxFrameSource : IFrameSource
         ArgumentException.ThrowIfNullOrWhiteSpace(sysRoot);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(clockTicksPerSecond);
         _reader = new LinuxProcReader(procRoot, sysRoot, clockTicksPerSecond);
+        _diskCapacity = new LinuxDiskCapacity(procRoot, sysRoot);
     }
 
     public CollectorCapabilities Capabilities { get; } = new(
@@ -87,6 +89,7 @@ public sealed class LinuxFrameSource : IFrameSource
         var disk = Rate(current.Disk, previous?.Disk, elapsed);
         var secondaryDisk = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
         var network = Rate(current.Network, previous?.Network, elapsed);
+        var capacity = _diskCapacity.Read(current.Disk?.Id, current.SecondaryDisk?.Id);
         var resources = new ResourceSample
         {
             TotalMemoryBytes = current.MemoryTotalBytes,
@@ -100,13 +103,22 @@ public sealed class LinuxFrameSource : IFrameSource
             DiskWriteBytesPerSecond = disk?.Write,
             DiskBytesPerSecond = disk is null ? null : disk.Value.Read + disk.Value.Write,
             DiskActivePercent = disk?.Utilization,
+            DiskResponseSeconds = disk?.ResponseSeconds,
+            DiskQueueLength = disk?.QueueLength,
+            DiskFreeBytes = capacity.Primary?.Available,
+            DiskTotalBytes = capacity.Primary?.Total,
             SecondaryDiskName = current.SecondaryDisk?.Id ?? "",
             SecondaryDiskReadBytesPerSecond = secondaryDisk?.Read,
             SecondaryDiskWriteBytesPerSecond = secondaryDisk?.Write,
             SecondaryDiskBytesPerSecond = secondaryDisk is null ? null : secondaryDisk.Value.Read + secondaryDisk.Value.Write,
             SecondaryDiskActivePercent = secondaryDisk?.Utilization,
+            SecondaryDiskResponseSeconds = secondaryDisk?.ResponseSeconds,
+            SecondaryDiskQueueLength = secondaryDisk?.QueueLength,
+            SecondaryDiskFreeBytes = capacity.Secondary?.Available,
+            SecondaryDiskTotalBytes = capacity.Secondary?.Total,
             NetworkName = current.Network?.Id ?? "",
             NetworkId = current.Network?.Id ?? "",
+            LinkBitsPerSecond = current.Network?.LinkBitsPerSecond,
             ReceiveBytesPerSecond = network?.Read,
             SendBytesPerSecond = network?.Write
         };
@@ -139,8 +151,15 @@ public sealed class LinuxFrameSource : IFrameSource
         double? active = current.ActiveMilliseconds is { } now && previous.ActiveMilliseconds is { } before
             ? Difference(now, before) is { } delta ? Math.Clamp(delta / (seconds * 10d), 0, 100) : null
             : null;
-        return new Rates(read.Value / seconds, write.Value / seconds, active);
+        var operations = CounterDelta(current.Operations, previous.Operations);
+        var response = CounterDelta(current.ResponseMilliseconds, previous.ResponseMilliseconds);
+        var queued = CounterDelta(current.WeightedMilliseconds, previous.WeightedMilliseconds);
+        return new Rates(read.Value / seconds, write.Value / seconds, active,
+            operations is > 0 ? response / (operations.Value * 1000d) : null, queued / (seconds * 1000d));
     }
+
+    private static ulong? CounterDelta(ulong? current, ulong? previous) =>
+        current is { } now && previous is { } before ? Difference(now, before) : null;
 
     private static long ReadClockTicksPerSecond()
     {
@@ -153,11 +172,17 @@ public sealed class LinuxFrameSource : IFrameSource
     [DllImport("libc", EntryPoint = "sysconf")]
     private static extern nint Sysconf(int name);
 
-    private readonly record struct Rates(double Read, double Write, double? Utilization);
+    private readonly record struct Rates(double Read, double Write, double? Utilization, double? ResponseSeconds, double? QueueLength);
 }
 
 internal sealed record RawCpu(ulong Total, ulong Idle);
-internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? ActiveMilliseconds = null);
+internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? ActiveMilliseconds = null)
+{
+    public ulong? Operations { get; init; }
+    public ulong? ResponseMilliseconds { get; init; }
+    public ulong? WeightedMilliseconds { get; init; }
+    public long? LinkBitsPerSecond { get; init; }
+}
 internal sealed record RawProcess(int Pid, int ParentPid, string Name, long StartMicroseconds,
     ulong CpuTicks, ulong? ResidentBytes, long? ThreadCount, ulong? IoBytes, string ExecutablePath);
 internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestamp, RawCpu Cpu,
@@ -282,7 +307,12 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
                 if (!ulong.TryParse(fields[5], CultureInfo.InvariantCulture, out var read) ||
                     !ulong.TryParse(fields[9], CultureInfo.InvariantCulture, out var write) ||
                     !ulong.TryParse(fields[12], CultureInfo.InvariantCulture, out var active)) continue;
-                return new RawCounter(id, read * 512, write * 512, active);
+                return new RawCounter(id, read * 512, write * 512, active)
+                {
+                    Operations = Sum(fields[3], fields[7]),
+                    ResponseMilliseconds = Sum(fields[6], fields[10]),
+                    WeightedMilliseconds = fields.Length > 13 ? Counter(fields[13]) : null
+                };
             }
         }
         catch (IOException) { }
@@ -303,13 +333,31 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
                 var fields = line[(colon + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (fields.Length < 9 || !ulong.TryParse(fields[0], CultureInfo.InvariantCulture, out var received) ||
                     !ulong.TryParse(fields[8], CultureInfo.InvariantCulture, out var sent)) continue;
-                return new RawCounter(id, received, sent);
+                return new RawCounter(id, received, sent) { LinkBitsPerSecond = ReadLinkSpeed(id) };
             }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return null;
     }
+
+    private long? ReadLinkSpeed(string id)
+    {
+        try
+        {
+            var speed = File.ReadAllText(Path.Combine(sysRoot, "class", "net", id, "speed"));
+            return long.TryParse(speed, CultureInfo.InvariantCulture, out var mbps) &&
+                mbps is > 0 and <= long.MaxValue / 1_000_000 ? mbps * 1_000_000 : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static ulong? Counter(string field) =>
+        ulong.TryParse(field, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    private static ulong? Sum(string left, string right) =>
+        Counter(left) is { } first && Counter(right) is { } second && first <= ulong.MaxValue - second
+            ? first + second : null;
 
     private static RawCpu ParseCpu(string line)
     {

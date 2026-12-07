@@ -11,6 +11,8 @@ public partial class MainWindow
         ("CPU %", ResourceTrendMetric.Cpu), ("Memory %", ResourceTrendMetric.MemoryPercent),
         ("Disk 1 activity %", ResourceTrendMetric.PrimaryDiskActive),
         ("Disk 2 activity %", ResourceTrendMetric.SecondaryDiskActive),
+        ("Disk 1 latency ms", ResourceTrendMetric.PrimaryDiskLatency),
+        ("Disk 2 latency ms", ResourceTrendMetric.SecondaryDiskLatency),
         ("Disk 1 read B/s", ResourceTrendMetric.PrimaryDiskRead),
         ("Disk 1 write B/s", ResourceTrendMetric.PrimaryDiskWrite),
         ("Disk 2 read B/s", ResourceTrendMetric.SecondaryDiskRead),

@@ -5,8 +5,8 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 | Area | Current status | Next work |
 | --- | --- | --- |
 | Portable core | MonCore 6.0.2-macos.1 pinned locally with package locks; MonitorSession owns sampling and retention | Reconcile a Linux-neutral upstream package after MacMon's current-core validation |
-| Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O | Filesystem capacity, link speed, native sensor and GPU capability review |
-| Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, session pins and selected details, searchable Connections, systemd Services and XDG Startup, three-series recent History timeline and moment selection, session/today/last-seven-days Usage and CSV export | Full chart modes, compact view, persistent pins, settings, accessibility and localization |
+| Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O, mounted filesystem capacity, disk latency and link speed | Native sensor and GPU capability review |
+| Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, session pins and selected details, searchable Connections, systemd Services and XDG Startup, full retained History chart with resource modes and a moment marker, a compact dashboard and historical gauges, session/today/last-seven-days Usage and CSV export | Persistent pins, settings, broader accessibility and localization |
 | Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints with partial-coverage reporting, system and user systemd service inventory, pending jobs, start/stop/restart requests and XDG desktop autostart inventory | Other startup mechanisms and per-app traffic capability review |
 | Investigation | Ten-minute bounded in-memory observations, portable saved incident open/save with selected-moment process inspection, 35-day persisted Usage totals, same-boot live-history checkpoints, seven-day resource trends, opt-in ICMP probes and automatic captures | More rule scopes and native edge-case checks |
 | Other hosts | None | Standalone CLI and MCP hosts using the shared headless libraries |
@@ -29,3 +29,6 @@ History can enable one automatic capture rule for CPU, memory, either selected d
 
 
 In native X11, Services listed 270 system service units and 110 current-user units. A disposable current-user service showed its pending start in Jobs and its activating state in Services. Stop showed an accepted request, and systemd then reported the unit inactive and its queue empty. Start and Restart through the desktop, authorization failures and non-systemd host behavior remain unverified natively.
+
+
+The native dashboard displayed eight logical CPU readings, `eth0` at 10,000 Mbps, and `sda` with 17.6 GiB available of 38.6 GiB and a measured 0.57 ms read/write interval average during activity. Compact view hid the tabs and device controls and resized the window. In History, switching to Network rendered both directions, and selecting a retained observation froze the dashboard readings at that observation while the live status clock continued. Capacity for mapped devices, filesystem edge cases, and physical disk/link accuracy still need native hardware checks.
