@@ -34,6 +34,9 @@ public partial class MainWindow : Window
     private Task _usageSaveTask = Task.CompletedTask;
     private DateTimeOffset _lastUsageSave = DateTimeOffset.UtcNow;
     private string? _usageArchiveError;
+    private LinuxLiveHistoryStore? _liveHistoryStore;
+    private Task _historySaveTask = Task.CompletedTask;
+    private long _lastHistorySave = Environment.TickCount64;
     private bool _usageClosing;
     private bool _closingAfterUsageSave;
 
@@ -78,18 +81,20 @@ public partial class MainWindow : Window
             RefreshDevices();
             if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
             if (_stopping.IsCancellationRequested) return;
-            StartMonitoring();
+            var recovered = OperatingSystem.IsLinux() ? await LoadLiveHistoryAsync() : [];
+            if (_stopping.IsCancellationRequested) return;
+            StartMonitoring(recovered);
             await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
         };
         Closing += async (_, e) =>
         {
-            if (_closingAfterUsageSave || _usageArchive is null) return;
+            if (_closingAfterUsageSave || _session is null) return;
             e.Cancel = true;
             if (_usageClosing) return;
             _usageClosing = true;
             _stopping.Cancel();
             _session?.Close();
-            await SaveUsageArchiveAsync();
+            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync());
             _closingAfterUsageSave = true;
             Close();
         };
@@ -101,7 +106,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private void StartMonitoring()
+    private void StartMonitoring(IReadOnlyList<MonitorSample> recovered)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -116,9 +121,55 @@ public partial class MainWindow : Window
                 NetworkInterfaceId: Volatile.Read(ref _networkInterfaceId)),
             action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
             retainUsageHistory: true, retainConnectionProcessSamples: false);
+        foreach (var sample in recovered) _session.Record(sample);
+        ShowHistory();
         _session.Recorded += ShowLatest;
         _session.LiveSampleRecorded += RecordUsage;
+        _session.LiveSampleRecorded += CheckpointLiveHistory;
         _ = _session.Run(_stopping.Token);
+    }
+
+    private async Task<MonitorSample[]> LoadLiveHistoryAsync()
+    {
+        _liveHistoryStore = new LinuxLiveHistoryStore();
+        try
+        {
+            return await _liveHistoryStore.LoadAsync();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                   System.Text.Json.JsonException or OverflowException or ArgumentException)
+        {
+            ShowHistoryNotice($"Live history could not be recovered: {ex.Message}");
+            return [];
+        }
+    }
+
+    private void CheckpointLiveHistory(MonitorSample sample)
+    {
+        if (Environment.TickCount64 - _lastHistorySave < 30_000 || !_historySaveTask.IsCompleted) return;
+        _lastHistorySave = Environment.TickCount64;
+        _ = SaveLiveHistoryAsync();
+    }
+
+    private async Task SaveLiveHistoryAsync()
+    {
+        if (_session is null || _liveHistoryStore is null || !_session.HasLiveSample) return;
+        var recording = LinuxIncidentRecording.Capture(_session, null, CaptureMetric.Cpu);
+        await _historySaveTask;
+        _historySaveTask = WriteLiveHistoryAsync(_liveHistoryStore, recording);
+        await _historySaveTask;
+    }
+
+    private async Task WriteLiveHistoryAsync(LinuxLiveHistoryStore store, IncidentRecording recording)
+    {
+        try
+        {
+            await store.SaveAsync(recording);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            ShowHistoryNotice($"Live history could not be saved: {ex.Message}");
+        }
     }
 
     private async Task LoadUsageArchiveAsync()

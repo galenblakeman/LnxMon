@@ -43,6 +43,44 @@ public sealed class LinuxIncidentRecordingTests
         }
     }
 
+    [Test]
+    public async Task CheckpointRebasesHistoryWithoutCountingRecoveredIntervalsAsLiveUsage()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lnxmon-history-{Guid.NewGuid():N}.lnxincident");
+        try
+        {
+            var session = new MonitorSession(() => throw new InvalidOperationException(),
+                () => new SamplingOptions(), action => action(), identityPolicy: ProcessIdentityPolicy.ExactPaths);
+            var now = DateTimeOffset.UtcNow;
+            var first = Sample(1, 42, 100) with { Timestamp = now.AddSeconds(-3) };
+            var second = Sample(2, 42, 200) with { Timestamp = now.AddSeconds(-2) };
+            session.Record(first, first);
+            session.Record(second, second);
+            var store = new LinuxLiveHistoryStore(path);
+            await store.SaveAsync(LinuxIncidentRecording.Capture(session, null, CaptureMetric.Cpu));
+
+            var recovered = await store.LoadAsync();
+            var restarted = new MonitorSession(() => throw new InvalidOperationException(),
+                () => new SamplingOptions(), action => action(), identityPolicy: ProcessIdentityPolicy.ExactPaths);
+            foreach (var sample in recovered) restarted.Record(sample);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(recovered.Length, Is.EqualTo(2));
+                Assert.That(recovered[1].MonotonicTimestamp - recovered[0].MonotonicTimestamp,
+                    Is.EqualTo(Stopwatch.Frequency));
+                Assert.That(recovered[1].MonotonicTimestamp, Is.LessThan(Stopwatch.GetTimestamp()));
+                Assert.That(recovered[1].Processes.Single().Identity, Is.EqualTo(second.Processes.Single().Identity));
+                Assert.That(restarted.Usage.MachineBusyTicks, Is.Zero);
+                Assert.That(restarted.HasLiveSample, Is.False);
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static MonitorSample Sample(int seconds, int pid, long start) =>
         new(new DateTimeOffset(2026, 12, 7, 12, 0, seconds, TimeSpan.Zero), 50,
             [new ProcessUsage(pid, start, "worker", 50)

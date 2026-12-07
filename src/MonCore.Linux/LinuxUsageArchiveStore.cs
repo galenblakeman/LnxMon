@@ -10,7 +10,7 @@ public sealed class LinuxUsageArchiveStore
 
     public LinuxUsageArchiveStore(string? path = null, string? lifetimeEpoch = null)
     {
-        Path = path ?? DefaultPath();
+        Path = path ?? StatePath("usage.json");
         LifetimeEpoch = lifetimeEpoch ?? ReadBootId();
     }
 
@@ -21,16 +21,16 @@ public sealed class LinuxUsageArchiveStore
     public Task SaveAsync(UsageArchiveState state, CancellationToken token = default) =>
         UsageArchive.SaveAsync(Path, state, token);
 
-    private static string DefaultPath()
+    internal static string StatePath(string fileName)
     {
         var stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
         if (string.IsNullOrWhiteSpace(stateHome) || !System.IO.Path.IsPathRooted(stateHome))
             stateHome = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".local", "state");
-        return System.IO.Path.Combine(stateHome, "lnxmon", "usage.json");
+        return System.IO.Path.Combine(stateHome, "lnxmon", fileName);
     }
 
-    private static string ReadBootId()
+    internal static string ReadBootId()
     {
         try
         {
