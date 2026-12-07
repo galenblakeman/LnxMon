@@ -25,6 +25,13 @@ public partial class MainWindow : Window
     private ProcessSelection _processSelection = new(ProcessIdentityPolicy.ExactPaths);
     private Func<ProcessUsage, bool>? _retainProcesses;
     private bool _updatingProcesses;
+    private LinuxUsageArchiveStore? _usageStore;
+    private UsageArchive? _usageArchive;
+    private Task _usageSaveTask = Task.CompletedTask;
+    private DateTimeOffset _lastUsageSave = DateTimeOffset.UtcNow;
+    private string? _usageArchiveError;
+    private bool _usageClosing;
+    private bool _closingAfterUsageSave;
 
     public MainWindow()
     {
@@ -33,6 +40,9 @@ public partial class MainWindow : Window
         SortBox.SelectedIndex = 0;
         ExportKindBox.ItemsSource = new[] { "Resources", "Processes", "Usage", "Connections" };
         ExportKindBox.SelectedIndex = 0;
+        UsagePeriodBox.ItemsSource = new[] { "Session", "Today", "Last 7 days" };
+        UsagePeriodBox.SelectedIndex = 0;
+        UsagePeriodBox.SelectionChanged += (_, _) => ShowUsage();
         ExportButton.Click += async (_, _) => await ExportAsync();
         ReturnLiveButton.Click += (_, _) => ReturnToLive();
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
@@ -58,8 +68,22 @@ public partial class MainWindow : Window
         Opened += async (_, _) =>
         {
             RefreshDevices();
+            if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
+            if (_stopping.IsCancellationRequested) return;
             StartMonitoring();
             await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
+        };
+        Closing += async (_, e) =>
+        {
+            if (_closingAfterUsageSave || _usageArchive is null) return;
+            e.Cancel = true;
+            if (_usageClosing) return;
+            _usageClosing = true;
+            _stopping.Cancel();
+            _session?.Close();
+            await SaveUsageArchiveAsync();
+            _closingAfterUsageSave = true;
+            Close();
         };
         Closed += (_, _) =>
         {
@@ -85,7 +109,54 @@ public partial class MainWindow : Window
             action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
             retainUsageHistory: true, retainConnectionProcessSamples: false);
         _session.Recorded += ShowLatest;
+        _session.LiveSampleRecorded += RecordUsage;
         _ = _session.Run(_stopping.Token);
+    }
+
+    private async Task LoadUsageArchiveAsync()
+    {
+        _usageStore = new LinuxUsageArchiveStore();
+        try
+        {
+            _usageArchive = await _usageStore.LoadAsync(_stopping.Token);
+            _lastUsageSave = DateTimeOffset.UtcNow;
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                   System.Text.Json.JsonException or TimeZoneNotFoundException or InvalidTimeZoneException or
+                                   ArgumentException)
+        {
+            _usageArchiveError = $"Daily usage archive unavailable: {ex.Message}";
+            UsageStatusText.Text = _usageArchiveError;
+        }
+    }
+
+    private void RecordUsage(MonitorSample sample)
+    {
+        if (_usageArchive is null) return;
+        _usageArchive.Add(sample);
+        if (DateTimeOffset.UtcNow - _lastUsageSave < TimeSpan.FromMinutes(1) || !_usageSaveTask.IsCompleted) return;
+        _lastUsageSave = DateTimeOffset.UtcNow;
+        _ = SaveUsageArchiveAsync();
+    }
+
+    private async Task SaveUsageArchiveAsync()
+    {
+        if (_usageArchive is null || _usageStore is null) return;
+        var state = _usageArchive.Export();
+        try
+        {
+            await _usageSaveTask;
+            _usageSaveTask = _usageStore.SaveAsync(state);
+            await _usageSaveTask;
+            _usageArchiveError = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            _usageSaveTask = Task.CompletedTask;
+            _usageArchiveError = $"Daily usage could not be saved: {ex.Message}";
+            UsageStatusText.Text = _usageArchiveError;
+        }
     }
 
     private void ShowLatest()
@@ -234,10 +305,32 @@ public partial class MainWindow : Window
     private void ShowUsage()
     {
         if (_session is null) return;
-        UsageStatusText.Text = $"Since {_session.Usage.Since:t} · CPU time and disk I/O from observed intervals";
-        UsageList.ItemsSource = _session.Usage.Apps.OrderByDescending(a => a.CpuTicks).Take(50)
+        IReadOnlyList<AppUsage> apps;
+        if (UsagePeriodBox.SelectedIndex == 0)
+        {
+            apps = _session.Usage.Apps;
+            UsageStatusText.Text = $"Session since {_session.Usage.Since:t} · observed CPU time and disk I/O";
+        }
+        else if (_usageArchive is { } archive)
+        {
+            var today = archive.CalendarDate(DateTimeOffset.Now);
+            var first = UsagePeriodBox.SelectedIndex == 1 ? today : today.AddDays(-6);
+            var (period, observedSeconds) = archive.Query(first, today);
+            apps = period.Apps;
+            UsageStatusText.Text = $"{(UsagePeriodBox.SelectedIndex == 1 ? "Today" : "Last 7 days")} · " +
+                $"{TimeSpan.FromSeconds(Math.Floor(observedSeconds)):g} observed · missing time is excluded";
+        }
+        else
+        {
+            apps = [];
+            UsageStatusText.Text = _usageArchiveError ?? "Daily usage archive unavailable";
+        }
+        if (_usageArchiveError is not null && _usageArchive is not null)
+            UsageStatusText.Text += $" · {_usageArchiveError}";
+        UsageList.ItemsSource = apps.OrderByDescending(a => a.CpuTicks).Take(50)
             .Select(a => $"{a.Name,-28}  CPU {TimeSpan.FromTicks(a.CpuTicks),14:g}  " +
-                         $"I/O {Size((ulong)Math.Max(0, a.IoBytes)),10}  Running {a.Running}").ToArray();
+                         $"I/O {Size((ulong)Math.Max(0, a.IoBytes)),10}" +
+                         (UsagePeriodBox.SelectedIndex == 0 ? $"  Running {a.Running}" : "")).ToArray();
     }
 
     private async Task RefreshStartupAsync()

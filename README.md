@@ -1,6 +1,6 @@
 # LnxMon
 
-LnxMon is an early Linux resource monitor built with .NET 10, Avalonia 12.1.4 and the portable MonCore monitoring library. It currently records host CPU, memory, two distinct block devices, one network interface, accessible processes and process-owned network endpoints. The desktop shows live readings, ranked individual or grouped processes with session pins and details, connections, systemd services, desktop startup entries, a recent CPU/memory/disk timeline, retained observations and session Usage; resource, process, connection and Usage CSV exports are available.
+LnxMon is an early Linux resource monitor built with .NET 10, Avalonia 12.1.4 and the portable MonCore monitoring library. It currently records host CPU, memory, two distinct block devices, one network interface, accessible processes and process-owned network endpoints. The desktop shows live readings, ranked individual or grouped processes with session pins and details, connections, systemd services, desktop startup entries, a recent CPU/memory/disk timeline, retained observations and session, today and last-seven-days Usage; resource, process, connection and Usage CSV exports are available.
 
 This is the first monitoring slice, not WinMon/MacMon feature parity. See [the parity status](docs/PARITY.md) for implemented and remaining work. User-facing performance tests and stress tools are outside LnxMon's scope.
 
@@ -33,6 +33,8 @@ The desktop needs a Linux X11 or Wayland session. The collector requires mounted
 Startup precedence and filters follow the [Desktop Application Autostart Specification](https://specifications.freedesktop.org/autostart/latest/); directory defaults follow the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/). The Services inventory uses the [systemd 249 `systemctl list-units` and `list-unit-files` interfaces](https://www.freedesktop.org/software/systemd/man/249/systemctl.html), which is the version checked in the Ubuntu/WSL environment.
 
 The desktop currently samples once per second. MonCore bounds retained history to ten minutes by default. History inspection does not stop live collection. CSV exports snapshot the retained observations before opening the save picker and write through MonCore's atomic CSV writer.
+
+Daily Usage stores observed intervals for up to 35 local calendar days in `$XDG_STATE_HOME/lnxmon/usage.json`, or `~/.local/state/lnxmon/usage.json` when `XDG_STATE_HOME` is unset. It saves each minute and when the window closes. Today and Last 7 days exclude time when LnxMon was not monitoring; Session starts at launch. A changed Linux boot ID clears remembered process lifetimes while preserving saved totals.
 
 ## Dependency provenance
 
