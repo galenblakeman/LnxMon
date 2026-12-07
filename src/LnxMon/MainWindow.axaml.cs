@@ -76,8 +76,11 @@ public partial class MainWindow : Window
         NetworkInterfaceBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
         RefreshDevicesButton.Click += (_, _) => RefreshDevices();
         SortBox.SelectionChanged += (_, _) => ShowProcesses();
+        InitializePreferences();
         Opened += async (_, _) =>
         {
+            if (OperatingSystem.IsLinux()) await LoadPreferencesAsync();
+            if (_stopping.IsCancellationRequested) return;
             RefreshDevices();
             if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
             if (_stopping.IsCancellationRequested) return;
@@ -95,7 +98,7 @@ public partial class MainWindow : Window
             _usageClosing = true;
             _stopping.Cancel();
             _session?.Close();
-            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync(), SaveTrendsAsync(), _automaticSave);
+            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync(), SaveTrendsAsync(), _automaticSave, _preferencesWrite);
             _closingAfterUsageSave = true;
             Close();
         };
@@ -245,17 +248,17 @@ public partial class MainWindow : Window
         _updatingDevices = true;
         try
         {
-            SetDeviceChoices(PrimaryDiskBox, "/sys/block", IsDiskDevice);
-            SetDeviceChoices(SecondaryDiskBox, "/sys/block", IsDiskDevice);
-            SetDeviceChoices(NetworkInterfaceBox, "/sys/class/net", name => name != "lo");
+            SetDeviceChoices(PrimaryDiskBox, "/sys/block", IsDiskDevice, _primaryDiskId);
+            SetDeviceChoices(SecondaryDiskBox, "/sys/block", IsDiskDevice, _secondaryDiskId);
+            SetDeviceChoices(NetworkInterfaceBox, "/sys/class/net", name => name != "lo", _networkInterfaceId);
         }
         finally { _updatingDevices = false; }
         DeviceSelectionChanged();
     }
 
-    private static void SetDeviceChoices(ComboBox box, string directory, Func<string, bool> include)
+    private static void SetDeviceChoices(ComboBox box, string directory, Func<string, bool> include, string? device)
     {
-        var selected = box.SelectedItem as string ?? "Automatic";
+        var selected = device ?? "Automatic";
         string[] names;
         try { names = Directory.EnumerateDirectories(directory).Select(Path.GetFileName).OfType<string>()
             .Where(include).Order(StringComparer.Ordinal).ToArray(); }
@@ -277,9 +280,14 @@ public partial class MainWindow : Window
         if (_updatingDevices) return;
         static string? Selection(ComboBox box) => box.SelectedItem is string { Length: > 0 } name &&
             name != "Automatic" ? name : null;
-        Volatile.Write(ref _primaryDiskId, Selection(PrimaryDiskBox));
-        Volatile.Write(ref _secondaryDiskId, Selection(SecondaryDiskBox));
-        Volatile.Write(ref _networkInterfaceId, Selection(NetworkInterfaceBox));
+        var primary = Selection(PrimaryDiskBox);
+        var secondary = Selection(SecondaryDiskBox);
+        var network = Selection(NetworkInterfaceBox);
+        if (primary == _primaryDiskId && secondary == _secondaryDiskId && network == _networkInterfaceId) return;
+        Volatile.Write(ref _primaryDiskId, primary);
+        Volatile.Write(ref _secondaryDiskId, secondary);
+        Volatile.Write(ref _networkInterfaceId, network);
+        SavePreferences();
     }
 
     private void ShowHistory()
@@ -480,6 +488,13 @@ public partial class MainWindow : Window
                                         (frame.LimitReached ? ", scan limit reached" : "") + ")" : "");
     }
 
+    private (UsagePeriod Period, double ObservedSeconds)? SelectedArchiveUsage()
+    {
+        if (_usageArchive is not { } archive || UsagePeriodBox.SelectedIndex <= 0) return null;
+        var today = archive.CalendarDate(DateTimeOffset.Now);
+        return archive.Query(UsagePeriodBox.SelectedIndex == 1 ? today : today.AddDays(-6), today);
+    }
+
     private void ShowUsage()
     {
         if (_session is null) return;
@@ -489,11 +504,9 @@ public partial class MainWindow : Window
             apps = _session.Usage.Apps;
             UsageStatusText.Text = $"Session since {_session.Usage.Since:t} · observed CPU time and disk I/O";
         }
-        else if (_usageArchive is { } archive)
+        else if (SelectedArchiveUsage() is { } usage)
         {
-            var today = archive.CalendarDate(DateTimeOffset.Now);
-            var first = UsagePeriodBox.SelectedIndex == 1 ? today : today.AddDays(-6);
-            var (period, observedSeconds) = archive.Query(first, today);
+            var (period, observedSeconds) = usage;
             apps = period.Apps;
             UsageStatusText.Text = $"{(UsagePeriodBox.SelectedIndex == 1 ? "Today" : "Last 7 days")} · " +
                 $"{TimeSpan.FromSeconds(Math.Floor(observedSeconds)):g} observed · missing time is excluded";
@@ -567,6 +580,18 @@ public partial class MainWindow : Window
             StatusText.Text = "This incident contains resource and process samples only; choose one of those CSV types.";
             return;
         }
+        var usage = kind == CsvExportKind.UsageTotals ? SelectedArchiveUsage()?.Period : null;
+        if (kind == CsvExportKind.UsageTotals && UsagePeriodBox.SelectedIndex > 0 && usage is null)
+        {
+            StatusText.Text = _usageArchiveError ?? "The selected Usage period is unavailable.";
+            return;
+        }
+        var kindLabel = kind == CsvExportKind.UsageTotals ? UsagePeriodBox.SelectedIndex switch
+        {
+            1 => "Usage-Today",
+            2 => "Usage-Last7Days",
+            _ => "Usage-Session"
+        } : kind.ToString();
         var samples = _openedIncident is { } incident
             ? incident.Observations.Select(observation => observation.Sample).ToArray()
             : _session.History.Samples.ToArray();
@@ -578,7 +603,7 @@ public partial class MainWindow : Window
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Export LnxMon CSV",
-            SuggestedFileName = $"LnxMon-{kind}-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
+            SuggestedFileName = $"LnxMon-{kindLabel}-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
             DefaultExtension = "csv",
             FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
         });
@@ -588,7 +613,7 @@ public partial class MainWindow : Window
         try
         {
             await Task.Run(() => CsvExport.Write(path, kind, samples, apps, since, busy, unattributed,
-                connections: connections));
+                connections: connections, usagePeriod: usage));
             StatusText.Text = $"Exported {kind} to {path}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -679,6 +704,7 @@ public partial class MainWindow : Window
     {
         if (ProcessList.SelectedItem is not ProcessRow row) return;
         _pins.Toggle(row.Usage, GroupProcessesBox.IsChecked == true);
+        SavePreferences();
         UpdateProcessRetention();
         ShowProcesses();
     }

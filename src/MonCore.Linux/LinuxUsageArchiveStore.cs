@@ -30,7 +30,7 @@ public sealed class LinuxUsageArchiveStore
         return System.IO.Path.Combine(stateHome, "lnxmon", fileName);
     }
 
-    internal static string ReadBootId()
+    public static string ReadBootId()
     {
         try
         {
