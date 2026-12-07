@@ -167,11 +167,12 @@
       </TabItem>
       <TabItem x:Name="TrendsTab" Header="Trends">
         <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <StackPanel Orientation="Horizontal" Spacing="8">
+          <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
             <ComboBox x:Name="TrendMetricBox" AutomationProperties.Name="Trend metric" />
-            <ComboBox x:Name="TrendRangeBox" AutomationProperties.Name="Trend range" />
-            <TextBlock x:Name="TrendStatusText" VerticalAlignment="Center" />
-          </StackPanel>
+            <ComboBox x:Name="TrendRangeBox" Grid.Column="1" AutomationProperties.Name="Trend range" />
+            <TextBlock x:Name="TrendStatusText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="ExportTrendButton" Grid.Column="3" Content="Export minutes…" />
+          </Grid>
           <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*" ColumnSpacing="8">
             <TextBox x:Name="ProbeTargetBox" PlaceholderText="ICMP hostname or IP address" AutomationProperties.Name="ICMP target" />
             <Button x:Name="ProbeButton" Grid.Column="1" Content="Start probe" />

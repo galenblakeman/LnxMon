@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using Avalonia.Platform.Storage;
 using MonCore.Linux;
 using MonCore.Monitoring;
 
@@ -31,6 +32,8 @@ public partial class MainWindow
     private Task _trendSaveTask = Task.CompletedTask;
     private long _lastTrendSave = Environment.TickCount64;
     private long _lastTrendRefresh;
+    private string? _trendExportResult;
+    private long _trendExportResultUntil;
     private string? _trendError;
     private CancellationTokenSource? _probe;
     private NetworkProbeReading? _pendingProbe;
@@ -48,6 +51,7 @@ public partial class MainWindow
             if (e.Source == MainTabs && MainTabs.SelectedItem == TrendsTab) ShowTrends();
         };
         ProbeButton.Click += async (_, _) => await ToggleProbeAsync();
+        ExportTrendButton.Click += async (_, _) => await ExportTrendsAsync();
     }
 
     private async Task LoadTrendsAsync()
@@ -137,7 +141,45 @@ public partial class MainWindow
         TrendPlot.Update(points, 60 / duration.TotalSeconds);
         rows.Reverse();
         TrendList.ItemsSource = rows;
-        TrendStatusText.Text = _trendError ?? (rows.Count == 0 ? "No observed minutes" : "One-minute observations");
+        TrendStatusText.Text = Environment.TickCount64 < _trendExportResultUntil ? _trendExportResult :
+            _trendError ?? (rows.Count == 0 ? "No observed minutes" : "One-minute observations");
+    }
+
+    private async Task ExportTrendsAsync()
+    {
+        if (_trends is null || TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return;
+        var metric = TrendMetrics[TrendMetricBox.SelectedIndex].Metric;
+        var buckets = _trends.GetBuckets(DateTimeOffset.UtcNow, TrendRanges[TrendRangeBox.SelectedIndex]);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export trend minutes",
+            SuggestedFileName = $"LnxMon-Trend-{metric?.ToString() ?? "ICMP"}-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
+            DefaultExtension = "csv",
+            FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
+        });
+        if (file is null) return;
+        var path = file.TryGetLocalPath();
+        if (path is null)
+        {
+            SetTrendExportResult("Choose a local file for export.");
+            return;
+        }
+        try
+        {
+            await Task.Run(() => LinuxTrendCsv.Write(path, buckets, metric));
+            SetTrendExportResult($"Exported {Path.GetFileName(path)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetTrendExportResult($"Trend export failed: {ex.Message}");
+        }
+    }
+
+    private void SetTrendExportResult(string result)
+    {
+        _trendExportResult = result;
+        _trendExportResultUntil = Environment.TickCount64 + 8_000;
+        TrendStatusText.Text = result;
     }
 
     private async Task ToggleProbeAsync()
