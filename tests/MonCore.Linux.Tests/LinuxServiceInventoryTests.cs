@@ -7,6 +7,30 @@ namespace MonCore.Linux.Tests;
 public sealed class LinuxServiceInventoryTests
 {
     [Test]
+    public void ParsesPendingJobsAndReportsPartialOutput()
+    {
+        var result = LinuxServiceInventory.ParseJobs("17 worker.service start running\n18 default.target start waiting\nunexpected");
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Jobs, Is.EqualTo(new LinuxServiceJob[]
+            {
+                new(17, "worker.service", "start", "running"),
+                new(18, "default.target", "start", "waiting")
+            }));
+            Assert.That(result.Error, Is.Not.Null);
+            Assert.That(LinuxServiceInventory.ParseJobs("").Jobs, Is.Empty);
+        });
+    }
+
+    [TestCase("worker.service", true)]
+    [TestCase("worker@instance.service", true)]
+    [TestCase("worker@.service", false)]
+    [TestCase("worker*.service", false)]
+    [TestCase("worker.timer", false)]
+    public void AllowsOnlyExactInstantiatedServiceNames(string unit, bool allowed) =>
+        Assert.That(LinuxServiceInventory.IsControllableUnit(unit), Is.EqualTo(allowed));
+
+    [Test]
     public void ParsesSystemd249ServiceRowsAndPrioritizesFailures()
     {
         const string json = """

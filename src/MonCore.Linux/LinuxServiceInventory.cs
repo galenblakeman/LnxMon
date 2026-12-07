@@ -12,22 +12,75 @@ public sealed record LinuxServiceInventoryResult(IReadOnlyList<LinuxService> Ser
     public bool Available => Error is null;
 }
 
-/// <summary>Read-only snapshot of loaded and installed systemd service units.</summary>
+public enum LinuxServiceAction { Start, Stop, Restart }
+
+public sealed record LinuxServiceJob(uint Id, string Unit, string Type, string State);
+
+public sealed record LinuxServiceJobsResult(IReadOnlyList<LinuxServiceJob> Jobs, string? Error);
+
+/// <summary>Systemd service inventory, pending jobs and explicitly requested actions.</summary>
 public static class LinuxServiceInventory
 {
-    public static async Task<LinuxServiceInventoryResult> ReadAsync(CancellationToken cancellationToken = default)
+    private static string Executable => File.Exists("/usr/bin/systemctl") ? "/usr/bin/systemctl" : "/bin/systemctl";
+
+    public static Task<LinuxServiceInventoryResult> ReadAsync(CancellationToken cancellationToken = default) =>
+        ReadAsync(user: false, cancellationToken);
+
+    public static async Task<LinuxServiceInventoryResult> ReadAsync(bool user, CancellationToken cancellationToken = default)
     {
         if (!OperatingSystem.IsLinux()) return new([], "systemd service inventory requires Linux");
-        var executable = File.Exists("/usr/bin/systemctl") ? "/usr/bin/systemctl" : "/bin/systemctl";
+        var executable = Executable;
         if (!File.Exists(executable)) return new([], "systemctl is unavailable");
-        var liveResponse = await RunAsync(executable, "list-units", cancellationToken);
-        var live = liveResponse.Json is null ? new LinuxServiceInventoryResult([], liveResponse.Error) : Parse(liveResponse.Json);
-        var filesResponse = await RunAsync(executable, "list-unit-files", cancellationToken);
-        return Merge(live, filesResponse.Json, filesResponse.Error);
+        var liveResponse = await RunAsync(executable, user, ["list-units", "--type=service", "--all", "--output=json"], cancellationToken);
+        var live = liveResponse.Output is null ? new LinuxServiceInventoryResult([], liveResponse.Error) : Parse(liveResponse.Output);
+        var filesResponse = await RunAsync(executable, user, ["list-unit-files", "--type=service", "--all", "--output=json"], cancellationToken);
+        return Merge(live, filesResponse.Output, filesResponse.Error);
     }
 
-    private static async Task<(string? Json, string? Error)> RunAsync(string executable, string command,
-        CancellationToken cancellationToken)
+    public static async Task<LinuxServiceJobsResult> ReadJobsAsync(bool user, CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists(Executable)) return new([], "systemctl is unavailable");
+        var response = await RunAsync(Executable, user, ["list-jobs", "--no-legend", "--plain"], cancellationToken);
+        return response.Error is { } error ? new([], error) : ParseJobs(response.Output ?? "");
+    }
+
+    internal static LinuxServiceJobsResult ParseJobs(string output)
+    {
+        var jobs = new List<LinuxServiceJob>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length != 4 || !uint.TryParse(fields[0], out var id))
+                return new(jobs, "Unexpected systemctl job output");
+            if (jobs.Count >= 4096) return new(jobs, "Too many queued jobs");
+            jobs.Add(new(id, fields[1], fields[2], fields[3]));
+        }
+        return new(jobs, null);
+    }
+
+    public static async Task<string?> QueueActionAsync(bool user, LinuxServiceAction action, string unit,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists(Executable)) return "systemctl is unavailable";
+        if (!IsControllableUnit(unit)) return "Select an exact, instantiated service unit.";
+        var command = action switch
+        {
+            LinuxServiceAction.Start => "start",
+            LinuxServiceAction.Stop => "stop",
+            LinuxServiceAction.Restart => "restart",
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        };
+        var response = await RunAsync(Executable, user, [command, "--no-block", "--", unit], cancellationToken);
+        return response.Error;
+    }
+
+    public static bool IsControllableUnit(string unit) =>
+        unit.Length is > 8 and <= 255 && unit.EndsWith(".service", StringComparison.Ordinal) &&
+        !unit.EndsWith("@.service", StringComparison.Ordinal) &&
+        unit.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '@' or '\\');
+
+    private static async Task<(string? Output, string? Error)> RunAsync(string executable, bool user,
+        string[] arguments, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -39,9 +92,11 @@ public static class LinuxServiceInventory
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
-                ArgumentList = { command, "--type=service", "--all", "--output=json", "--no-pager" }
+                ArgumentList = { user ? "--user" : "--system", "--no-pager", "--no-ask-password" }
             }
         };
+        foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        process.StartInfo.Environment["LC_ALL"] = "C";
         var started = false;
         try
         {
