@@ -38,6 +38,8 @@ Daily Usage stores observed intervals for up to 35 local calendar days in `$XDG_
 
 Device selection, process grouping and sort, theme, compact mode, chart mode and pins save in `$XDG_STATE_HOME/lnxmon/preferences/settings.json` (defaulting to `~/.local/state`).
 
+Hardware readings are optional. CPU temperature uses Intel `coretemp` package readings and AMD `k10temp` Tdie readings. GPU utilization, VRAM and edge temperature use the first AMDGPU DRM adapter with the corresponding readable interfaces. Runtime-suspended devices show unavailable readings. [Linux coretemp](https://docs.kernel.org/hwmon/coretemp.html) · [Linux k10temp](https://docs.kernel.org/hwmon/k10temp.html) · [Linux AMDGPU](https://docs.kernel.org/gpu/amdgpu/driver-misc.html)
+
 ## Dependency provenance
 
 `MonCore 6.0.2-macos.1` was copied from the sibling MacMon pinned local feed. Its package SHA-256 is `DC5F7A8BDA37D0E11172ED96CA99ADF29172AEE8FFAC5DF1411A0BA2CB116437`. MacMon's new-core handoff was still awaiting complete native validation when this pin was made. Replace this package only with a separately versioned, validated shared build; do not reuse its identity for different bytes.

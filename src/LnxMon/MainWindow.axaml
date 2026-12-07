@@ -50,7 +50,11 @@
       <StackPanel Grid.Column="0" Spacing="2">
         <TextBlock Text="Network" FontWeight="SemiBold" />
         <TextBlock x:Name="NetworkText" Text="—" />
-        <ToggleButton x:Name="ProcessorDetailsButton" Content="Logical CPUs" HorizontalAlignment="Left" />
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <ToggleButton x:Name="ProcessorDetailsButton" Content="Logical CPUs" />
+          <ToggleButton x:Name="HardwareDetailsButton" Content="Hardware" />
+        </StackPanel>
+        <TextBlock x:Name="HardwareDetailsText" TextWrapping="Wrap" IsVisible="False" />
         <TextBlock x:Name="ProcessorDetailsText" TextWrapping="Wrap" IsVisible="False" />
         <TextBlock x:Name="DashboardMomentText" IsVisible="False" />
       </StackPanel>

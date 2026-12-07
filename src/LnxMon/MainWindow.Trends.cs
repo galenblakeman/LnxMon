@@ -18,6 +18,9 @@ public partial class MainWindow
         ("Disk 2 read B/s", ResourceTrendMetric.SecondaryDiskRead),
         ("Disk 2 write B/s", ResourceTrendMetric.SecondaryDiskWrite),
         ("Receive B/s", ResourceTrendMetric.Receive), ("Send B/s", ResourceTrendMetric.Send),
+        ("CPU temperature °C", ResourceTrendMetric.CpuTemperature),
+        ("GPU %", ResourceTrendMetric.Gpu),
+        ("GPU temperature °C", ResourceTrendMetric.GpuTemperature),
         ("ICMP latency ms", null)
     ];
 

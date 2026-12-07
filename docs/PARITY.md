@@ -5,7 +5,7 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 | Area | Current status | Next work |
 | --- | --- | --- |
 | Portable core | MonCore 6.0.2-macos.1 pinned locally with package locks; MonitorSession owns sampling and retention | Reconcile a Linux-neutral upstream package after MacMon's current-core validation |
-| Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O, mounted filesystem capacity, disk latency and link speed | Native sensor and GPU capability review |
+| Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O, mounted filesystem capacity, disk latency, link speed and optional hwmon/AMDGPU readings | Physical hardware acceptance and additional drivers |
 | Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, persistent pins and selected details, searchable Connections, systemd Services and XDG Startup, full retained History chart with resource modes and a moment marker, a compact dashboard and historical gauges, session/today/last-seven-days Usage period-aware Usage CSV and saved theme, device, chart and layout settings | Broader accessibility and localization |
 | Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints with partial-coverage reporting, system and user systemd service inventory, pending jobs, start/stop/restart requests and XDG desktop autostart inventory | Other startup mechanisms and per-app traffic capability review |
 | Investigation | Ten-minute bounded in-memory observations, portable saved incident open/save with selected-moment process inspection, 35-day persisted Usage totals, same-boot live-history checkpoints, seven-day resource trends, opt-in ICMP probes and automatic captures | More rule scopes and native edge-case checks |
@@ -35,3 +35,10 @@ The native dashboard displayed eight logical CPU readings, `eth0` at 10,000 Mbps
 
 
 Native X11 verification pinned the grouped `/usr/bin/gnome-shell` entry and confirmed it remained at the top of Processes after restart. The last-seven-days usage export produced 312 rows, included the selected calendar bounds and marked coverage incomplete for the partial week. Same-boot individual pin restoration, theme variants, assistive technology, and separate Session and Today picker runs remain unverified on the native desktop.
+
+
+The package’s NuGet content digest also matches the historical [MacMon lockfile at 1317d0f](https://github.com/galenblakeman/MacMon/blob/1317d0f/src/MacMon/packages.lock.json). MacMon HEAD now uses a different package version. LnxMon remains on its independently verified pin.
+
+Hardware support is limited to Intel `coretemp` package temperature, AMD `k10temp` Tdie, and the first AMDGPU DRM device’s readable busy, VRAM and edge-temperature data. Fixtures exercise readable sensors, invalid values and a runtime-suspended adapter. The Ubuntu VM exposed neither a supported CPU sensor nor an AMDGPU adapter. Native X11 showed unavailable readings for both while resource sampling continued. Physical sensor accuracy, other drivers, CPU/disk fan and temperature coverage, and multi-GPU selection remain open. [Intel coretemp](https://docs.kernel.org/hwmon/coretemp.html) · [AMD k10temp](https://docs.kernel.org/hwmon/k10temp.html) · [AMDGPU monitoring](https://docs.kernel.org/gpu/amdgpu/driver-misc.html)
+
+Owned socket endpoints establish process ownership for the observed endpoints. Process-relative procfs network counters are namespace-wide, so LnxMon cannot use them as per-app byte counts. Per-app traffic attribution still requires an independently validated Linux accounting source. [Linux proc_pid_net(5)](https://man7.org/linux/man-pages/man5/proc_pid_net.5.html)

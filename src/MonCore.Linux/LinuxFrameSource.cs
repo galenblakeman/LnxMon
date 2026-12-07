@@ -11,6 +11,7 @@ public sealed class LinuxFrameSource : IFrameSource
     private const int ClockTicksPerSecondSelector = 2; // Linux _SC_CLK_TCK.
     private readonly LinuxProcReader _reader;
     private readonly LinuxDiskCapacity _diskCapacity;
+    private readonly LinuxHardwareReader _hardware;
     private RawFrame? _previous;
     private bool _disposed;
 
@@ -28,11 +29,13 @@ public sealed class LinuxFrameSource : IFrameSource
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(clockTicksPerSecond);
         _reader = new LinuxProcReader(procRoot, sysRoot, clockTicksPerSecond);
         _diskCapacity = new LinuxDiskCapacity(procRoot, sysRoot);
+        _hardware = new LinuxHardwareReader(sysRoot);
     }
 
     public CollectorCapabilities Capabilities { get; } = new(
         SystemMetricCapabilities.Cpu | SystemMetricCapabilities.Memory |
-        SystemMetricCapabilities.Disk | SystemMetricCapabilities.Network,
+        SystemMetricCapabilities.Disk | SystemMetricCapabilities.Network |
+        SystemMetricCapabilities.Gpu | SystemMetricCapabilities.Temperature,
         ProcessMetricCapabilities.Cpu | ProcessMetricCapabilities.ResidentMemory |
         ProcessMetricCapabilities.Io | ProcessMetricCapabilities.Threads |
         ProcessMetricCapabilities.ExecutablePath,
@@ -90,8 +93,16 @@ public sealed class LinuxFrameSource : IFrameSource
         var secondaryDisk = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
         var network = Rate(current.Network, previous?.Network, elapsed);
         var capacity = _diskCapacity.Read(current.Disk?.Id, current.SecondaryDisk?.Id);
+        var gpu = _hardware.Gpu();
         var resources = new ResourceSample
         {
+            CpuTemperature = _hardware.CpuTemperature(),
+            GpuId = gpu?.Id ?? "",
+            GpuName = gpu?.Name ?? "",
+            GpuPercent = gpu?.Load,
+            GpuMemoryUsedBytes = gpu?.Used,
+            GpuMemoryTotalBytes = gpu?.Total,
+            GpuThermals = gpu?.Thermal is { } thermal ? [thermal] : [],
             TotalMemoryBytes = current.MemoryTotalBytes,
             AvailableMemoryBytes = current.MemoryAvailableBytes,
             UsedMemoryBytes = current.MemoryTotalBytes is { } total && current.MemoryAvailableBytes is { } available && available <= total

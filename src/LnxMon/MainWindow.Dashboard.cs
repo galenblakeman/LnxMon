@@ -17,6 +17,11 @@ public partial class MainWindow
             ProcessorDetailsText.IsVisible = ProcessorDetailsButton.IsChecked == true;
             if (_current is { } sample) ShowDashboardSample(sample);
         };
+        HardwareDetailsButton.IsCheckedChanged += (_, _) =>
+        {
+            HardwareDetailsText.IsVisible = HardwareDetailsButton.IsChecked == true;
+            if (_current is { } sample) ShowDashboardSample(sample);
+        };
         CompactBox.IsCheckedChanged += (_, _) => SetCompact(CompactBox.IsChecked == true);
     }
 
@@ -70,6 +75,14 @@ public partial class MainWindow
             resources.SecondaryDiskResponseSeconds, resources.SecondaryDiskFreeBytes, resources.SecondaryDiskTotalBytes);
         DashboardMomentText.IsVisible = _selectedMoment is not null;
         DashboardMomentText.Text = $"Selected observation {sample.Timestamp.ToLocalTime():G}";
+        if (HardwareDetailsText.IsVisible)
+        {
+            var cpu = resources.CpuTemperature is { } cpuTemperature ? $"{cpuTemperature.Celsius:0.#} °C" : "—";
+            var gpu = resources.GpuName.Length == 0 ? "GPU —" : $"{resources.GpuName} · {Percent(resources.GpuPercent)}" +
+                $" · VRAM {Size(resources.GpuMemoryUsedBytes)} / {Size(resources.GpuMemoryTotalBytes)}";
+            if (resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius is { } temperature) gpu += $" · {temperature:0.#} °C";
+            HardwareDetailsText.Text = $"CPU temperature {cpu}   {gpu}";
+        }
         if (ProcessorDetailsText.IsVisible)
             ProcessorDetailsText.Text = sample.LogicalProcessorPercents is { Count: > 0 } processors
                 ? string.Join("   ", processors.Select((percent, index) => $"{index + 1}: {Percent(percent)}")) : "Unavailable";
