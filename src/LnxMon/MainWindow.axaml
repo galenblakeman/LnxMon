@@ -63,13 +63,18 @@
     </Grid>
     <TabControl Grid.Row="4">
       <TabItem Header="Processes">
-        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Margin="0,10,0,0">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
             <TextBlock x:Name="ProcessMomentText" Text="Live processes" VerticalAlignment="Center" />
             <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="Search name or PID" />
             <ComboBox x:Name="SortBox" Grid.Column="2" MinWidth="120" />
+            <CheckBox x:Name="GroupProcessesBox" Grid.Column="3" Content="Group" VerticalAlignment="Center" />
           </Grid>
           <ListBox x:Name="ProcessList" Grid.Row="1" FontFamily="monospace" />
+          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="ProcessDetailsText" Text="Select a process for details" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button x:Name="PinProcessButton" Grid.Column="1" Content="Pin" IsEnabled="False" VerticalAlignment="Center" />
+          </Grid>
         </Grid>
       </TabItem>
       <TabItem Header="Connections">

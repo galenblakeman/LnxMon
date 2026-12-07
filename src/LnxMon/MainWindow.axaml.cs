@@ -21,6 +21,10 @@ public partial class MainWindow : Window
     private string? _secondaryDiskId;
     private string? _networkInterfaceId;
     private bool _updatingDevices;
+    private readonly ProcessPins _pins = new(ProcessIdentityPolicy.ExactPaths);
+    private ProcessSelection _processSelection = new(ProcessIdentityPolicy.ExactPaths);
+    private Func<ProcessUsage, bool>? _retainProcesses;
+    private bool _updatingProcesses;
 
     public MainWindow()
     {
@@ -33,6 +37,14 @@ public partial class MainWindow : Window
         ReturnLiveButton.Click += (_, _) => ReturnToLive();
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
         SearchBox.TextChanged += (_, _) => ShowProcesses();
+        ProcessList.SelectionChanged += (_, _) => SelectProcess();
+        GroupProcessesBox.IsCheckedChanged += (_, _) =>
+        {
+            _processSelection = new ProcessSelection(ProcessIdentityPolicy.ExactPaths);
+            UpdateProcessRetention();
+            ShowProcesses();
+        };
+        PinProcessButton.Click += (_, _) => ToggleProcessPin();
         ConnectionsSearchBox.TextChanged += (_, _) => ShowConnections();
         StartupSearchBox.TextChanged += (_, _) => ShowStartup();
         StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
@@ -68,6 +80,7 @@ public partial class MainWindow : Window
         _session = new MonitorSession(() => new LinuxFrameSource(), () => new SamplingOptions(
                 PrimaryDrive: Volatile.Read(ref _primaryDiskId),
                 SecondaryDrive: Volatile.Read(ref _secondaryDiskId),
+                Retain: Volatile.Read(ref _retainProcesses),
                 NetworkInterfaceId: Volatile.Read(ref _networkInterfaceId)),
             action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
             retainUsageHistory: true, retainConnectionProcessSamples: false);
@@ -352,21 +365,121 @@ public partial class MainWindow : Window
     private void ShowProcesses()
     {
         if (_current is not { } sample) return;
-        IEnumerable<ProcessUsage> rows = sample.Processes;
+        var grouped = GroupProcessesBox.IsChecked == true;
+        var sort = SortBox.SelectedIndex switch
+        {
+            1 => ProcessSort.Memory,
+            2 => ProcessSort.Io,
+            _ => ProcessSort.Cpu
+        };
+        var window = (_session?.History.Samples ?? []).Where(s => s.MonotonicTimestamp <= sample.MonotonicTimestamp)
+            .TakeLast(6).ToList();
+        if (window.Count > 0 && window[^1].MonotonicTimestamp == sample.MonotonicTimestamp) window[^1] = sample;
+        else window.Add(sample);
+        var ranked = ProcessRanking.Rank(window, sort: sort, grouped: grouped, includeInactive: true,
+            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes;
+        var current = grouped
+            ? sample.Processes.Select(p => ProcessRanking.GroupKey(p, ProcessIdentityPolicy.ExactPaths))
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
+        IEnumerable<ProcessUsage> rows = ranked.Count == 0 ? FallbackProcesses(sample, grouped) : ranked.Where(p =>
+            grouped ? current!.Contains(ProcessRanking.GroupKey(p, ProcessIdentityPolicy.ExactPaths)) :
+                sample.Processes.Any(live => live.Identity == p.Identity));
+        var activeRows = rows.ToArray();
+        var pinned = _pins.Resolve(sample, activeRows, grouped, _selectedMoment is not null);
+        var display = pinned.Select(p => new ProcessRow(p.Usage, true, p.State))
+            .Concat(activeRows.Where(p => !_pins.Contains(p, grouped)).Select(p => new ProcessRow(p, false, null)));
         var query = SearchBox.Text?.Trim();
         if (!string.IsNullOrEmpty(query))
-            rows = rows.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                                   p.ProcessId.ToString().Contains(query, StringComparison.Ordinal));
-        rows = SortBox.SelectedIndex switch
+            display = display.Where(row => row.Usage.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                                           row.Usage.ProcessId.ToString().Contains(query, StringComparison.Ordinal) ||
+                                           row.Usage.ImagePath.Contains(query, StringComparison.OrdinalIgnoreCase));
+        if (SortBox.SelectedIndex == 3) display = display.OrderByDescending(row => row.Pinned)
+            .ThenBy(row => row.Usage.Name, StringComparer.OrdinalIgnoreCase);
+        var visible = display.Take(50).ToArray();
+        _updatingProcesses = true;
+        ProcessList.ItemsSource = visible;
+        ProcessList.SelectedItem = visible.FirstOrDefault(row => _processSelection.Contains(row.Usage, grouped));
+        _updatingProcesses = false;
+        ShowProcessDetails();
+    }
+
+    private static IEnumerable<ProcessUsage> FallbackProcesses(MonitorSample sample, bool grouped)
+    {
+        if (!grouped) return sample.Processes.OrderByDescending(p => p.ObservedCpuPercent);
+        return sample.Processes.GroupBy(p => ProcessRanking.GroupKey(p, ProcessIdentityPolicy.ExactPaths),
+                StringComparer.Ordinal)
+            .Select(group =>
+            {
+                var members = group.ToArray();
+                return members[0] with
+                {
+                    CpuPercent = members.Sum(p => p.CpuPercent),
+                    CpuAvailable = members.All(p => p.CpuAvailable),
+                    WorkingSetBytes = members.All(p => p.WorkingSetBytes is not null)
+                        ? members.Aggregate(0UL, (total, p) => total + p.WorkingSetBytes!.Value) : null,
+                    IoBytesPerSecond = members.Any(p => p.IoBytesPerSecond is not null)
+                        ? members.Sum(p => p.IoBytesPerSecond ?? 0) : null,
+                    MemberCount = members.Length,
+                    MemberIds = members.Select(p => p.ProcessId).Order().ToArray()
+                };
+            }).OrderByDescending(p => p.ObservedCpuPercent);
+    }
+
+    private void SelectProcess()
+    {
+        if (_updatingProcesses) return;
+        if (ProcessList.SelectedItem is ProcessRow row)
         {
-            1 => rows.OrderByDescending(p => p.WorkingSetBytes),
-            2 => rows.OrderByDescending(p => p.IoBytesPerSecond),
-            3 => rows.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
-            _ => rows.OrderByDescending(p => p.ObservedCpuPercent)
-        };
-        ProcessList.ItemsSource = rows.Take(50).Select(p =>
-            $"{p.Name,-28}  PID {p.ProcessId,-7}  CPU {Percent(p.ObservedCpuPercent),6}  " +
-            $"RAM {Size(p.WorkingSetBytes),9}  I/O {Rate(p.IoBytesPerSecond),10}").ToArray();
+            _processSelection.Select(row.Usage, GroupProcessesBox.IsChecked == true);
+            UpdateProcessRetention();
+        }
+        ShowProcessDetails();
+    }
+
+    private void ToggleProcessPin()
+    {
+        if (ProcessList.SelectedItem is not ProcessRow row) return;
+        _pins.Toggle(row.Usage, GroupProcessesBox.IsChecked == true);
+        UpdateProcessRetention();
+        ShowProcesses();
+    }
+
+    private void UpdateProcessRetention()
+    {
+        var pinned = _pins.RetentionSnapshot();
+        var selected = _processSelection.RetentionSnapshot();
+        Volatile.Write(ref _retainProcesses, pinned is null ? selected : selected is null ? pinned :
+            process => pinned(process) || selected(process));
+    }
+
+    private void ShowProcessDetails()
+    {
+        if (ProcessList.SelectedItem is not ProcessRow row)
+        {
+            ProcessDetailsText.Text = "Select a process for details";
+            PinProcessButton.IsEnabled = false;
+            PinProcessButton.Content = "Pin";
+            return;
+        }
+        var p = row.Usage;
+        PinProcessButton.IsEnabled = true;
+        PinProcessButton.Content = row.Pinned ? "Unpin" : "Pin";
+        var identity = p.MemberCount > 1 ? $"{p.MemberCount} processes · PIDs {string.Join(", ", p.MemberIds)}" :
+            $"PID {p.ProcessId} · {p.ThreadCount?.ToString() ?? "—"} threads";
+        ProcessDetailsText.Text = $"{identity} · {(_selectedMoment is null ? "Live" : "Historical")}" +
+            (row.State is { } state && state != PinnedProcessState.Present ? $" · {state}" : "") +
+            (p.ImagePath.Length > 0 ? $" · {p.ImagePath}" : " · executable path unavailable");
+    }
+
+    private sealed record ProcessRow(ProcessUsage Usage, bool Pinned, PinnedProcessState? State)
+    {
+        public override string ToString() =>
+            $"{(Pinned ? "★" : " ")} {Usage.Name,-27}  " +
+            (Usage.MemberCount > 1 ? $"{Usage.MemberCount,3} processes" : $"PID {Usage.ProcessId,-8}") +
+            $"  CPU {Percent(Usage.ObservedCpuPercent),6}  RAM {Size(Usage.WorkingSetBytes),9}  " +
+            $"I/O {Rate(Usage.IoBytesPerSecond),10}" +
+            (State is { } state && state != PinnedProcessState.Present ? $"  {state}" : "");
     }
 
     private static string Percent(double? value) => value is null ? "—" : $"{value:0.#}%";
