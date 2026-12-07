@@ -114,6 +114,18 @@
             <Button x:Name="ReturnLiveButton" Grid.Column="4" Content="Return to live" IsEnabled="False" />
           </Grid>
           <StackPanel Grid.Row="1" Spacing="4">
+            <Expander Header="Automatic capture">
+              <StackPanel Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <ComboBox x:Name="AutomaticMetricBox" AutomationProperties.Name="Capture metric" />
+                  <TextBox x:Name="AutomaticThresholdBox" Width="70" Watermark="Threshold" AutomationProperties.Name="Capture threshold" />
+                  <TextBox x:Name="AutomaticHoldBox" Width="62" Watermark="Samples" AutomationProperties.Name="Consecutive samples" />
+                  <Button x:Name="AutomaticToggleButton" Content="Enable" />
+                  <Button x:Name="OpenLatestCaptureButton" Content="Open latest" />
+                </StackPanel>
+                <TextBlock x:Name="AutomaticStatusText" Text="Threshold in percent or Mbps · consecutive one-second samples" TextWrapping="Wrap" />
+              </StackPanel>
+            </Expander>
             <TextBlock Text="CPU · blue    Memory · teal    Disk activity · orange" Opacity="0.7" />
             <local:ResourceHistoryChart x:Name="HistoryChart" Height="110" />
           </StackPanel>

@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         InitializeTrends();
+        InitializeAutomaticCapture();
         SortBox.ItemsSource = new[] { "CPU", "Memory", "Disk I/O", "Name" };
         SortBox.SelectedIndex = 0;
         ExportKindBox.ItemsSource = new[] { "Resources", "Processes", "Usage", "Connections" };
@@ -51,7 +52,7 @@ public partial class MainWindow : Window
         UsagePeriodBox.ItemsSource = new[] { "Session", "Today", "Last 7 days" };
         UsagePeriodBox.SelectedIndex = 0;
         UsagePeriodBox.SelectionChanged += (_, _) => ShowUsage();
-        IncidentMetricBox.ItemsSource = new[] { "CPU", "Memory", "Disk activity" };
+        IncidentMetricBox.ItemsSource = new[] { "CPU", "Memory", "Disk 1", "Disk 2", "Network" };
         IncidentMetricBox.SelectedIndex = 0;
         SaveIncidentButton.Click += async (_, _) => await SaveIncidentAsync();
         OpenIncidentButton.Click += async (_, _) => await OpenIncidentAsync();
@@ -96,7 +97,7 @@ public partial class MainWindow : Window
             _usageClosing = true;
             _stopping.Cancel();
             _session?.Close();
-            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync(), SaveTrendsAsync());
+            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync(), SaveTrendsAsync(), _automaticSave);
             _closingAfterUsageSave = true;
             Close();
         };
@@ -129,6 +130,7 @@ public partial class MainWindow : Window
         _session.LiveSampleRecorded += RecordUsage;
         _session.LiveSampleRecorded += CheckpointLiveHistory;
         _session.LiveSampleRecorded += RecordTrends;
+        _session.LiveSampleRecorded += ObserveAutomaticCapture;
         _ = _session.Run(_stopping.Token);
     }
 
@@ -346,6 +348,8 @@ public partial class MainWindow : Window
     {
         1 => CaptureMetric.Memory,
         2 => CaptureMetric.PrimaryDisk,
+        3 => CaptureMetric.SecondaryDisk,
+        4 => CaptureMetric.Network,
         _ => CaptureMetric.Cpu
     };
 
@@ -360,7 +364,12 @@ public partial class MainWindow : Window
                 var selected = HistoryList.SelectedItem is HistoryRow row
                     ? Array.FindIndex(opened.Observations, item => SampleKey.Of(item.Sample) == SampleKey.Of(row.Sample))
                     : opened.SelectedIndex;
-                recording = opened with { SelectedIndex = selected, Metric = SelectedIncidentMetric() };
+                recording = opened with
+                {
+                    SelectedIndex = selected,
+                    Metric = SelectedIncidentMetric(),
+                    Trigger = selected == opened.SelectedIndex ? opened.Trigger : null
+                };
             }
             else recording = LinuxIncidentRecording.Capture(_session, _selectedMoment is null ? null : _current,
                 SelectedIncidentMetric());
@@ -402,7 +411,11 @@ public partial class MainWindow : Window
             FileTypeFilter = [new FilePickerFileType("LnxMon incident") { Patterns = ["*.lnxincident"] }]
         });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (path is null) return;
+        if (path is not null) await OpenIncidentFileAsync(path);
+    }
+
+    private async Task OpenIncidentFileAsync(string path)
+    {
         try
         {
             var recording = await Task.Run(() => IncidentRecording.Load(path));
@@ -417,6 +430,8 @@ public partial class MainWindow : Window
             {
                 CaptureMetric.Memory => 1,
                 CaptureMetric.PrimaryDisk => 2,
+                CaptureMetric.SecondaryDisk => 3,
+                CaptureMetric.Network => 4,
                 _ => 0
             };
             var samples = recording.Observations.Select(o => o.Sample).ToArray();
@@ -427,6 +442,8 @@ public partial class MainWindow : Window
             HistoryList.SelectedItem = rows[samples.Length - 1 - recording.SelectedIndex];
             _updatingHistory = false;
             SelectHistory();
+            if (recording.Trigger is { } trigger)
+                AutomaticStatusText.Text = $"Saved trigger: {trigger.Metric} {trigger.Value:0.##} · limit {trigger.Threshold:0.##} · {trigger.HoldSeconds} samples";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
                                    System.Text.Json.JsonException or OverflowException)
