@@ -61,7 +61,7 @@
       </StackPanel>
       <Button x:Name="RefreshDevicesButton" Grid.Column="3" Content="Refresh devices" VerticalAlignment="Bottom" />
     </Grid>
-    <TabControl Grid.Row="4">
+    <TabControl x:Name="MainTabs" Grid.Row="4">
       <TabItem Header="Processes">
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Margin="0,10,0,0">
           <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
@@ -118,6 +118,22 @@
             <local:ResourceHistoryChart x:Name="HistoryChart" Height="110" />
           </StackPanel>
           <ListBox x:Name="HistoryList" Grid.Row="2" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
+      <TabItem x:Name="TrendsTab" Header="Trends">
+        <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <ComboBox x:Name="TrendMetricBox" AutomationProperties.Name="Trend metric" />
+            <ComboBox x:Name="TrendRangeBox" AutomationProperties.Name="Trend range" />
+            <TextBlock x:Name="TrendStatusText" VerticalAlignment="Center" />
+          </StackPanel>
+          <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*" ColumnSpacing="8">
+            <TextBox x:Name="ProbeTargetBox" PlaceholderText="ICMP hostname or IP address" AutomationProperties.Name="ICMP target" />
+            <Button x:Name="ProbeButton" Grid.Column="1" Content="Start probe" />
+            <TextBlock x:Name="ProbeStatusText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Grid>
+          <local:TrendChart x:Name="TrendPlot" Grid.Row="2" Height="75" AutomationProperties.Name="Minute averages" />
+          <ListBox x:Name="TrendList" Grid.Row="3" FontFamily="monospace" AutomationProperties.Name="Minute observations" />
         </Grid>
       </TabItem>
       <TabItem Header="Usage">

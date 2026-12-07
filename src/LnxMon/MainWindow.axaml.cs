@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        InitializeTrends();
         SortBox.ItemsSource = new[] { "CPU", "Memory", "Disk I/O", "Name" };
         SortBox.SelectedIndex = 0;
         ExportKindBox.ItemsSource = new[] { "Resources", "Processes", "Usage", "Connections" };
@@ -82,6 +83,7 @@ public partial class MainWindow : Window
             if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
             if (_stopping.IsCancellationRequested) return;
             var recovered = OperatingSystem.IsLinux() ? await LoadLiveHistoryAsync() : [];
+            if (OperatingSystem.IsLinux() && !_stopping.IsCancellationRequested) await LoadTrendsAsync();
             if (_stopping.IsCancellationRequested) return;
             StartMonitoring(recovered);
             await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
@@ -94,7 +96,7 @@ public partial class MainWindow : Window
             _usageClosing = true;
             _stopping.Cancel();
             _session?.Close();
-            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync());
+            await Task.WhenAll(SaveUsageArchiveAsync(), SaveLiveHistoryAsync(), SaveTrendsAsync());
             _closingAfterUsageSave = true;
             Close();
         };
@@ -126,6 +128,7 @@ public partial class MainWindow : Window
         _session.Recorded += ShowLatest;
         _session.LiveSampleRecorded += RecordUsage;
         _session.LiveSampleRecorded += CheckpointLiveHistory;
+        _session.LiveSampleRecorded += RecordTrends;
         _ = _session.Run(_stopping.Token);
     }
 

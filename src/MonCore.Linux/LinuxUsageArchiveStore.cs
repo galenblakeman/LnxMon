@@ -21,7 +21,7 @@ public sealed class LinuxUsageArchiveStore
     public Task SaveAsync(UsageArchiveState state, CancellationToken token = default) =>
         UsageArchive.SaveAsync(Path, state, token);
 
-    internal static string StatePath(string fileName)
+    public static string StatePath(string fileName)
     {
         var stateHome = Environment.GetEnvironmentVariable("XDG_STATE_HOME");
         if (string.IsNullOrWhiteSpace(stateHome) || !System.IO.Path.IsPathRooted(stateHome))
