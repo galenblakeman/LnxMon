@@ -1,6 +1,6 @@
 # LnxMon
 
-LnxMon is an early Linux resource monitor built with .NET 10, Avalonia 12.1.4 and the portable MonCore monitoring library. It currently records host CPU, memory, one block device, one network interface, accessible processes and process-owned network endpoints. The desktop shows live readings, ranked processes, connections, desktop startup entries, a recent CPU/memory/disk timeline, retained observations and session Usage; resource, process, connection and Usage CSV exports are available.
+LnxMon is an early Linux resource monitor built with .NET 10, Avalonia 12.1.4 and the portable MonCore monitoring library. It currently records host CPU, memory, one block device, one network interface, accessible processes and process-owned network endpoints. The desktop shows live readings, ranked processes, systemd services, desktop startup entries, a recent CPU/memory/disk timeline, retained observations and session Usage; resource, process, connection and Usage CSV exports are available.
 
 This is the first monitoring slice, not WinMon/MacMon feature parity. See [the parity status](docs/PARITY.md) for implemented and remaining work. User-facing performance tests and stress tools are outside LnxMon's scope.
 
@@ -25,8 +25,10 @@ The desktop needs a Linux X11 or Wayland session. The collector requires mounted
 - Network rates use `/proc/net/dev`, choosing the first non-loop interface unless an exact interface ID is supplied by the sampling caller. They are interface totals, not attributed per-app traffic.
 - Connections use `/proc/net/{tcp,udp,tcp6,udp6}` and match socket inodes to readable `/proc/<pid>/fd` links. Only endpoints with a verified process owner are listed. The view reports unmatched sockets, unreadable processes and scan limits as partial coverage; it does not measure per-app traffic.
 - Startup shows the effective XDG desktop autostart entries for the current user and desktop session. The user's `.desktop` file takes priority over a system file with the same name. Hidden entries, desktop filters and missing `TryExec` programs are shown as disabled. This is a read-only inventory; it does not include systemd services or other startup mechanisms.
+- Services shows a read-only snapshot of service units known to the systemd system manager, including inactive units. It does not include every installed unit file, templates without instances, or user-manager services. Refresh updates the snapshot; LnxMon does not start or stop services.
 
 Startup precedence and filters follow the [Desktop Application Autostart Specification](https://specifications.freedesktop.org/autostart/latest/); directory defaults follow the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/).
+The Services inventory uses the [systemd 249 `systemctl list-units` interface](https://www.freedesktop.org/software/systemd/man/249/systemctl.html), which is the version checked in the Ubuntu/WSL environment.
 - Accessible processes use `/proc/<pid>/stat`, `/proc/<pid>/io` and the `exe` link. Resident bytes are physical resident pages. A process's start time distinguishes PID reuse; denied I/O or path readings remain unavailable. A process that exits during enumeration is counted as unavailable.
 - Rates require two observations from the same process or device. A missing source, counter rollback or interval longer than ten seconds breaks the rate. A dash means unavailable rather than zero.
 

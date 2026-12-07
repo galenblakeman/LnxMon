@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     private bool _updatingHistory;
     private StartupInventoryResult? _startupInventory;
     private bool _startupLoading;
+    private LinuxServiceInventoryResult? _servicesInventory;
+    private bool _servicesLoading;
 
     public MainWindow()
     {
@@ -30,11 +32,13 @@ public partial class MainWindow : Window
         ConnectionsSearchBox.TextChanged += (_, _) => ShowConnections();
         StartupSearchBox.TextChanged += (_, _) => ShowStartup();
         StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
+        ServicesSearchBox.TextChanged += (_, _) => ShowServices();
+        ServicesRefreshButton.Click += async (_, _) => await RefreshServicesAsync();
         SortBox.SelectionChanged += (_, _) => ShowProcesses();
         Opened += async (_, _) =>
         {
             StartMonitoring();
-            await RefreshStartupAsync();
+            await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
         };
         Closed += (_, _) =>
         {
@@ -204,6 +208,48 @@ public partial class MainWindow : Window
         StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
             $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
             (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)");
+    }
+
+    private async Task RefreshServicesAsync()
+    {
+        if (_servicesLoading) return;
+        _servicesLoading = true;
+        ServicesRefreshButton.IsEnabled = false;
+        ServicesStatusText.Text = "Reading systemd services…";
+        try
+        {
+            var result = await LinuxServiceInventory.ReadAsync(_stopping.Token);
+            if (_stopping.IsCancellationRequested) return;
+            _servicesInventory = result;
+            ShowServices();
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        finally
+        {
+            _servicesLoading = false;
+            ServicesRefreshButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowServices()
+    {
+        if (_servicesInventory is not { } inventory) return;
+        if (!inventory.Available)
+        {
+            ServicesStatusText.Text = inventory.Error;
+            ServicesList.ItemsSource = Array.Empty<string>();
+            return;
+        }
+        var query = ServicesSearchBox.Text?.Trim();
+        IEnumerable<LinuxService> services = inventory.Services;
+        if (!string.IsNullOrEmpty(query)) services = services.Where(service =>
+            service.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            service.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
+        ServicesList.ItemsSource = services.Take(200).Select(service =>
+            $"{service.Unit,-38}  {service.Active,-12}  {service.Sub,-10}  {service.Description}").ToArray();
+        ServicesStatusText.Text = $"{inventory.Services.Count} systemd service units in memory · " +
+            $"{inventory.Services.Count(service => service.Active == "active")} active · " +
+            $"{inventory.Services.Count(service => service.Active == "failed")} failed";
     }
 
     private async Task ExportAsync()

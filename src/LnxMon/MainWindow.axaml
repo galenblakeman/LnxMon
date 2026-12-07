@@ -63,6 +63,16 @@
           <ListBox x:Name="ConnectionsList" Grid.Row="2" FontFamily="monospace" />
         </Grid>
       </TabItem>
+      <TabItem Header="Services">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="ServicesStatusText" Text="Waiting for service inventory" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <Button x:Name="ServicesRefreshButton" Grid.Column="1" Content="Refresh" />
+          </Grid>
+          <TextBox x:Name="ServicesSearchBox" Grid.Row="1" PlaceholderText="Search unit or description" />
+          <ListBox x:Name="ServicesList" Grid.Row="2" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
       <TabItem Header="Startup">
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
