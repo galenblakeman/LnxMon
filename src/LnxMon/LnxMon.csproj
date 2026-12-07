@@ -12,5 +12,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <PackageReference Include="MonCore" Version="[6.0.2-macos.1]" />
+    <ProjectReference Include="../MonCore.Linux/MonCore.Linux.csproj" />
   </ItemGroup>
 </Project>

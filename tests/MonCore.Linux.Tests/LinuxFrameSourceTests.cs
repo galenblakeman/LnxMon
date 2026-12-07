@@ -1,0 +1,220 @@
+using MonCore.Linux;
+using MonCore.Monitoring;
+using NUnit.Framework;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+
+namespace MonCore.Linux.Tests;
+
+[TestFixture]
+public sealed class LinuxFrameSourceTests
+{
+    [Test]
+    public void ProcfsSocketRowsDecodeBothAddressFamilies()
+    {
+        const string ipv4 = "0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 123 1";
+        const string ipv6 = "0: 00000000000000000000000001000000:1F90 00000000000000000000000001000000:0035 01 00000000:00000000 00:00000000 00000000 1000 0 456 1";
+
+        Assert.That(LinuxConnectionsReader.TryParse(ipv4, TransportProtocol.Tcp, false, out var v4), Is.True);
+        Assert.That(LinuxConnectionsReader.TryParse(ipv6, TransportProtocol.Tcp, true, out var v6), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(v4!.Local, Is.EqualTo(new IPEndPoint(IPAddress.Loopback, 80)));
+            Assert.That(v4.Remote, Is.Null);
+            Assert.That(v4.State, Is.EqualTo(TcpState.Listen));
+            Assert.That(v6!.Local, Is.EqualTo(new IPEndPoint(IPAddress.IPv6Loopback, 8080)));
+            Assert.That(v6.Remote, Is.EqualTo(new IPEndPoint(IPAddress.IPv6Loopback, 53)));
+            Assert.That(v6.State, Is.EqualTo(TcpState.Established));
+        });
+    }
+
+    [Test]
+    public void NativeListenerIsAttributedToItsExactProcessLifetime()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Requires Linux procfs.");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            using var source = new LinuxFrameSource();
+            var frame = source.Capture(new SamplingOptions());
+            var pid = Environment.ProcessId;
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var owner = frame.Full.Processes.Single(process => process.ProcessId == pid);
+            var endpoint = frame.Connections!.Connections.Single(connection =>
+                connection.ProcessId == pid && connection.Protocol == TransportProtocol.Tcp &&
+                connection.LocalEndpoint.Port == port);
+            Assert.Multiple(() =>
+            {
+                Assert.That(frame.Connections.Ipv4.Available, Is.True);
+                Assert.That(endpoint.State, Is.EqualTo(TcpState.Listen));
+                Assert.That(endpoint.Identity, Is.EqualTo(owner.Identity));
+            });
+        }
+        finally { listener.Stop(); }
+    }
+
+    [Test]
+    public void UnownedSocketIsReportedAsPartialCoverage()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(cpuUser: 100, cpuIdle: 900, processCpu: 50, processStart: 200,
+            diskReadSectors: 10, networkReceived: 1000);
+        fixture.WriteSocketTables();
+        using var source = fixture.CreateSource();
+        var frame = source.Capture(new SamplingOptions()).Connections!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Ipv4.Available, Is.True);
+            Assert.That(frame.Connections, Is.Empty);
+            Assert.That(frame.UnavailableSockets, Is.EqualTo(1));
+            Assert.That(frame.PartiallyAvailable, Is.True);
+        });
+    }
+
+    [Test]
+    public void NativeProcfsProducesACompleteInterval()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Requires Linux procfs.");
+        using var source = new LinuxFrameSource();
+        var first = source.Capture(new SamplingOptions()).Full;
+        Thread.Sleep(1100);
+        var second = source.Capture(new SamplingOptions()).Full;
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.TotalCpuPercent, Is.Null);
+            Assert.That(second.TotalCpuPercent, Is.InRange(0, 100));
+            Assert.That(second.Resources.TotalMemoryBytes, Is.GreaterThan(0));
+            Assert.That(second.Processes, Is.Not.Empty);
+        });
+    }
+
+    [Test]
+    public void TwoObservationsProduceNativeResourceAndProcessRates()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(cpuUser: 100, cpuIdle: 900, processCpu: 50, processStart: 200,
+            diskReadSectors: 10, networkReceived: 1000);
+        using var source = fixture.CreateSource();
+
+        var first = source.Capture(new SamplingOptions()).Full;
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.TotalCpuPercent, Is.Null);
+            Assert.That(first.Processes.Single().ObservedCpuPercent, Is.Null);
+            Assert.That(first.Resources.UsedMemoryBytes, Is.EqualTo(512UL * 1024));
+            Assert.That(first.Resources.DiskReadBytesPerSecond, Is.Null);
+        });
+
+        fixture.Write(cpuUser: 130, cpuIdle: 970, processCpu: 60, processStart: 200,
+            diskReadSectors: 15, networkReceived: 1600);
+        var second = source.Capture(new SamplingOptions()).Full;
+        var process = second.Processes.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(second.TotalCpuPercent, Is.EqualTo(30).Within(0.01));
+            Assert.That(second.LogicalProcessorPercents![0], Is.EqualTo(30).Within(0.01));
+            Assert.That(process.ObservedCpuPercent, Is.EqualTo(10).Within(0.01));
+            Assert.That(process.LifetimeDomain, Is.EqualTo(ProcessLifetimeDomain.UnixMicroseconds));
+            Assert.That(process.CreationTicks, Is.EqualTo(2_000_000));
+            Assert.That(process.Name, Is.EqualTo("worker) special"));
+            Assert.That(process.WorkingSetBytes, Is.EqualTo((ulong)Environment.SystemPageSize * 3));
+            Assert.That(second.Resources.DiskReadBytesPerSecond, Is.GreaterThan(0));
+            Assert.That(second.Resources.ReceiveBytesPerSecond, Is.GreaterThan(0));
+        });
+    }
+
+    [Test]
+    public void PidReuseAndCounterRollbackDoNotBorrowRates()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(cpuUser: 100, cpuIdle: 900, processCpu: 50, processStart: 200,
+            diskReadSectors: 10, networkReceived: 1000);
+        using var source = fixture.CreateSource();
+        source.Capture(new SamplingOptions());
+        fixture.Write(cpuUser: 150, cpuIdle: 950, processCpu: 5, processStart: 300,
+            diskReadSectors: 9, networkReceived: 900);
+
+        var second = source.Capture(new SamplingOptions()).Full;
+        Assert.Multiple(() =>
+        {
+            Assert.That(second.Processes.Single().CreationTicks, Is.EqualTo(3_000_000));
+            Assert.That(second.Processes.Single().ObservedCpuPercent, Is.Null);
+            Assert.That(second.Processes.Single().IoBytesPerSecond, Is.Null);
+            Assert.That(second.Resources.DiskReadBytesPerSecond, Is.Null);
+            Assert.That(second.Resources.ReceiveBytesPerSecond, Is.Null);
+        });
+
+        source.Reset();
+        Assert.That(source.Capture(new SamplingOptions()).Full.TotalCpuPercent, Is.Null);
+    }
+
+    [Test]
+    public void SelectedDevicesRemainUnavailableWhenMissing()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(cpuUser: 100, cpuIdle: 900, processCpu: 50, processStart: 200,
+            diskReadSectors: 10, networkReceived: 1000);
+        using var source = fixture.CreateSource();
+        var sample = source.Capture(new SamplingOptions(PrimaryDrive: "missing", NetworkInterfaceId: "missing")).Full;
+        Assert.Multiple(() =>
+        {
+            Assert.That(sample.Resources.DiskName, Is.Empty);
+            Assert.That(sample.Resources.NetworkId, Is.Empty);
+            Assert.That(sample.Resources.DiskActivePercent, Is.Null);
+            Assert.That(sample.Resources.ReceiveBytesPerSecond, Is.Null);
+        });
+    }
+
+    private sealed class ProcFixture : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), "LnxMon-tests-" + Guid.NewGuid().ToString("N"));
+        private string Proc => Path.Combine(_root, "proc");
+        private string Sys => Path.Combine(_root, "sys");
+
+        public ProcFixture()
+        {
+            Directory.CreateDirectory(Path.Combine(Proc, "net"));
+            Directory.CreateDirectory(Path.Combine(Proc, "42"));
+            Directory.CreateDirectory(Path.Combine(Sys, "block", "sda"));
+        }
+
+        public LinuxFrameSource CreateSource() => new(Proc, Sys, 100);
+
+        public void WriteSocketTables()
+        {
+            File.WriteAllText(Path.Combine(Proc, "net", "tcp"),
+                "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n" +
+                "0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 123 1\n");
+            foreach (var name in new[] { "udp", "tcp6", "udp6" })
+                File.WriteAllText(Path.Combine(Proc, "net", name), "sl local_address rem_address st inode\n");
+        }
+
+        public void Write(ulong cpuUser, ulong cpuIdle, ulong processCpu, long processStart,
+            ulong diskReadSectors, ulong networkReceived)
+        {
+            var cpu = $"cpu {cpuUser} 0 0 {cpuIdle} 0 0 0 0 0 0";
+            File.WriteAllText(Path.Combine(Proc, "stat"), cpu + "\n" + cpu.Replace("cpu ", "cpu0 ") + "\n");
+            File.WriteAllText(Path.Combine(Proc, "meminfo"),
+                "MemTotal: 1024 kB\nMemAvailable: 512 kB\nCached: 128 kB\n");
+            File.WriteAllText(Path.Combine(Proc, "diskstats"),
+                $"8 0 sda 1 0 {diskReadSectors} 0 0 0 10 0 0 10 0 0 0 0\n");
+            File.WriteAllText(Path.Combine(Proc, "net", "dev"),
+                $"Inter-| Receive | Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\neth0: {networkReceived} 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\n");
+            var fields = Enumerable.Repeat("0", 22).ToArray();
+            fields[0] = "S";
+            fields[1] = "1";
+            fields[11] = processCpu.ToString();
+            fields[12] = "0";
+            fields[17] = "2";
+            fields[19] = processStart.ToString();
+            fields[21] = "3";
+            File.WriteAllText(Path.Combine(Proc, "42", "stat"),
+                $"42 (worker) special) {string.Join(' ', fields)}\n");
+            File.WriteAllText(Path.Combine(Proc, "42", "io"), "read_bytes: 100\nwrite_bytes: 50\n");
+        }
+
+        public void Dispose() => Directory.Delete(_root, recursive: true);
+    }
+}

@@ -1,12 +1,89 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:LnxMon"
         x:Class="LnxMon.MainWindow"
-        Title="LnxMon"
-        Width="720" Height="480" MinWidth="480" MinHeight="320">
-  <StackPanel Margin="32" Spacing="12" VerticalAlignment="Center">
-    <TextBlock Text="LnxMon" FontSize="32" FontWeight="SemiBold" />
-    <TextBlock Text="Linux resource monitor" FontSize="18" />
-    <TextBlock Text="The desktop shell is ready. Linux collectors and shared MonCore integration are next."
-               TextWrapping="Wrap" />
-  </StackPanel>
+        Title="LnxMon" Width="900" Height="680" MinWidth="640" MinHeight="460">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="14">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <StackPanel Spacing="3">
+        <TextBlock Text="LnxMon" FontSize="26" FontWeight="SemiBold" />
+        <TextBlock x:Name="StatusText" Text="Waiting for Linux measurements" Opacity="0.7" />
+      </StackPanel>
+      <ComboBox x:Name="ExportKindBox" Grid.Column="1" MinWidth="130" VerticalAlignment="Center" />
+      <Button x:Name="ExportButton" Grid.Column="2" Content="Export CSV…" VerticalAlignment="Center" />
+    </Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="12">
+      <Border Grid.Column="0" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="CPU" FontWeight="SemiBold" />
+          <TextBlock x:Name="CpuText" Text="—" FontSize="24" />
+          <ProgressBar x:Name="CpuBar" Minimum="0" Maximum="100" Height="8" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="1" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Memory" FontWeight="SemiBold" />
+          <TextBlock x:Name="MemoryText" Text="—" FontSize="24" />
+          <ProgressBar x:Name="MemoryBar" Minimum="0" Maximum="100" Height="8" />
+        </StackPanel>
+      </Border>
+      <Border Grid.Column="2" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Disk activity" FontWeight="SemiBold" />
+          <TextBlock x:Name="DiskText" Text="—" FontSize="24" />
+          <ProgressBar x:Name="DiskBar" Minimum="0" Maximum="100" Height="8" />
+        </StackPanel>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="12">
+      <StackPanel Grid.Column="0" Spacing="2">
+        <TextBlock Text="Network" FontWeight="SemiBold" />
+        <TextBlock x:Name="NetworkText" Text="—" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="2">
+        <TextBlock Text="Disk I/O" FontWeight="SemiBold" />
+        <TextBlock x:Name="DiskRateText" Text="—" />
+      </StackPanel>
+    </Grid>
+    <TabControl Grid.Row="3">
+      <TabItem Header="Processes">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <TextBlock x:Name="ProcessMomentText" Text="Live processes" VerticalAlignment="Center" />
+            <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="Search name or PID" />
+            <ComboBox x:Name="SortBox" Grid.Column="2" MinWidth="120" />
+          </Grid>
+          <ListBox x:Name="ProcessList" Grid.Row="1" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
+      <TabItem Header="Connections">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <TextBlock x:Name="ConnectionsStatusText" Text="Waiting for endpoint observations" TextWrapping="Wrap" />
+          <TextBox x:Name="ConnectionsSearchBox" Grid.Row="1" PlaceholderText="Search process, PID or endpoint" />
+          <ListBox x:Name="ConnectionsList" Grid.Row="2" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
+      <TabItem Header="History">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="HistoryStatusText" Text="Recent samples appear here" VerticalAlignment="Center" />
+            <Button x:Name="ReturnLiveButton" Grid.Column="1" Content="Return to live" IsEnabled="False" />
+          </Grid>
+          <StackPanel Grid.Row="1" Spacing="4">
+            <TextBlock Text="CPU · blue    Memory · teal    Disk activity · orange" Opacity="0.7" />
+            <local:ResourceHistoryChart x:Name="HistoryChart" Height="110" />
+          </StackPanel>
+          <ListBox x:Name="HistoryList" Grid.Row="2" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
+      <TabItem Header="Usage">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
+          <TextBlock x:Name="UsageStatusText" Text="Usage accumulates while monitoring" />
+          <ListBox x:Name="UsageList" Grid.Row="1" FontFamily="monospace" />
+        </Grid>
+      </TabItem>
+    </TabControl>
+    <TextBlock Grid.Row="4" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
+               TextWrapping="Wrap" Opacity="0.7" />
+  </Grid>
 </Window>

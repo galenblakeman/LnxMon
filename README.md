@@ -1,23 +1,34 @@
 # LnxMon
 
-LnxMon is the planned Linux companion to WinMon and MacMon. This repository currently contains a minimal .NET 10 and Avalonia 12.1 desktop shell. It does not collect or display system measurements yet.
+LnxMon is an early Linux resource monitor built with .NET 10, Avalonia 12.1.4 and the portable MonCore monitoring library. It currently records host CPU, memory, one block device, one network interface, accessible processes and process-owned network endpoints. The desktop shows live readings, ranked processes, connections, a recent CPU/memory/disk timeline, retained observations and session Usage; resource, process, connection and Usage CSV exports are available.
 
-## Build
+This is the first monitoring slice, not WinMon/MacMon feature parity. See [the parity status](docs/PARITY.md) for implemented and remaining work. User-facing performance tests and stress tools are outside LnxMon's scope.
 
-Install the .NET 10 SDK selected by `global.json`, then run:
+## Build and run
+
+Install the .NET 10 SDK selected by `global.json`. On Linux, run:
 
 ```sh
-dotnet restore LnxMon.slnx
-dotnet build LnxMon.slnx --no-restore
+dotnet restore LnxMon.slnx --locked-mode -m:1
+dotnet build LnxMon.slnx --no-restore -m:1
+dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore
+dotnet run --project src/LnxMon --no-restore
 ```
 
-Run `dotnet run --project src/LnxMon` on a Linux desktop with an X11 or Wayland session. Avalonia uses X11 or XWayland by default.
+The desktop needs a Linux X11 or Wayland session. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
 
-## Next steps
+## Current measurement semantics
 
-- Add a Linux sampling adapter that implements MonCore's `IFrameSource`.
-- Reference a versioned MonCore package after the MacMon portability patch is reconciled upstream.
-- Define Linux-specific measurement and availability semantics before adding dashboard fields.
-- Validate on real Linux systems, then add focused tests, packaging, and distribution support.
+- System and logical CPU use adjacent `/proc/stat` counter observations. Process CPU is its share of the whole machine, not a percentage of one core. The first interval and reset/gap intervals are unavailable.
+- Memory uses `MemTotal` and `MemAvailable` from `/proc/meminfo`; used memory is their difference. This is a host reading, not a container memory-limit reading.
+- Disk rates and activity use `/proc/diskstats`. Automatic selection takes the first non-loop block device present in `/sys/block`; it does not combine devices or show filesystem free capacity. Linux diskstats sector counters are interpreted in 512-byte units.
+- Network rates use `/proc/net/dev`, choosing the first non-loop interface unless an exact interface ID is supplied by the sampling caller. They are interface totals, not attributed per-app traffic.
+- Connections use `/proc/net/{tcp,udp,tcp6,udp6}` and match socket inodes to readable `/proc/<pid>/fd` links. Only endpoints with a verified process owner are listed. The view reports unmatched sockets, unreadable processes and scan limits as partial coverage; it does not measure per-app traffic.
+- Accessible processes use `/proc/<pid>/stat`, `/proc/<pid>/io` and the `exe` link. Resident bytes are physical resident pages. A process's start time distinguishes PID reuse; denied I/O or path readings remain unavailable. A process that exits during enumeration is counted as unavailable.
+- Rates require two observations from the same process or device. A missing source, counter rollback or interval longer than ten seconds breaks the rate. A dash means unavailable rather than zero.
 
-The initial project intentionally has no MonCore package pin or copied monitoring code.
+The desktop currently samples once per second. MonCore bounds retained history to ten minutes by default. History inspection does not stop live collection. CSV exports snapshot the retained observations before opening the save picker and write through MonCore's atomic CSV writer.
+
+## Dependency provenance
+
+`MonCore 6.0.2-macos.1` was copied from the sibling MacMon pinned local feed. Its package SHA-256 is `DC5F7A8BDA37D0E11172ED96CA99ADF29172AEE8FFAC5DF1411A0BA2CB116437`. MacMon's new-core handoff was still awaiting complete native validation when this pin was made. Replace this package only with a separately versioned, validated shared build; do not reuse its identity for different bytes.
