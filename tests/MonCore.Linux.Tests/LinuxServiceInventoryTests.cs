@@ -22,6 +22,27 @@ public sealed class LinuxServiceInventoryTests
         });
     }
 
+    [Test]
+    public void StartupUnitFilesRetainActivationTypesAndReportedEnablement()
+    {
+        const string json = """
+            [{"unit_file":"worker.socket","state":"enabled"},
+             {"unit_file":"worker.timer","state":"disabled"},
+             {"unit_file":"worker.service","state":"static"}]
+            """;
+        var startup = LinuxServiceInventory.ParseUnitFiles(json);
+        var services = LinuxServiceInventory.Merge(new LinuxServiceInventoryResult([], null), json);
+        Assert.Multiple(() =>
+        {
+            Assert.That(startup.Error, Is.Null);
+            Assert.That(startup.Units, Is.EqualTo(new LinuxStartupUnit[]
+            {
+                new("worker.service", "static"), new("worker.socket", "enabled"), new("worker.timer", "disabled")
+            }));
+            Assert.That(services.Services.Select(service => service.Unit), Is.EqualTo(new[] { "worker.service" }));
+        });
+    }
+
     [TestCase("worker.service", true)]
     [TestCase("worker@instance.service", true)]
     [TestCase("worker@.service", false)]

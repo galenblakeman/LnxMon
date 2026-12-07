@@ -18,6 +18,9 @@ public sealed record LinuxServiceJob(uint Id, string Unit, string Type, string S
 
 public sealed record LinuxServiceJobsResult(IReadOnlyList<LinuxServiceJob> Jobs, string? Error);
 
+public sealed record LinuxStartupUnit(string Unit, string Enablement);
+public sealed record LinuxStartupUnitsResult(IReadOnlyList<LinuxStartupUnit> Units, string? Error);
+
 /// <summary>Systemd service inventory, pending jobs and explicitly requested actions.</summary>
 public static class LinuxServiceInventory
 {
@@ -35,6 +38,15 @@ public static class LinuxServiceInventory
         var live = liveResponse.Output is null ? new LinuxServiceInventoryResult([], liveResponse.Error) : Parse(liveResponse.Output);
         var filesResponse = await RunAsync(executable, user, ["list-unit-files", "--type=service", "--all", "--output=json"], cancellationToken);
         return Merge(live, filesResponse.Output, filesResponse.Error);
+    }
+
+    public static async Task<LinuxStartupUnitsResult> ReadStartupUnitsAsync(bool user,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists(Executable)) return new([], "systemctl is unavailable");
+        var response = await RunAsync(Executable, user,
+            ["list-unit-files", "--type=service,socket,timer,path,target", "--all", "--output=json"], cancellationToken);
+        return ParseUnitFiles(response.Output, response.Error);
     }
 
     public static async Task<LinuxServiceJobsResult> ReadJobsAsync(bool user, CancellationToken cancellationToken = default)
@@ -133,41 +145,42 @@ public static class LinuxServiceInventory
     internal static LinuxServiceInventoryResult Merge(LinuxServiceInventoryResult live, string? filesJson,
         string? filesError = null)
     {
-        Dictionary<string, string>? files = null;
-        if (filesJson is not null)
-        {
-            try
-            {
-                using var document = JsonDocument.Parse(filesJson);
-                if (document.RootElement.ValueKind == JsonValueKind.Array)
-                {
-                    files = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var item in document.RootElement.EnumerateArray())
-                    {
-                        if (item.ValueKind != JsonValueKind.Object) continue;
-                        var unit = Get(item, "unit_file");
-                        if (unit.EndsWith(".service", StringComparison.Ordinal)) files.TryAdd(unit, Get(item, "state"));
-                        if (files.Count > 4096) { files = null; filesError = "Too many installed service units"; break; }
-                    }
-                }
-                else filesError = "Invalid systemctl unit-file response";
-            }
-            catch (JsonException) { filesError = "Invalid systemctl unit-file response"; }
-        }
-        if (files is null && live.Error is not null) return new([], $"{live.Error}; {filesError ?? "unit files unavailable"}");
+        var installed = ParseUnitFiles(filesJson, filesError);
+        var filesAvailable = installed.Error is null;
+        if (!filesAvailable && live.Error is not null) return new([], $"{live.Error}; {installed.Error}");
         var merged = live.Services.ToDictionary(service => service.Unit, StringComparer.Ordinal);
-        if (files is not null)
+        foreach (var (unit, state) in installed.Units)
         {
-            foreach (var (unit, state) in files)
-            {
-                if (merged.TryGetValue(unit, out var service)) merged[unit] = service with { Enablement = state };
-                else merged[unit] = new LinuxService(unit, "—", live.Error is null ? "not loaded" : "unknown", "—", "", state);
-            }
+            if (!unit.EndsWith(".service", StringComparison.Ordinal)) continue;
+            if (merged.TryGetValue(unit, out var service)) merged[unit] = service with { Enablement = state };
+            else merged[unit] = new LinuxService(unit, "—", live.Error is null ? "not loaded" : "unknown", "—", "", state);
         }
-        var warning = files is null ? filesError ?? "Installed unit files unavailable" : live.Error;
+        var warning = installed.Error ?? live.Error;
         return new(merged.Values.OrderByDescending(service => service.Active == "failed")
             .ThenByDescending(service => service.Active == "active")
             .ThenBy(service => service.Unit, StringComparer.OrdinalIgnoreCase).ToArray(), null, warning);
+    }
+
+    internal static LinuxStartupUnitsResult ParseUnitFiles(string? json, string? error = null)
+    {
+        if (json is null) return new([], error ?? "Installed unit files unavailable");
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return new([], "Invalid systemctl unit-file response");
+            var units = new Dictionary<string, LinuxStartupUnit>(StringComparer.Ordinal);
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var unit = Get(item, "unit_file");
+                var state = Get(item, "state");
+                if (unit.Length == 0 || state.Length == 0) continue;
+                units.TryAdd(unit, new LinuxStartupUnit(unit, state));
+                if (units.Count > 4096) return new([], "Too many installed unit files");
+            }
+            return new(units.Values.OrderBy(unit => unit.Unit, StringComparer.OrdinalIgnoreCase).ToArray(), null);
+        }
+        catch (JsonException) { return new([], "Invalid systemctl unit-file response"); }
     }
 
     internal static LinuxServiceInventoryResult Parse(string json)

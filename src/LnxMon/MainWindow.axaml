@@ -122,9 +122,10 @@
       </TabItem>
       <TabItem Header="Startup">
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <TextBlock x:Name="StartupStatusText" Text="Waiting for startup inventory" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button x:Name="StartupRefreshButton" Grid.Column="1" Content="Refresh" />
+            <ComboBox x:Name="StartupSourceBox" Grid.Column="1" AutomationProperties.Name="Startup inventory source" />
+            <Button x:Name="StartupRefreshButton" Grid.Column="2" Content="Refresh" />
           </Grid>
           <TextBox x:Name="StartupSearchBox" Grid.Row="1" PlaceholderText="Search name, command or file" />
           <ListBox x:Name="StartupList" Grid.Row="2" FontFamily="monospace" />

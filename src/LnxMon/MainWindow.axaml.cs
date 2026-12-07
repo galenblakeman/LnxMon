@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private DateTimeOffset _historyNoticeUntil;
     private StartupInventoryResult? _startupInventory;
     private bool _startupLoading;
+    private LinuxStartupUnitsResult? _startupUnits;
     private string? _primaryDiskId;
     private string? _secondaryDiskId;
     private string? _networkInterfaceId;
@@ -68,6 +69,14 @@ public partial class MainWindow : Window
         };
         PinProcessButton.Click += (_, _) => ToggleProcessPin();
         ConnectionsSearchBox.TextChanged += (_, _) => ShowConnections();
+        StartupSourceBox.ItemsSource = new[] { "Desktop autostart", "System units", "User units" };
+        StartupSourceBox.SelectedIndex = 0;
+        StartupSourceBox.SelectionChanged += async (_, _) =>
+        {
+            _startupUnits = null;
+            StartupList.ItemsSource = Array.Empty<string>();
+            await RefreshStartupAsync();
+        };
         StartupSearchBox.TextChanged += (_, _) => ShowStartup();
         StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
         InitializeServices();
@@ -532,33 +541,47 @@ public partial class MainWindow : Window
             StartupStatusText.Text = "Linux desktop startup inventory requires Linux";
             return;
         }
+        if (_stopping.IsCancellationRequested) return;
         _startupLoading = true;
-        StartupRefreshButton.IsEnabled = false;
-        StartupStatusText.Text = "Reading XDG autostart entries…";
+        StartupRefreshButton.IsEnabled = StartupSourceBox.IsEnabled = false;
+        var source = StartupSourceBox.SelectedIndex;
+        StartupStatusText.Text = source == 0 ? "Reading XDG autostart entries…" : "Reading systemd enablement…";
         try
         {
-            var result = await Task.Run(() => LinuxStartupInventory.Scan(StartupEnvironment.Current()));
-            if (_stopping.IsCancellationRequested) return;
-            _startupInventory = result;
-            ShowStartup();
+            if (source == 0)
+                _startupInventory = await Task.Run(() => LinuxStartupInventory.Scan(StartupEnvironment.Current()));
+            else
+                _startupUnits = await LinuxServiceInventory.ReadStartupUnitsAsync(source == 2, _stopping.Token);
+            if (!_stopping.IsCancellationRequested) ShowStartup();
         }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         finally
         {
             _startupLoading = false;
-            StartupRefreshButton.IsEnabled = true;
+            StartupRefreshButton.IsEnabled = StartupSourceBox.IsEnabled = true;
         }
     }
 
     private void ShowStartup()
     {
+        var query = StartupSearchBox.Text?.Trim() ?? "";
+        if (StartupSourceBox.SelectedIndex > 0)
+        {
+            if (_startupUnits is not { } units) return;
+            StartupStatusText.Text = units.Error ?? $"{units.Units.Count} installed units · " +
+                $"{units.Units.Count(unit => unit.Enablement is "enabled" or "enabled-runtime")} enabled";
+            StartupList.ItemsSource = units.Units.Where(unit =>
+                    unit.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    unit.Enablement.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .Select(unit => $"{unit.Unit,-50}  {unit.Enablement}").ToArray();
+            return;
+        }
         if (_startupInventory is not { } inventory) return;
-        var query = StartupSearchBox.Text?.Trim();
-        IEnumerable<StartupEntry> entries = inventory.Entries;
-        if (!string.IsNullOrEmpty(query)) entries = entries.Where(entry =>
+        var entries = inventory.Entries.Where(entry =>
             entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             entry.Command.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             entry.FileName.Contains(query, StringComparison.OrdinalIgnoreCase));
-        StartupList.ItemsSource = entries.Take(200).Select(entry =>
+        StartupList.ItemsSource = entries.Select(entry =>
             $"{entry.Name,-28}  {entry.State,-8}  {entry.Scope,-6}  {entry.Reason}  {entry.Command}").ToArray();
         StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
             $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
