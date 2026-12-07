@@ -36,4 +36,57 @@ public sealed class LinuxServiceInventoryTests
             Assert.That(LinuxServiceInventory.Parse("{}").Available, Is.False);
         });
     }
+
+    [Test]
+    public void InstalledUnitsMergeWithRuntimeStatesAndIncludeTemplates()
+    {
+        var live = LinuxServiceInventory.Parse("""
+            [{"unit":"work.service","load":"loaded","active":"active","sub":"running","description":"Worker"}]
+            """);
+        const string files = """
+            [{"unit_file":"work.service","state":"enabled","vendor_preset":"enabled"},
+             {"unit_file":"idle.service","state":"disabled","vendor_preset":"disabled"},
+             {"unit_file":"worker@.service","state":"static","vendor_preset":null}]
+            """;
+        var result = LinuxServiceInventory.Merge(live, files);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Available, Is.True);
+            Assert.That(result.Warning, Is.Null);
+            Assert.That(result.Services, Has.Count.EqualTo(3));
+            Assert.That(result.Services.Single(service => service.Unit == "work.service").Enablement, Is.EqualTo("enabled"));
+            Assert.That(result.Services.Single(service => service.Unit == "idle.service").Active, Is.EqualTo("not loaded"));
+            Assert.That(result.Services.Single(service => service.Unit == "worker@.service").Enablement, Is.EqualTo("static"));
+        });
+    }
+
+    [Test]
+    public void MissingInstalledListPreservesLiveUnitsWithPartialStatus()
+    {
+        var live = LinuxServiceInventory.Parse("""
+            [{"unit":"work.service","load":"loaded","active":"active","sub":"running","description":"Worker"}]
+            """);
+        var result = LinuxServiceInventory.Merge(live, null, "unit-file query failed");
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Available, Is.True);
+            Assert.That(result.Warning, Is.EqualTo("unit-file query failed"));
+            Assert.That(result.Services, Has.Count.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void MissingRuntimeListPreservesInstalledUnitsWithUnknownState()
+    {
+        var live = new LinuxServiceInventoryResult([], "runtime query failed");
+        var result = LinuxServiceInventory.Merge(live, """
+            [{"unit_file":"work.service","state":"enabled","vendor_preset":null}]
+            """);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Available, Is.True);
+            Assert.That(result.Warning, Is.EqualTo("runtime query failed"));
+            Assert.That(result.Services.Single().Active, Is.EqualTo("unknown"));
+        });
+    }
 }

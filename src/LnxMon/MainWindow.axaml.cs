@@ -246,10 +246,11 @@ public partial class MainWindow : Window
             service.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             service.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
         ServicesList.ItemsSource = services.Take(200).Select(service =>
-            $"{service.Unit,-38}  {service.Active,-12}  {service.Sub,-10}  {service.Description}").ToArray();
-        ServicesStatusText.Text = $"{inventory.Services.Count} systemd service units in memory · " +
+            $"{service.Unit,-38}  {service.Active,-12}  {service.Enablement ?? "—",-14}  {service.Description}").ToArray();
+        ServicesStatusText.Text = $"{inventory.Services.Count} service units · " +
             $"{inventory.Services.Count(service => service.Active == "active")} active · " +
-            $"{inventory.Services.Count(service => service.Active == "failed")} failed";
+            $"{inventory.Services.Count(service => service.Active == "failed")} failed" +
+            (inventory.Warning is null ? "" : $" · partial: {inventory.Warning}");
     }
 
     private async Task ExportAsync()
