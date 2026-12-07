@@ -13,6 +13,8 @@ public partial class MainWindow : Window
     private MonitorSample? _current;
     private long? _selectedMoment;
     private bool _updatingHistory;
+    private StartupInventoryResult? _startupInventory;
+    private bool _startupLoading;
 
     public MainWindow()
     {
@@ -26,8 +28,14 @@ public partial class MainWindow : Window
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
         SearchBox.TextChanged += (_, _) => ShowProcesses();
         ConnectionsSearchBox.TextChanged += (_, _) => ShowConnections();
+        StartupSearchBox.TextChanged += (_, _) => ShowStartup();
+        StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
         SortBox.SelectionChanged += (_, _) => ShowProcesses();
-        Opened += (_, _) => StartMonitoring();
+        Opened += async (_, _) =>
+        {
+            StartMonitoring();
+            await RefreshStartupAsync();
+        };
         Closed += (_, _) =>
         {
             _stopping.Cancel();
@@ -155,6 +163,47 @@ public partial class MainWindow : Window
         UsageList.ItemsSource = _session.Usage.Apps.OrderByDescending(a => a.CpuTicks).Take(50)
             .Select(a => $"{a.Name,-28}  CPU {TimeSpan.FromTicks(a.CpuTicks),14:g}  " +
                          $"I/O {Size((ulong)Math.Max(0, a.IoBytes)),10}  Running {a.Running}").ToArray();
+    }
+
+    private async Task RefreshStartupAsync()
+    {
+        if (_startupLoading) return;
+        if (!OperatingSystem.IsLinux())
+        {
+            StartupStatusText.Text = "Linux desktop startup inventory requires Linux";
+            return;
+        }
+        _startupLoading = true;
+        StartupRefreshButton.IsEnabled = false;
+        StartupStatusText.Text = "Reading XDG autostart entries…";
+        try
+        {
+            var result = await Task.Run(() => LinuxStartupInventory.Scan(StartupEnvironment.Current()));
+            if (_stopping.IsCancellationRequested) return;
+            _startupInventory = result;
+            ShowStartup();
+        }
+        finally
+        {
+            _startupLoading = false;
+            StartupRefreshButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowStartup()
+    {
+        if (_startupInventory is not { } inventory) return;
+        var query = StartupSearchBox.Text?.Trim();
+        IEnumerable<StartupEntry> entries = inventory.Entries;
+        if (!string.IsNullOrEmpty(query)) entries = entries.Where(entry =>
+            entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            entry.Command.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            entry.FileName.Contains(query, StringComparison.OrdinalIgnoreCase));
+        StartupList.ItemsSource = entries.Take(200).Select(entry =>
+            $"{entry.Name,-28}  {entry.State,-8}  {entry.Scope,-6}  {entry.Reason}  {entry.Command}").ToArray();
+        StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
+            $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
+            (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)");
     }
 
     private async Task ExportAsync()
