@@ -17,6 +17,10 @@ public partial class MainWindow : Window
     private bool _startupLoading;
     private LinuxServiceInventoryResult? _servicesInventory;
     private bool _servicesLoading;
+    private string? _primaryDiskId;
+    private string? _secondaryDiskId;
+    private string? _networkInterfaceId;
+    private bool _updatingDevices;
 
     public MainWindow()
     {
@@ -34,9 +38,14 @@ public partial class MainWindow : Window
         StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
         ServicesSearchBox.TextChanged += (_, _) => ShowServices();
         ServicesRefreshButton.Click += async (_, _) => await RefreshServicesAsync();
+        PrimaryDiskBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
+        SecondaryDiskBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
+        NetworkInterfaceBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
+        RefreshDevicesButton.Click += (_, _) => RefreshDevices();
         SortBox.SelectionChanged += (_, _) => ShowProcesses();
         Opened += async (_, _) =>
         {
+            RefreshDevices();
             StartMonitoring();
             await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
         };
@@ -56,7 +65,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        _session = new MonitorSession(() => new LinuxFrameSource(), () => new SamplingOptions(),
+        _session = new MonitorSession(() => new LinuxFrameSource(), () => new SamplingOptions(
+                PrimaryDrive: Volatile.Read(ref _primaryDiskId),
+                SecondaryDrive: Volatile.Read(ref _secondaryDiskId),
+                NetworkInterfaceId: Volatile.Read(ref _networkInterfaceId)),
             action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
             retainUsageHistory: true, retainConnectionProcessSamples: false);
         _session.Recorded += ShowLatest;
@@ -86,10 +98,56 @@ public partial class MainWindow : Window
             $"{resources.NetworkName}  ↓ {Rate(resources.ReceiveBytesPerSecond)}  ↑ {Rate(resources.SendBytesPerSecond)}";
         DiskRateText.Text = resources.DiskName.Length == 0 ? "—" :
             $"{resources.DiskName}  read {Rate(resources.DiskReadBytesPerSecond)}  write {Rate(resources.DiskWriteBytesPerSecond)}";
+        SecondaryDiskRateText.Text = resources.SecondaryDiskName.Length == 0 ? "Disk 2 —" :
+            $"{resources.SecondaryDiskName}  read {Rate(resources.SecondaryDiskReadBytesPerSecond)}  " +
+            $"write {Rate(resources.SecondaryDiskWriteBytesPerSecond)}  active {Percent(resources.SecondaryDiskActivePercent)}";
         ShowProcesses();
         ShowConnections();
         ShowHistory();
         ShowUsage();
+    }
+
+    private void RefreshDevices()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        _updatingDevices = true;
+        try
+        {
+            SetDeviceChoices(PrimaryDiskBox, "/sys/block", IsDiskDevice);
+            SetDeviceChoices(SecondaryDiskBox, "/sys/block", IsDiskDevice);
+            SetDeviceChoices(NetworkInterfaceBox, "/sys/class/net", name => name != "lo");
+        }
+        finally { _updatingDevices = false; }
+        DeviceSelectionChanged();
+    }
+
+    private static void SetDeviceChoices(ComboBox box, string directory, Func<string, bool> include)
+    {
+        var selected = box.SelectedItem as string ?? "Automatic";
+        string[] names;
+        try { names = Directory.EnumerateDirectories(directory).Select(Path.GetFileName).OfType<string>()
+            .Where(include).Order(StringComparer.Ordinal).ToArray(); }
+        catch (IOException) { names = []; }
+        catch (UnauthorizedAccessException) { names = []; }
+        var choices = new[] { "Automatic" }.Concat(names).ToList();
+        if (!choices.Contains(selected, StringComparer.Ordinal)) choices.Add(selected);
+        box.ItemsSource = choices;
+        box.SelectedItem = selected;
+    }
+
+    private static bool IsDiskDevice(string name) =>
+        !name.StartsWith("loop", StringComparison.Ordinal) &&
+        !name.StartsWith("ram", StringComparison.Ordinal) &&
+        !name.StartsWith("zram", StringComparison.Ordinal);
+
+    private void DeviceSelectionChanged()
+    {
+        if (_updatingDevices) return;
+        static string? Selection(ComboBox box) => box.SelectedItem is string { Length: > 0 } name &&
+            name != "Automatic" ? name : null;
+        Volatile.Write(ref _primaryDiskId, Selection(PrimaryDiskBox));
+        Volatile.Write(ref _secondaryDiskId, Selection(SecondaryDiskBox));
+        Volatile.Write(ref _networkInterfaceId, Selection(NetworkInterfaceBox));
     }
 
     private void ShowHistory()

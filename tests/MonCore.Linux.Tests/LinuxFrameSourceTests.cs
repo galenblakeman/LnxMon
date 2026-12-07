@@ -167,6 +167,42 @@ public sealed class LinuxFrameSourceTests
         });
     }
 
+    [Test]
+    public void TwoDistinctDisksCanBeSelectedWithoutBorrowingRatesOnChange()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(cpuUser: 100, cpuIdle: 900, processCpu: 50, processStart: 200,
+            diskReadSectors: 10, networkReceived: 1000);
+        fixture.AddSecondDisk(20);
+        using var source = fixture.CreateSource();
+        var first = source.Capture(new SamplingOptions()).Full.Resources;
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.DiskName, Is.EqualTo("sda"));
+            Assert.That(first.SecondaryDiskName, Is.EqualTo("sdb"));
+            Assert.That(first.SecondaryDiskReadBytesPerSecond, Is.Null);
+        });
+
+        fixture.Write(cpuUser: 120, cpuIdle: 980, processCpu: 60, processStart: 200,
+            diskReadSectors: 15, networkReceived: 1200);
+        fixture.AddSecondDisk(30);
+        var second = source.Capture(new SamplingOptions(PrimaryDrive: "sda", SecondaryDrive: "sdb")).Full.Resources;
+        Assert.Multiple(() =>
+        {
+            Assert.That(second.DiskReadBytesPerSecond, Is.GreaterThan(0));
+            Assert.That(second.SecondaryDiskReadBytesPerSecond, Is.GreaterThan(0));
+        });
+
+        var swapped = source.Capture(new SamplingOptions(PrimaryDrive: "sdb", SecondaryDrive: "sda")).Full.Resources;
+        Assert.Multiple(() =>
+        {
+            Assert.That(swapped.DiskReadBytesPerSecond, Is.Null);
+            Assert.That(swapped.SecondaryDiskReadBytesPerSecond, Is.Null);
+        });
+        var duplicated = source.Capture(new SamplingOptions(PrimaryDrive: "sdb", SecondaryDrive: "sdb")).Full.Resources;
+        Assert.That(duplicated.SecondaryDiskName, Is.Empty);
+    }
+
     private sealed class ProcFixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "LnxMon-tests-" + Guid.NewGuid().ToString("N"));
@@ -189,6 +225,13 @@ public sealed class LinuxFrameSourceTests
                 "0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 123 1\n");
             foreach (var name in new[] { "udp", "tcp6", "udp6" })
                 File.WriteAllText(Path.Combine(Proc, "net", name), "sl local_address rem_address st inode\n");
+        }
+
+        public void AddSecondDisk(ulong readSectors)
+        {
+            Directory.CreateDirectory(Path.Combine(Sys, "block", "sdb"));
+            File.AppendAllText(Path.Combine(Proc, "diskstats"),
+                $"8 16 sdb 1 0 {readSectors} 0 0 0 10 0 0 10 0 0 0 0\n");
         }
 
         public void Write(ulong cpuUser, ulong cpuIdle, ulong processCpu, long processStart,

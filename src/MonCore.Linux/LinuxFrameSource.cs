@@ -85,6 +85,7 @@ public sealed class LinuxFrameSource : IFrameSource
         }
 
         var disk = Rate(current.Disk, previous?.Disk, elapsed);
+        var secondaryDisk = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
         var network = Rate(current.Network, previous?.Network, elapsed);
         var resources = new ResourceSample
         {
@@ -99,6 +100,11 @@ public sealed class LinuxFrameSource : IFrameSource
             DiskWriteBytesPerSecond = disk?.Write,
             DiskBytesPerSecond = disk is null ? null : disk.Value.Read + disk.Value.Write,
             DiskActivePercent = disk?.Utilization,
+            SecondaryDiskName = current.SecondaryDisk?.Id ?? "",
+            SecondaryDiskReadBytesPerSecond = secondaryDisk?.Read,
+            SecondaryDiskWriteBytesPerSecond = secondaryDisk?.Write,
+            SecondaryDiskBytesPerSecond = secondaryDisk is null ? null : secondaryDisk.Value.Read + secondaryDisk.Value.Write,
+            SecondaryDiskActivePercent = secondaryDisk?.Utilization,
             NetworkName = current.Network?.Id ?? "",
             NetworkId = current.Network?.Id ?? "",
             ReceiveBytesPerSecond = network?.Read,
@@ -156,7 +162,7 @@ internal sealed record RawProcess(int Pid, int ParentPid, string Name, long Star
     ulong CpuTicks, ulong? ResidentBytes, long? ThreadCount, ulong? IoBytes, string ExecutablePath);
 internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestamp, RawCpu Cpu,
     IReadOnlyList<RawCpu> LogicalCpu, ulong? MemoryTotalBytes, ulong? MemoryAvailableBytes,
-    ulong? MemoryCachedBytes, RawCounter? Disk, RawCounter? Network,
+    ulong? MemoryCachedBytes, RawCounter? Disk, RawCounter? SecondaryDisk, RawCounter? Network,
     IReadOnlyDictionary<int, RawProcess> Processes, int UnavailableProcesses,
     NetworkConnectionsFrame Connections);
 
@@ -209,11 +215,14 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             catch (UnauthorizedAccessException) { unavailable++; }
         }
 
+        var primaryDisk = ReadDisk(options.PrimaryDrive);
+        var secondaryDisk = options.SecondaryDrive == primaryDisk?.Id ? null :
+            ReadDisk(options.SecondaryDrive, primaryDisk?.Id);
         return new RawFrame(timestamp, clock, cpu, cores,
             memory.TryGetValue("MemTotal", out var memoryTotal) ? memoryTotal : null,
             memory.TryGetValue("MemAvailable", out var memoryAvailable) ? memoryAvailable : null,
             memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
-            ReadDisk(options.PrimaryDrive),
+            primaryDisk, secondaryDisk,
             ReadNetwork(options.NetworkInterfaceId), processes, unavailable,
             _connections.Read(processes, unavailable));
     }
@@ -255,7 +264,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             threads, ioBytes, executable);
     }
 
-    private RawCounter? ReadDisk(string? selected)
+    private RawCounter? ReadDisk(string? selected, string? excluded = null)
     {
         try
         {
@@ -264,6 +273,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
                 var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (fields.Length < 13) continue;
                 var id = fields[2];
+                if (id == excluded) continue;
                 if (selected is not null && id != selected) continue;
                 if (selected is null && (!Directory.Exists(Path.Combine(sysRoot, "block", id)) ||
                                          id.StartsWith("loop", StringComparison.Ordinal) ||

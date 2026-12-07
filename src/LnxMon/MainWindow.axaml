@@ -3,7 +3,7 @@
         xmlns:local="clr-namespace:LnxMon"
         x:Class="LnxMon.MainWindow"
         Title="LnxMon" Width="900" Height="680" MinWidth="640" MinHeight="460">
-  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="14">
+  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="10">
     <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
       <StackPanel Spacing="3">
         <TextBlock Text="LnxMon" FontSize="26" FontWeight="SemiBold" />
@@ -43,9 +43,25 @@
       <StackPanel Grid.Column="1" Spacing="2">
         <TextBlock Text="Disk I/O" FontWeight="SemiBold" />
         <TextBlock x:Name="DiskRateText" Text="—" />
+        <TextBlock x:Name="SecondaryDiskRateText" Text="—" />
       </StackPanel>
     </Grid>
-    <TabControl Grid.Row="3">
+    <Grid Grid.Row="3" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
+      <StackPanel Spacing="2">
+        <TextBlock Text="Disk 1" />
+        <ComboBox x:Name="PrimaryDiskBox" MinWidth="100" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="2">
+        <TextBlock Text="Disk 2" />
+        <ComboBox x:Name="SecondaryDiskBox" MinWidth="100" />
+      </StackPanel>
+      <StackPanel Grid.Column="2" Spacing="2">
+        <TextBlock Text="Network interface" />
+        <ComboBox x:Name="NetworkInterfaceBox" MinWidth="100" />
+      </StackPanel>
+      <Button x:Name="RefreshDevicesButton" Grid.Column="3" Content="Refresh devices" VerticalAlignment="Bottom" />
+    </Grid>
+    <TabControl Grid.Row="4">
       <TabItem Header="Processes">
         <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
@@ -103,7 +119,7 @@
         </Grid>
       </TabItem>
     </TabControl>
-    <TextBlock Grid.Row="4" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
+    <TextBlock Grid.Row="5" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
                TextWrapping="Wrap" Opacity="0.7" />
   </Grid>
 </Window>
