@@ -44,6 +44,61 @@ public sealed class LinuxIncidentRecordingTests
     }
 
     [Test]
+    public void DesktopIncidentPreservesHistoricalActivityAndRemainsReadableByMonCore()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lnxmon-activity-{Guid.NewGuid():N}.lnxincident");
+        try
+        {
+            var first = Sample(1, 42, 100);
+            var second = Sample(2, 42, 200);
+            var owner = first.Processes.Single();
+            var endpoint = new NetworkConnection(owner.ProcessId, owner.CreationTicks, TransportProtocol.Tcp,
+                System.Net.IPEndPoint.Parse("127.0.0.1:8080"), System.Net.IPEndPoint.Parse("[::1]:9000"), null)
+            { LifetimeDomain = owner.LifetimeDomain };
+            var frame = new NetworkConnectionsFrame([endpoint], NetworkAddressFamilyStatus.Success, new(false, 13))
+            { Incomplete = true, UnavailableProcesses = 2 };
+            var reading = new TcpTrafficReading(100, 200, 10, null);
+            var traffic = new IncidentTraffic(true, 1, 2, true,
+                [new IncidentProcessTraffic(owner.Identity, reading)], new() { [owner.ImagePath] = reading });
+            var service = new LinuxService("worker.service", "loaded", "active", "running", "Worker")
+            { MainProcess = owner.Identity };
+            var snapshot = new IncidentServiceSnapshot(first.Timestamp, new([service], null, "partial"),
+                new([new LinuxServiceJob(1, service.Unit, "start", "running")], null));
+            var activity = new IncidentActivity([new(0, frame, traffic)],
+                [new(0, 0, snapshot), new(1, 0, null)]);
+            var recording = new IncidentRecording(IncidentRecording.CurrentVersion, Stopwatch.Frequency,
+                [new(first, null, [owner], [], []), new(second, null, [], [], [])], CaptureMetric.Cpu, 0);
+            DesktopIncidentFile.Save(path, recording, activity);
+
+            var (saved, restored) = DesktopIncidentFile.Load(path);
+            var connection = restored.RestoreConnections(saved).Single();
+            var services = restored.ServicesAt(0, 0)!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(IncidentRecording.Load(path).Observations, Has.Length.EqualTo(2));
+                Assert.That(connection.Sample.MonotonicTimestamp, Is.EqualTo(first.MonotonicTimestamp));
+                Assert.That(connection.Connections!.Connections.Single(), Is.EqualTo(endpoint));
+                Assert.That(connection.Connections.PartiallyAvailable, Is.True);
+                Assert.That(connection.Owners.Single().Identity, Is.EqualTo(owner.Identity));
+                Assert.That(restored.Connections.Single().Traffic!.Restore().ByProcess[owner.Identity], Is.EqualTo(reading));
+                Assert.That(services.Inventory.Services.Single().MainProcess, Is.EqualTo(owner.Identity));
+                Assert.That(services.Jobs.Jobs.Single().Unit, Is.EqualTo(service.Unit));
+                Assert.That(restored.ServicesAt(1, 0), Is.Null);
+                Assert.That(restored.ServicesAt(0, 1), Is.Null);
+            });
+
+            Assert.Throws<IOException>(() => DesktopIncidentFile.Save(path, recording, activity, overwrite: false));
+            Assert.That(DesktopIncidentFile.Load(path).Activity.Connections, Has.Length.EqualTo(1));
+            recording.Save(path);
+            Assert.That(DesktopIncidentFile.Load(path).Activity, Is.EqualTo(IncidentActivity.Empty));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
     public async Task CheckpointRebasesHistoryWithoutCountingRecoveredIntervalsAsLiveUsage()
     {
         var path = Path.Combine(Path.GetTempPath(), $"lnxmon-history-{Guid.NewGuid():N}.lnxincident");

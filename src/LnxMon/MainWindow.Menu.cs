@@ -15,11 +15,9 @@ public partial class MainWindow
             ("Resources", CsvExportKind.ResourceHistory),
             ("Processes", CsvExportKind.ProcessSamples)
         };
-        if (_openedIncident is null)
-        {
-            formats.Add(("Usage", CsvExportKind.UsageTotals));
+        formats.Add(("Usage", CsvExportKind.UsageTotals));
+        if (_openedIncident is null || _openedConnections.Length > 0)
             formats.Add(("Connections", CsvExportKind.Connections));
-        }
 
         var label = new TextBlock { Text = "Data to export" };
         var format = new ComboBox

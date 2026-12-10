@@ -84,7 +84,7 @@ public partial class MainWindow
         ConnectionViewBox.ItemsSource = new[] { "By process", "By app", "Endpoints" };
         ConnectionProtocolBox.ItemsSource = new[] { "Protocols", "TCP", "UDP" };
         UsageSortBox.ItemsSource = new[] { "CPU time", "Disk I/O", "Last active", "Name", "Share", "Processes", "GPU time", "GPU share" };
-        UsagePeriodBox.ItemsSource = new[] { "Session", "Today", "Last 7 days" };
+        UsagePeriodBox.ItemsSource = new[] { "Session", "Day", "7 days" };
         StartupSourceBox.ItemsSource = new[] { "Desktop entries", "System units", "User units" };
         StartupStateBox.ItemsSource = new[] { "All states", "Enabled", "Other states" };
         StartupSortBox.ItemsSource = new[] { "Entry", "State", "Scope", "Command / details" };
@@ -105,17 +105,16 @@ public partial class MainWindow
         GroupProcessesBox.Click += (_, _) => GroupProcessesBox.IsChecked = true;
         GroupProcessesBox.IsCheckedChanged += (_, _) => IndividualProcessesButton.IsChecked = GroupProcessesBox.IsChecked != true;
         ProcessAppsOnlyBox.IsCheckedChanged += (_, _) => ShowProcesses();
-        JobSourceBox.SelectionChanged += async (_, _) =>
+        JobSourceBox.SelectionChanged += (_, _) =>
         {
             if (JobSourceBox.SelectedIndex < 0) return;
+            if (_serviceManager != JobSourceBox.SelectedIndex % 2) _serviceReadings.Clear();
             _serviceManager = JobSourceBox.SelectedIndex % 2;
-            _servicesInventory = null;
-            _serviceJobs = null;
-            _serviceReadings.Clear();
             ServicesList.ItemsSource = null;
             ServiceActionStatus.Text = "";
             UpdateJobSourceControls();
-            await RefreshServicesAsync();
+            if (_selectedMoment is null) UseLiveServiceManager();
+            ShowServices();
         };
         JobWorkersBox.IsCheckedChanged += (_, _) => ShowServices();
         JobPinsOnlyBox.IsCheckedChanged += (_, _) => ShowServices();
@@ -136,8 +135,11 @@ public partial class MainWindow
         {
             _usagePeriod = Math.Max(0, UsagePeriodBox.SelectedIndex);
             ResetUsageButton.IsEnabled = _usagePeriod == 0;
+            UsageDatePicker.IsVisible = _usagePeriod != 0;
+            UpdateUsageCalendar();
             ShowUsage();
         };
+        UsageDatePicker.SelectedDateChanged += (_, _) => ShowUsage();
         CopyUsageButton.Click += async (_, _) => await CopyUsageAsync();
         ResetUsageButton.Click += (_, _) =>
         {
@@ -404,7 +406,7 @@ public partial class MainWindow
                 details, copy,
                 new(process.Pinned ? "Unpin" : "Pin", () => ToggleProcessPin(process), InMore: true),
                 new("Show in Connections", () => ShowActivityPath(ActivityTab.Connections, process.Usage.ImagePath),
-                    _openedIncident is null && process.Usage.ImagePath.Length > 0, InMore: true),
+                    (_openedIncident is null || _openedConnections.Length > 0) && process.Usage.ImagePath.Length > 0, InMore: true),
                 new("Show in Usage", () => ShowActivityPath(ActivityTab.Usage, process.Usage.ImagePath),
                     process.Usage.ImagePath.Length > 0, InMore: true),
                 RevealAction(process.Usage.ImagePath, inMore: true),
@@ -543,7 +545,7 @@ public partial class MainWindow
         ProcessRow p => $"{p.Usage.Name}\n{p.Subtitle} · CPU {p.Cpu} · GPU {p.Gpu} · Memory {p.Memory} · I/O {p.Io} · Threads {p.Threads}\n{p.Usage.ImagePath}",
         ServiceRow j => $"{j.Unit}\n{j.State} · {j.Kind}\n{j.Subtitle}\n{j.Description}\nCPU {j.Cpu} · Memory {j.Memory} · I/O {j.Io}",
         ConnectionRow c => $"{c.Process} · PID {c.Pid}\n{c.Protocol} · {c.Local} → {c.Remote} · {c.State}",
-        ConnectionSummary c => $"{c.Name}\n{c.Subtitle}\n{c.Tcp} TCP · {c.Udp} UDP observed endpoints · Last seen {c.LastSeen}",
+        ConnectionSummary c => $"{c.Name}\n{c.Subtitle}\n{c.Tcp} TCP · {c.Udp} UDP observed endpoints · Last seen {c.LastSeen}\nTCP sent {c.SentRate} · {c.SentTotal} observed\nTCP received {c.ReceivedRate} · {c.ReceivedTotal} observed",
         UsageRow u => $"{u.Name}\n{u.Path}\nCPU time {u.Cpu} · Share {u.Share} · GPU engine time {u.GpuTime} · GPU share {u.GpuShare} · I/O {u.Io}\nProcesses {u.Processes} · Last active {u.LastActive}",
         StartupRow s => $"{s.Name}\n{s.State} · {s.Scope}\n{s.Details}\n{s.Command}\n{s.Path}",
         _ => ""
@@ -565,6 +567,13 @@ public partial class MainWindow
     private async Task CopyUsageAsync()
     {
         if (Clipboard is not { } clipboard) return;
+        var headings = new List<string>();
+        if (_usagePeriod != 0 && UsageDatePicker.SelectedDate is { } end)
+        {
+            var start = end.AddDays(_usagePeriod == 2 ? -6 : 0);
+            headings.Add($"Usage · {start:d} – {end:d} · {UsageStatusText.Text}");
+        }
+        headings.Add("App\tCPU time\tShare\tI/O\tProcesses\tLast active\tGPU engine time\tGPU share\tPath");
         var rows = UsageList.Items.OfType<UsageRow>().Select(row =>
             string.Join('	', row.Name, row.Cpu, row.Share, row.Io, row.Processes, row.LastActive, row.GpuTime, row.GpuShare, row.Path));
         try

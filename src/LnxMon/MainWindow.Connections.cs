@@ -43,8 +43,8 @@ public partial class MainWindow
         public string ReceivedRate => Rate(Traffic?.ReceivedRate);
         public string SentTotal => Size(Traffic?.SentBytes);
         public string ReceivedTotal => Size(Traffic?.ReceivedBytes);
-        public string SentTip => $"TCP sent: {SentRate} · {SentTotal} observed this session";
-        public string ReceivedTip => $"TCP received: {ReceivedRate} · {ReceivedTotal} observed this session";
+        public string SentTip => $"TCP sent: {SentRate} · {SentTotal} observed at this sample";
+        public string ReceivedTip => $"TCP received: {ReceivedRate} · {ReceivedTotal} observed at this sample";
     }
 
     private TcpTrafficSnapshot? CurrentTraffic(NetworkConnectionsFrame? frame)
@@ -60,14 +60,14 @@ public partial class MainWindow
         ConnectionSummaryTable.IsVisible = ConnectionSortBox.IsVisible = !endpoints;
         ConnectionEndpointTable.IsVisible = EndpointSortBox.IsVisible = endpoints;
         ClearConnectionDrilldown.IsVisible = endpoints && _connectionDrilldown is not null;
-        if (_openedIncident is not null)
-        {
-            ClearConnectionRows("Connection endpoints are not stored in this incident");
-            return;
-        }
-
-        var capture = _selectedMoment is null ? _session.Connections.Latest :
-            _current is { } moment ? _session.Connections.Find(moment) : null;
+        IReadOnlyList<ConnectionCapture> history = _openedIncident is null
+            ? _session.Connections.Captures : _openedConnections;
+        var historical = _selectedMoment is not null;
+        var capture = !historical ? _session.Connections.Latest : _current is { } moment
+            ? history.LastOrDefault(item => SampleKey.Of(item.Sample).Matches(moment)) : null;
+        TcpTrafficSnapshot? TrafficAt(ConnectionCapture item) => _openedIncident is not null
+            ? _openedTraffic.GetValueOrDefault(SampleKey.Of(item.Sample))
+            : historical ? TcpTrafficSnapshot.For(item.Connections) : CurrentTraffic(item.Connections);
         if (capture?.Connections is not { Available: true } frame)
         {
             ClearConnectionRows(capture is null ? "No endpoint observation for this moment" : "Connection tables unavailable");
@@ -85,8 +85,8 @@ public partial class MainWindow
         if (ConnectionPeriodBox.SelectedIndex is 1 or 2)
         {
             var cutoff = capture.Sample.Timestamp.AddMinutes(ConnectionPeriodBox.SelectedIndex == 1 ? -1 : -5);
-            captures = _session.Connections.Captures.Where(item =>
-                item.Sample.Timestamp >= cutoff && item.Sample.Timestamp <= capture.Sample.Timestamp && item.Available)
+            captures = history.TakeWhile(item => !ReferenceEquals(item, capture))
+                .Where(item => item.Sample.Timestamp >= cutoff && item.Sample.Timestamp <= capture.Sample.Timestamp && item.Available)
                 .Reverse().Prepend(capture);
         }
         IEnumerable<ConnectionRow> rows = captures.SelectMany(item => ConnectionRows(item, protocol));
@@ -101,7 +101,7 @@ public partial class MainWindow
                 (_pins.Contains(owner, grouped) || (endpoints && _connectionDrilldown is null && _pins.Contains(owner, true))));
         }
 
-        var traffic = CurrentTraffic(frame);
+        var traffic = TrafficAt(capture);
         Dictionary<DateTimeOffset, ConnectionCapture>? trafficHistory = null;
         TcpTrafficReading? RowTraffic(ConnectionRow row, bool grouped)
         {
@@ -112,8 +112,8 @@ public partial class MainWindow
             // Rows retained by the period selector can outlive their live sockets.
             if (row.ObservedAt >= capture.Sample.Timestamp) return null;
             trafficHistory ??= captures.DistinctBy(item => item.Sample.Timestamp).ToDictionary(item => item.Sample.Timestamp);
-            var historical = trafficHistory.GetValueOrDefault(row.ObservedAt);
-            return Find(CurrentTraffic(historical?.Connections)) is { } old
+            var earlier = trafficHistory.GetValueOrDefault(row.ObservedAt);
+            return earlier is not null && Find(TrafficAt(earlier)) is { } old
                 ? old with { SentRate = null, ReceivedRate = null } : null;
         }
 
@@ -171,7 +171,7 @@ public partial class MainWindow
                 _ => summaries.ThenByDescending(row => row.Total)
             };
             var visible = sorted.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Take(ActivityLimit).ToArray();
-            var recent = _session.Connections.Captures.Where(item => item.Sample.Timestamp < capture.Sample.Timestamp)
+            var recent = history.TakeWhile(item => !ReferenceEquals(item, capture))
                 .TakeLast(19).Append(capture).Select(item =>
                     item.Connections?.Available == true ? _connectionCounts.GetValue(item, BuildEndpointCounts) : null).ToArray();
             for (var index = 0; index < visible.Length; index++)
@@ -194,14 +194,15 @@ public partial class MainWindow
         }
 
         var scope = endpoints && _connectionDrilldown is { } selected ? $"{selected.Name} · " : "";
-        var coverage = endpoints ? "" : !_monitoring.ProcessTraffic ? "TCP traffic off · " : traffic is { Available: true }
+        var coverage = endpoints ? "" : !historical && !_monitoring.ProcessTraffic ? "TCP traffic off · " : traffic is { Available: true }
             ? $"TCP partial · {traffic.ObservedSockets} counted · " : "TCP counters unavailable · ";
-        ConnectionsStatusText.Text = scope + coverage + visibleCount +
+        var momentLabel = historical ? $"At {capture.Sample.Timestamp.ToLocalTime():T} · " : "";
+        ConnectionsStatusText.Text = momentLabel + scope + coverage + visibleCount +
             (frame.PartiallyAvailable ? " · endpoints partial" : "");
-        var coverageTip = endpoints ? "" : !_monitoring.ProcessTraffic
+        var coverageTip = endpoints ? "" : !historical && !_monitoring.ProcessTraffic
             ? "TCP traffic collection is off in Preferences. Endpoint monitoring continues.\n" :
             "TCP partial coverage. Sent counts acknowledged payload bytes. Rates use consecutive observations; " +
-            "totals count observed bytes this session. UDP/QUIC is excluded. Short-lived sockets and unreadable or shared owners can be missed. " +
+            "totals count observed bytes up to this observation. UDP/QUIC is excluded. Short-lived sockets and unreadable or shared owners can be missed. " +
             (traffic is null ? "" : $"{traffic.ObservedSockets} attributable TCP sockets · {traffic.UnattributedSockets} unmatched or unreadable." +
                 (traffic.ScanIncomplete ? " · scan incomplete." : "")) + "\n";
         ToolTip.SetTip(ConnectionsStatusText, coverageTip +
@@ -236,6 +237,7 @@ public partial class MainWindow
     private void ClearConnectionRows(string status)
     {
         ConnectionsStatusText.Text = status;
+        ToolTip.SetTip(ConnectionsStatusText, null);
         ConnectionsList.ItemsSource = null;
         ConnectionSummaryList.ItemsSource = null;
     }

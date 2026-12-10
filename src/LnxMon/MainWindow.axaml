@@ -428,16 +428,17 @@
       <TabItem Header="Usage">
         <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="3" Margin="0,1,0,0">
           <Border Background="{DynamicResource MonitorHeader}">
-            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
               <StackPanel Orientation="Horizontal" Spacing="5">
                 <TextBlock Text="Sort by" VerticalAlignment="Center" />
                 <ComboBox x:Name="UsageSortBox" Width="108" AutomationProperties.Name="Sort usage by" />
               </StackPanel>
               <CheckBox x:Name="UsageAppsOnlyBox" Grid.Column="1" Content="App Only" ToolTip.Tip="Show executables registered by Linux desktop launchers." />
               <Button x:Name="CopyUsageButton" Grid.Column="2" Classes="monitorControl toolbarButton" AutomationProperties.Name="Copy" Content="{local:MonitorButtonLabel Icon=Copy, Text=Copy}" ToolTip.Tip="Copy the displayed rows" />
-              <Button x:Name="ResetUsageButton" Grid.Column="3" Classes="monitorControl toolbarButton" AutomationProperties.Name="Reset" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Reset}" ToolTip.Tip="Reset session usage totals. Today and Last 7 days are kept." />
+              <Button x:Name="ResetUsageButton" Grid.Column="3" Classes="monitorControl toolbarButton" AutomationProperties.Name="Reset" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Reset}" ToolTip.Tip="Reset session usage totals. Calendar totals are kept." />
               <ComboBox x:Name="UsagePeriodBox" Grid.Column="4" Width="108" AutomationProperties.Name="Usage period" />
-              <TextBlock x:Name="UsageStatusText" Grid.Column="5" Text="Usage accumulates while monitoring" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <CalendarDatePicker x:Name="UsageDatePicker" Grid.Column="5" Width="124" IsVisible="False" AutomationProperties.Name="Usage ending date" />
+              <TextBlock x:Name="UsageStatusText" Grid.Column="6" Text="Usage accumulates while monitoring" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <Border Grid.Row="1" Background="{DynamicResource MonitorHeader}">
@@ -613,7 +614,11 @@
                   <TextBlock Text="Incident metric" VerticalAlignment="Center" Opacity="0.78" />
                   <ComboBox x:Name="IncidentMetricBox" MinWidth="90" AutomationProperties.Name="Saved incident metric" />
                 </StackPanel>
-                <Button x:Name="ReturnLiveButton" Grid.Column="3" Classes="monitorControl" AutomationProperties.Name="Return to live" Content="{local:MonitorButtonLabel Icon=Play, Text=Return to live}" IsEnabled="False" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5">
+                  <Button x:Name="HistoryConnectionsButton" Classes="monitorControl" Content="Connections" IsEnabled="False" ToolTip.Tip="Show endpoints and TCP traffic at the selected moment" />
+                  <Button x:Name="HistoryJobsButton" Classes="monitorControl" Content="Jobs" IsEnabled="False" ToolTip.Tip="Show systemd activity at the selected moment" />
+                  <Button x:Name="ReturnLiveButton" Classes="monitorControl" AutomationProperties.Name="Return to live" Content="{local:MonitorButtonLabel Icon=Play, Text=Return to live}" IsEnabled="False" />
+                </StackPanel>
               </Grid>
               <Border Grid.Row="1" Classes="historyCard" Background="{DynamicResource MonitorPlot}" MinHeight="100" MaxHeight="245">
                 <local:ResourceHistoryChart x:Name="HistoryChart" AutomationProperties.Name="Retained resource chart" />

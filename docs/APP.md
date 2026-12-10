@@ -15,22 +15,23 @@ Gauges show the latest resource readings above the chart. Choose Overlay, Small 
 - **Process** shows accessible processes. Sort by CPU, memory, I/O or another visible column, search by name or PID, and select a row to inspect it. **Group** groups by exact executable path. Pins follow a process lifetime or executable group. A group pin survives restart, and an individual pin is valid on the same Linux boot.
 - **Jobs** shows systemd activity. Select the system or current-user manager. The service list combines loaded units, installed unit files and templates, and shows runtime state separately from enablement. The jobs view shows pending work. Start, Stop and Restart submit requests under the current user's systemd permissions. Check the refreshed state to see the result.
 - **Connections** shows TCP and UDP endpoints with verified owners. Group by process or executable and open a group to inspect its endpoints. Optional TCP byte readings depend on kernel socket diagnostics and consecutive owner-matched observations. Check coverage when reading the list or traffic totals.
-- **Usage** shows observed totals for Session, Today or Last 7 days. The calendar totals omit periods when LnxMon was closed. Use them to inspect activity from an app that has already exited.
+- **Usage** shows observed totals for Session, Day, or 7 days. Pick an ending date for either calendar period. A seven-day period includes the selected date and the preceding six days. The calendar totals omit periods when LnxMon was closed. Use them to inspect activity from an app that has already exited.
 - **Startup** shows effective XDG autostart entries and installed systemd unit enablement. A user desktop entry takes precedence over the system entry with the same name. An enabled unit file can still be inactive.
 
 ## Inspect history and trends
 
 1. Press **F7** or select **History** above the chart.
 2. Choose an observation on the timeline. Compare the resource readings and process table for that moment. Check gaps and unavailable values before interpreting a spike.
-3. Switch to **Trends** for minute summaries. Choose a resource and a range to compare averages and peaks. A minute summary can describe a spike after detailed process observations have aged out.
+3. Select **Connections** to see endpoints and available TCP traffic, or **Jobs** for the most recent systemd observation at or before that moment. Press **F7** to return to the timeline. The Jobs view shows when the inventory was read. LnxMon polls systemd about every 15 seconds and shows unavailable when it has no recent observation for the selected moment.
+4. Switch to **Trends** for minute summaries. Choose a resource and a range to compare averages and peaks. A minute summary can describe a spike after detailed process observations have aged out.
 
 Detailed history is bounded and defaults to ten minutes. When restart recovery is enabled, the desktop reads recent checkpoints from the current boot. Trends retain up to seven days of observed minutes. Gaps can reflect missing or changed sources as well as time when LnxMon was closed.
 
 ## Capture and export evidence
 
-- Use **Save incident** in History to keep observed samples and the selected moment in a `.lnxincident` file. Use **Open incident** to return to that moment. Linux incidents carry resource and process readings. Inspect live Connections for socket endpoints.
+- Use **Save incident** in History to keep observed samples and the selected moment in a `.lnxincident` file. Use **Open incident** to return to that moment. Desktop incidents include available endpoint, TCP traffic, and systemd observations. Older incidents and recordings from the terminal or MCP may have fewer activity details. A missing observation shows as unavailable. TCP totals reflect bytes observed through that moment, and systemd controls are disabled while reviewing.
 - Use **Automatic captures** to configure resource rules with a threshold and a consecutive-sample hold. Use an existing output location or the default capture directory. After a trigger, open the saved incident from History.
-- Use **Export CSV** for the active view. Resource and process exports use the open incident when one is selected. Usage exports follow the active Session, Today or Last 7 days period. Connections requires a live session. Trends exports the selected metric and range.
+- Use **Export CSV** for the active view. Resource and process exports use the open incident when one is selected. Usage exports follow the selected period and date. Connections can export endpoints from an open incident when it contains endpoint observations. Trends exports the selected metric and range.
 
 ## Customize the monitor
 

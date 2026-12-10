@@ -110,6 +110,8 @@ public partial class MainWindow : Window
         };
         CapturePreferencesButton.Click += async (_, _) => await OpenPreferencesAsync(capture: true);
         ReturnLiveButton.Click += (_, _) => ReturnToLive();
+        HistoryConnectionsButton.Click += (_, _) => ShowMomentActivity(ActivityTab.Connections);
+        HistoryJobsButton.Click += (_, _) => ShowMomentActivity(ActivityTab.Jobs);
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
         ProcessList.SelectionChanged += (_, _) => SelectProcess();
         GroupProcessesBox.IsCheckedChanged += (_, _) =>
@@ -261,6 +263,7 @@ public partial class MainWindow : Window
         _session.Recorded += ShowLatest;
         _session.LiveSampleRecorded += RecordChartSample;
         _session.LiveSampleRecorded += RecordUsage;
+        _session.LiveSampleRecorded += RecordServiceActivity;
         _session.LiveSampleRecorded += CheckpointLiveHistory;
         _session.LiveSampleRecorded += RecordTrends;
         _session.LiveSampleRecorded += ObserveAutomaticCapture;
@@ -327,6 +330,7 @@ public partial class MainWindow : Window
         try
         {
             _usageArchive = await _usageStore.LoadAsync(_stopping.Token);
+            UpdateUsageCalendar();
             _lastUsageSave = DateTimeOffset.UtcNow;
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
@@ -393,6 +397,7 @@ public partial class MainWindow : Window
     {
         if (_historyWindow is { } existing)
         {
+            if (!existing.IsVisible) existing.Show(this);
             existing.Activate();
             return;
         }
@@ -470,7 +475,9 @@ public partial class MainWindow : Window
         HistoryStatusText.Text = _openedIncident is null
             ? $"Inspecting {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}; live recording continues"
             : $"{_openedIncidentName} · {row.Sample.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss} · saved incident";
-        ReturnLiveButton.IsEnabled = true;
+        ReturnLiveButton.IsEnabled = HistoryConnectionsButton.IsEnabled = HistoryJobsButton.IsEnabled = true;
+        ServicesRefreshButton.IsEnabled = false;
+        ShowServices();
         ShowProcesses();
         ShowConnections();
     }
@@ -485,13 +492,19 @@ public partial class MainWindow : Window
     private void ReturnToLive()
     {
         _openedIncident = null;
+        _openedActivity = IncidentActivity.Empty;
+        _openedConnections = [];
+        _openedTraffic.Clear();
         _openedIncidentName = null;
         _selectedMoment = null;
         HistoryChart.Selected = null;
         _current = _session?.LatestFull;
         if (_current is { } live) ShowDashboardSample(live);
         ProcessMomentText.Text = "Live processes";
-        ReturnLiveButton.IsEnabled = false;
+        ReturnLiveButton.IsEnabled = HistoryConnectionsButton.IsEnabled = HistoryJobsButton.IsEnabled = false;
+        ServicesRefreshButton.IsEnabled = !_servicesLoading && !_serviceActionRunning;
+        UseLiveServiceManager();
+        ShowServices();
         ShowProcesses();
         ShowConnections();
         ShowHistory();
@@ -510,6 +523,7 @@ public partial class MainWindow : Window
     {
         if (_session is null) return;
         IncidentRecording recording;
+        IncidentActivity activity;
         try
         {
             if (_openedIncident is { } opened)
@@ -523,9 +537,13 @@ public partial class MainWindow : Window
                     Metric = SelectedIncidentMetric(),
                     Trigger = selected == opened.SelectedIndex ? opened.Trigger : null
                 };
+                activity = _openedActivity;
             }
-            else recording = LinuxIncidentRecording.Capture(_session, _selectedMoment is null ? null : _current,
-                SelectedIncidentMetric());
+            else
+            {
+                recording = LinuxIncidentRecording.Capture(_session, _selectedMoment is null ? null : _current, SelectedIncidentMetric());
+                activity = CaptureActivity(_session, recording);
+            }
         }
         catch (InvalidOperationException ex)
         {
@@ -545,7 +563,7 @@ public partial class MainWindow : Window
         if (path is null) { ShowHistoryNotice("Choose a local file for the incident."); return; }
         try
         {
-            await Task.Run(() => recording.Save(path));
+            await Task.Run(() => DesktopIncidentFile.Save(path, recording, activity));
             ShowHistoryNotice($"Saved {recording.Observations.Length} observations to {Path.GetFileName(path)}");
             await RememberIncidentAsync(path);
             await RefreshSavedIncidentsAsync();
@@ -574,13 +592,14 @@ public partial class MainWindow : Window
         var historyWindow = _historyWindow;
         try
         {
-            var recording = await Task.Run(() => IncidentRecording.Load(path));
+            var (recording, activity) = await Task.Run(() => DesktopIncidentFile.Load(path));
             if (recording.Observations.Length == 0)
             {
                 ShowHistoryNotice("This incident has no observations.");
                 return;
             }
             if (_historyWindow != historyWindow || _stopping.IsCancellationRequested) return;
+            LoadIncidentActivity(recording, activity);
             _openedIncident = recording;
             _openedIncidentName = Path.GetFileName(path);
             HistoryTabs.SelectedItem = RecentTab;
@@ -605,17 +624,29 @@ public partial class MainWindow : Window
             if (remember) await RememberIncidentAsync(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
-                                   System.Text.Json.JsonException or OverflowException)
+                                   System.Text.Json.JsonException or OverflowException or ArgumentException)
         {
             ShowHistoryNotice($"Incident open failed: {ex.Message}");
         }
+    }
+
+    private void UpdateUsageCalendar()
+    {
+        if (_usageArchive is not { } archive) return;
+        var today = archive.CalendarDate(DateTimeOffset.Now).ToDateTime(TimeOnly.MinValue);
+        UsageDatePicker.DisplayDateEnd = today;
+        UsageDatePicker.DisplayDateStart = today.AddDays(-34);
+        if (UsageDatePicker.SelectedDate is not { } selected || selected < UsageDatePicker.DisplayDateStart || selected > today)
+            UsageDatePicker.SelectedDate = today;
     }
 
     private (UsagePeriod Period, double ObservedSeconds)? SelectedArchiveUsage()
     {
         if (_usageArchive is not { } archive || _usagePeriod <= 0) return null;
         var today = archive.CalendarDate(DateTimeOffset.Now);
-        return archive.Query(_usagePeriod == 1 ? today : today.AddDays(-6), today);
+        var end = UsageDatePicker.SelectedDate is { } date ? DateOnly.FromDateTime(date) : today;
+        if (end > today || end < today.AddDays(-34)) end = today;
+        return archive.Query(_usagePeriod == 1 ? end : end.AddDays(-6), end);
     }
 
     private void ShowUsage()
@@ -625,6 +656,7 @@ public partial class MainWindow : Window
         long busy;
         long unattributed;
         var live = _usagePeriod == 0;
+        if (!live) UpdateUsageCalendar();
         if (live)
         {
             apps = _session.Usage.Apps;
@@ -759,9 +791,9 @@ public partial class MainWindow : Window
     private async Task ExportAsync(CsvExportKind kind)
     {
         if (_session is null) return;
-        if (_openedIncident is not null && kind is CsvExportKind.UsageTotals or CsvExportKind.Connections)
+        if (_openedIncident is not null && kind == CsvExportKind.Connections && _openedConnections.Length == 0)
         {
-            StatusText.Text = "This incident contains resource and process samples only; choose one of those CSV types.";
+            StatusText.Text = "This incident does not contain connection observations.";
             return;
         }
         var usage = kind == CsvExportKind.UsageTotals ? SelectedArchiveUsage()?.Period : null;
@@ -772,14 +804,14 @@ public partial class MainWindow : Window
         }
         var kindLabel = kind == CsvExportKind.UsageTotals ? _usagePeriod switch
         {
-            1 => "Usage-Today",
-            2 => "Usage-Last7Days",
+            1 => "Usage-Day",
+            2 => "Usage-7Days",
             _ => "Usage-Session"
         } : kind.ToString();
         var samples = _openedIncident is { } incident
             ? incident.Observations.Select(observation => observation.Sample).ToArray()
             : _session.History.Samples.ToArray();
-        var connections = _session.Connections.Captures.ToArray();
+        var connections = _openedIncident is null ? _session.Connections.Captures.ToArray() : _openedConnections;
         var apps = _session.Usage.Apps.ToArray();
         var since = _session.Usage.Since;
         var busy = _session.Usage.MachineBusyTicks;
@@ -928,8 +960,13 @@ public partial class MainWindow : Window
     {
         var pinned = _pins.RetentionSnapshot();
         var selected = _processSelection.RetentionSnapshot();
-        Volatile.Write(ref _retainProcesses, pinned is null ? selected : selected is null ? pinned :
-            process => pinned(process) || selected(process));
+        var serviceHosts = _latestServiceSnapshots
+            .SelectMany(snapshot => snapshot?.Inventory.Services ?? [])
+            .Select(service => service.MainProcess).OfType<ProcessLifetimeIdentity>().ToHashSet();
+        Func<ProcessUsage, bool>? retain = pinned is null && selected is null && serviceHosts.Count == 0
+            ? null : process => pinned?.Invoke(process) == true || selected?.Invoke(process) == true ||
+                serviceHosts.Contains(process.Identity);
+        Volatile.Write(ref _retainProcesses, retain);
     }
 
     private void ShowProcessDetails() => RefreshActivityActions();

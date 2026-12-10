@@ -10,9 +10,7 @@ public partial class MainWindow
     private string _captureDirectory => _captureReport.SaveFolder;
     private AutomaticCaptureOption[] _captureOptions = [];
     private ArmedCapture[] _armedCaptures = [];
-    private long _nextCaptureJobRefresh;
     private long _captureJobsValidUntil;
-    private Task _captureJobRefresh = Task.CompletedTask;
     private Dictionary<string, ProcessLifetimeIdentity> _captureJobHosts = new(StringComparer.Ordinal);
     private DateTimeOffset? _latestCaptureAt;
     private string _captureStatus = "Automatic captures are off.";
@@ -96,13 +94,6 @@ public partial class MainWindow
     private void ObserveAutomaticCapture(MonitorSample sample)
     {
         if (_session is not { } session || _armedCaptures.Length == 0) return;
-        if (_armedCaptures.Any(armed => armed.Option.Setting.IsService) &&
-            Environment.TickCount64 >= _nextCaptureJobRefresh && _captureJobRefresh.IsCompleted)
-        {
-            _nextCaptureJobRefresh = Environment.TickCount64 + 15_000;
-            _captureJobRefresh = RefreshCaptureJobsAsync();
-        }
-
         foreach (var armed in _armedCaptures)
         {
             var option = armed.Option;
@@ -150,25 +141,20 @@ public partial class MainWindow
         {
             Trigger = new IncidentTrigger(option.Metric, option.Threshold, option.Seconds, value, target, process?.Identity, process?.Name)
         };
-        _automaticSave = WriteAutomaticCaptureAsync(_automaticSave, recording, _captureReport);
+        _automaticSave = WriteAutomaticCaptureAsync(_automaticSave, recording, CaptureActivity(session, recording), _captureReport);
     }
 
-    private async Task RefreshCaptureJobsAsync()
+    private void UpdateCaptureJobHosts()
     {
-        try
-        {
-            var system = LinuxServiceInventory.ReadAsync(false, _stopping.Token);
-            var user = LinuxServiceInventory.ReadAsync(true, _stopping.Token);
-            var inventories = await Task.WhenAll(system, user);
-            var services = inventories.Where(result => result.Available).SelectMany(result => result.Services)
-                .Where(service => service.MainProcess is not null).ToArray();
-            var unshared = services.GroupBy(service => service.MainProcess!.Value).Where(group => group.Count() == 1)
-                .Select(group => group.First()).GroupBy(service => service.Unit, StringComparer.Ordinal)
-                .Where(group => group.Count() == 1);
-            _captureJobHosts = unshared.ToDictionary(group => group.Key, group => group.First().MainProcess!.Value, StringComparer.Ordinal);
-            _captureJobsValidUntil = Environment.TickCount64 + 30_000;
-        }
-        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        var services = _latestServiceSnapshots.Select(snapshot => snapshot?.Inventory)
+            .Where(inventory => inventory?.Available == true)
+            .SelectMany(inventory => inventory!.Services)
+            .Where(service => service.MainProcess is not null);
+        var unshared = services.GroupBy(service => service.MainProcess!.Value).Where(group => group.Count() == 1)
+            .Select(group => group.First()).GroupBy(service => service.Unit, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1);
+        _captureJobHosts = unshared.ToDictionary(group => group.Key, group => group.First().MainProcess!.Value, StringComparer.Ordinal);
+        _captureJobsValidUntil = Environment.TickCount64 + 30_000;
     }
 
     private double? TargetValue(AutomaticCaptureOption option, MonitorSample sample, ProcessLifetimeIdentity? host)
@@ -206,7 +192,7 @@ public partial class MainWindow
         _preferencesWindow?.SetCaptureStatus(status);
     }
 
-    private async Task WriteAutomaticCaptureAsync(Task previous, IncidentRecording recording, CaptureReportOptions report)
+    private async Task WriteAutomaticCaptureAsync(Task previous, IncidentRecording recording, IncidentActivity activity, CaptureReportOptions report)
     {
         await previous;
         if (!OperatingSystem.IsLinux()) return;
@@ -221,7 +207,7 @@ public partial class MainWindow
                     throw new InvalidDataException("The automatic capture folder already contains 20 files.");
                 var filename = $"Auto-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.lnxincident";
                 var path = Path.Combine(folder, filename);
-                recording.Save(path, overwrite: false);
+                DesktopIncidentFile.Save(path, recording, activity, overwrite: false);
                 return path;
             });
             var savedAt = DateTimeOffset.Now;
