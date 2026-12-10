@@ -26,7 +26,13 @@ In **Connections**, search for the process or executable and select the matching
 
 ![LnxMon terminal monitor with colored resource gauges, 60-second graphs, and CPU-ranked processes](terminal.png)
 
-Run `lnxmon-cli watch` in an interactive terminal. Use Tab or 1–6 to switch views, S to cycle the process sort, and Left or Right to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
+In an interactive terminal, start on Connections with endpoint details enabled.
+
+```sh
+lnxmon-cli watch --no-settings --tab connections --include-endpoints
+```
+
+Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on a selected row to inspect its frozen details. Use Tab or 1–6 to switch views, S to cycle the process sort, and Left or Right to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
 
 ## Record, inspect and export an incident
 
@@ -46,6 +52,10 @@ The inspection result identifies the selected observation, observed time and pea
 Open the printed incident path from **History → Open incident** to see the selected moment in the desktop. With [MCP configured](../MCP.md#install-and-register), ask your agent to call `diagnose_system` with the same absolute path as `incidentPath` and `symptom: slow`. Ask for timestamps, observed coverage and the leading process where available. Set `includeNames: false` to withhold contributor and device names in the diagnostic response.
 
 A saved incident and its CSV may contain private process names or executable paths. The example commands create new files and preserve existing destinations.
+
+## Check for recorded crashes or watchdog failures
+
+With MCP registered, ask your agent to call `diagnose_system` with `symptom: crash` for coredump records or `symptom: freeze` for systemd watchdog failures. Provide the application or unit name when known. Ask which journal records were available and when they were recorded. A freeze finding requires observed systemd watchdog evidence. See the [MCP diagnosis guide](../MCP.md#saved-evidence) for coverage and timestamp options.
 
 ## Regenerate the screenshots
 

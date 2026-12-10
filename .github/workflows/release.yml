@@ -14,6 +14,11 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +46,11 @@ jobs:
           bash packaging/smoke-release.sh "$RUNTIME"
       - name: Validate headless packages
         run: bash packaging/smoke-headless.sh "${{ matrix.runtime }}"
+      - name: Sign build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest@v4
+        with:
+          subject-path: artifacts/releases/${{ matrix.runtime }}/*
       - uses: actions/upload-artifact@v4
         with:
           name: lnxmon-${{ matrix.runtime }}
@@ -65,8 +75,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
           sha256sum --strict -c SHA256SUMS-linux-x64.txt
           sha256sum --strict -c SHA256SUMS-linux-arm64.txt
+          assets=(./*.tar.gz ./*.deb ./SHA256SUMS-*.txt)
+          test "${#assets[@]}" -eq 14
+          for asset in "${assets[@]}"; do
+            gh attestation verify "$asset" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --source-digest "$SOURCE_SHA"
+          done
           gh release create "$TAG" --draft --verify-tag --generate-notes --title "LnxMon $TAG" \
-            ./*.tar.gz ./*.deb ./SHA256SUMS-*.txt
+            "${assets[@]}"

@@ -20,10 +20,12 @@ The desktop needs a Linux X11 or Wayland session. The collector requires mounted
 1. Set the stable version in `Directory.Build.props` and run the **Linux release**
    workflow on the branch to rehearse the build. It runs tests and builds, checksums
    and smoke-tests both package formats on native Linux x64 and ARM64 runners.
-2. Once the release commit is on GitHub, push its matching tag, such as `v5.0.0`.
-   The same workflow creates a GitHub draft after both builds pass. A mismatch
+2. Once the release commit is on GitHub, push its matching tag, such as `v6.0.0`.
+   The workflow signs build provenance for all assets with GitHub Artifact
+   Attestations and verifies it before creating the draft. A mismatch
    between the tag and the project version fails validation.
-3. Review the draft notes and the fourteen assets, then publish the draft on GitHub.
+3. Review the draft notes, download the fourteen assets and verify them before
+   publishing the draft on GitHub.
    The public Updates feed picks up the published stable release.
 
 Run `bash packaging/build-release.sh linux-x64` or substitute `linux-arm64` to
@@ -36,6 +38,29 @@ under `src` cover both Linux runtimes.
 Forks can set `-p:LnxMonUpdateRepository=OWNER/REPO` when building. Other
 package maintainers can set `-p:LnxMonPackageManager=<tool>` to route update
 instructions to their manager. Flatpak and Snap are detected at runtime.
+
+## Verify release assets
+
+In a directory containing the downloaded release assets, use an authenticated
+GitHub CLI to verify the build provenance and both checksum manifests.
+
+```sh
+repo=galenblakeman/LnxMon
+tag=v6.0.0
+(
+    set -e
+    for asset in ./*.tar.gz ./*.deb ./SHA256SUMS-*.txt; do
+        gh attestation verify "$asset" --repo "$repo" \
+            --signer-workflow "$repo/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$tag"
+    done
+    sha256sum --strict -c SHA256SUMS-linux-x64.txt
+    sha256sum --strict -c SHA256SUMS-linux-arm64.txt
+)
+```
+
+To check an individual download, run the same `gh attestation verify` command
+with its filename and the matching release tag.
 
 ## Dependency provenance
 

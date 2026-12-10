@@ -6,6 +6,12 @@ Find out what is slowing down your Linux system. LnxMon puts CPU, memory, disk, 
 
 ![LnxMon dashboard showing resource gauges, recent activity and a ranked demonstration process](docs/example/dashboard.png)
 
+## What’s new in 6.0.0
+
+- The terminal dashboard brings process, systemd service, connection, usage, hardware and TCP traffic views into one interactive monitor.
+- The local MCP server gives coding agents access to live samples, saved incidents and journal-backed crash and watchdog investigations.
+- Desktop Usage can query selected dates, and saved incidents show process activity alongside the resource timeline.
+
 ## Get started
 
 Choose Linux x64 (amd64) or ARM64 (aarch64). Self-contained packages include the .NET runtime. Check GitHub Releases for published versions.
@@ -16,7 +22,7 @@ Choose Linux x64 (amd64) or ARM64 (aarch64). Self-contained packages include the
 | CLI | Extract the `LnxMon-Cli` bundle and run `./lnxmon-cli`. | Install the `lnxmon-cli` package and run `lnxmon-cli`. | [Terminal](docs/CLI.md) |
 | MCP | Extract the `LnxMon-Mcp` bundle and register the absolute path to `lnxmon-mcp` with your client. | Install the `lnxmon-mcp` package and register `/usr/bin/lnxmon-mcp`. | [Coding agents](docs/MCP.md) |
 
-Install a downloaded Debian package with `sudo apt install ./<downloaded-file>.deb`. Keep an extracted bundle intact and verify the archive or package against the release checksum manifest. CLI and MCP run headlessly with the permissions of the current user.
+Install a downloaded Debian package with `sudo apt install ./<downloaded-file>.deb`. Keep an extracted bundle intact and verify the archive or package using its [signed build provenance](docs/DEVELOPMENT.md#verify-release-assets). CLI and MCP run headlessly with the permissions of the current user.
 
 ## Investigate a slowdown
 
