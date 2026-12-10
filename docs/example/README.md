@@ -24,9 +24,9 @@ In **Connections**, search for the process or executable and select the matching
 
 ## Watch from a terminal
 
-![LnxMon terminal monitor showing resource readings, five tabs, and CPU-ranked processes](terminal.png)
+![LnxMon terminal monitor with colored resource gauges, 60-second graphs, and CPU-ranked processes](terminal.png)
 
-Run `lnxmon-cli watch` in an interactive terminal. Use Tab or 1–5 to switch views, S to cycle the process sort, and Left or Right to inspect retained observations. Space returns to live readings. [Terminal keyboard reference](../CLI.md#interactive-monitor)
+Run `lnxmon-cli watch` in an interactive terminal. Use Tab or 1–6 to switch views, S to cycle the process sort, and Left or Right to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
 
 ## Record, inspect and export an incident
 
@@ -61,5 +61,5 @@ The gallery shows LnxMon 5.0.0 on Linux x64 in an isolated X11 display. The acti
    ```
 
 3. In **Process**, filter for `example-load`. Let readings accumulate, then capture the application window. Switch to **Connections**, keep or re-enter the same filter, and capture the window with the coverage line visible.
-4. Open **History**, select an observation near a visible change, and capture that window. For the terminal example, open `lnxmon-cli watch` in a terminal wide enough to show the five tabs and a full process row.
+4. Open **History**, select an observation near a visible change, and capture that window. For the terminal example, open `lnxmon-cli watch` in a terminal at least 120 columns by 24 rows and let the resource graphs accumulate.
 5. Save window-only PNGs using the filenames above. Inspect them before sharing and keep unrelated desktop content and private paths out of the screenshots.

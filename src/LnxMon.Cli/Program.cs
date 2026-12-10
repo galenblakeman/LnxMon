@@ -8,7 +8,10 @@ const string help = """
     Usage: lnxmon-cli [command] [options]
     Run with no arguments in a terminal to open the dashboard.
 
-      watch        Open the terminal dashboard
+      watch        Open the terminal dashboard [--no-color] [--ascii]
+                   --tab VIEW --sort SORT --top N --filter TEXT --group --pinned-only
+                   --settings PATH --no-save --no-settings --include-endpoints --traffic --sensors
+                   --record-directory PATH --record-retention N --checkpoint-interval N
       snapshot     System readings and ranked processes
       processes    Ranked processes
       hardware     System and monitored device inventory
@@ -27,16 +30,18 @@ const string help = """
       incident watch  Save new incidents while a threshold holds
       diagnose       Summarize slowdown evidence
 
-    All commands: --format table|json
-    snapshot:     --duration 1..60 --sort cpu|memory|io|gpu|threads --top 1..200
+    All commands: --format table|json|csv
+    snapshot:     --duration 1..60 --sort cpu|memory|io|gpu|threads --top 0..1000
                   --disk ID --secondary-disk ID --interface ID --gpu ID
-    connections:  --top 1..200 [--include-endpoints]
-    usage:        --duration 1..60 --top 1..200
-    traffic:      --duration 1..60 --sort receive|send|received|sent --top 1..200
-    usage-history: --start YYYY-MM-DD --end YYYY-MM-DD --top 1..200 [--file PATH]
+    connections:  --top 0..1000 [--include-endpoints]
+    usage:        --duration 1..60 --top 0..1000
+    traffic:      --duration 1..60 --sort receive|send|received|sent --top 0..1000
+    usage-history: --start YYYY-MM-DD --end YYYY-MM-DD --top 0..1000 [--file PATH]
     trends:       --start TIMESTAMP --end TIMESTAMP --metrics NAME[,NAME] [--file PATH]
+                  Alternatively --hours 1..168 [--end TIMESTAMP]
+    trends/history/export: --cli [--record-directory PATH] to read a CLI recording
     history:      --start TIMESTAMP --end TIMESTAMP [--offset N] [--file PATH]
-    incident:     --file PATH [--offset N]
+    incident:     --file PATH [--offset N | --peak | --index N | --at TIMESTAMP]
     compare:      --file PATH --second-file PATH
     record:       --output PATH [--duration 1..60]
                   [--metric METRIC --threshold VALUE --for N --duration 1..3600]
@@ -44,7 +49,7 @@ const string help = """
     incident watch PATH --metric METRIC --threshold VALUE
                   [--hold-seconds N] [--maximum-seconds N] [--max-captures N]
                   Metrics: cpu, memory, primary-disk, secondary-disk, network (Mbps), gpu
-    diagnose:     [--symptom slow] [--at TIMESTAMP] [--file PATH]
+    diagnose:     [--symptom slow] [--at TIMESTAMP] [--file PATH] [--hide-names]
     """;
 
 if ((args.Length == 0 && (Console.IsInputRedirected || Console.IsOutputRedirected)) ||
@@ -69,33 +74,37 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    args = Normalize(args);
-    if (args.Length == 0 || args is ["watch"])
+    var noColor = args.Contains("--no-color") || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"));
+    var ascii = args.Contains("--ascii") || Console.OutputEncoding.CodePage != 65001;
+    args = Normalize(args.Where(arg => arg is not ("--no-color" or "--ascii")).ToArray());
+    if (args.Length == 0 || (args[0] == "watch" && !args.Contains("--folder")))
     {
-        if (Console.IsInputRedirected || Console.IsOutputRedirected)
-            throw new ArgumentException("Watch requires an interactive terminal.");
-        await new TerminalDashboard().RunAsync(stop.Token);
+        if (Console.IsInputRedirected || Console.IsOutputRedirected ||
+            string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.Ordinal))
+            throw new ArgumentException("Watch requires an interactive ANSI terminal.");
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("LnxMon CLI requires Linux.");
+        await new TerminalDashboard(WatchOptions.Parse(args, !noColor, ascii)).RunAsync(stop.Token);
         return 0;
     }
     var command = args[0];
     string[] options = command switch
     {
-        "snapshot" => ["--duration", "--sort", "--top", "--disk", "--secondary-disk", "--interface", "--gpu"],
+        "snapshot" => ["--duration", "--sort", "--top", "--disk", "--secondary-disk", "--interface", "--gpu", "--group", "--grouped", "--filter"],
         "services" => ["--user"],
         "connections" => ["--top", "--include-endpoints"],
         "usage" => ["--duration", "--top"],
         "traffic" => ["--duration", "--sort", "--top"],
         "hardware" or "devices" => [],
-        "processes" => ["--duration", "--sort", "--top", "--filter"],
+        "processes" => ["--duration", "--sort", "--top", "--filter", "--group", "--grouped"],
         "usage-history" => ["--start", "--end", "--top", "--file"],
-        "trends" => ["--start", "--end", "--metrics", "--file"],
-        "history" => ["--start", "--end", "--offset", "--file"],
-        "incident" => ["--offset", "--file"],
+        "trends" => ["--start", "--end", "--metrics", "--file", "--cli", "--record-directory", "--hours"],
+        "history" => ["--start", "--end", "--offset", "--file", "--cli", "--record-directory"],
+        "incident" => ["--offset", "--file", "--peak", "--index", "--at"],
         "compare" => ["--file", "--second-file"],
         "record" => ["--file", "--duration", "--threshold", "--metric", "--hold-seconds"],
-        "export" => ["--file", "--output", "--kind"],
+        "export" => ["--file", "--output", "--kind", "--cli", "--record-directory", "--source"],
         "watch" => ["--folder", "--metric", "--threshold", "--hold-seconds", "--maximum-seconds", "--max-captures"],
-        "diagnose" => ["--at", "--file", "--symptom"],
+        "diagnose" => ["--at", "--file", "--symptom", "--hide-names"],
         _ => throw new ArgumentException($"Unknown command '{command}'. See --help.")
     };
     var values = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -104,20 +113,22 @@ try
         var key = args[i];
         if (key != "--format" && !options.Contains(key))
             throw new ArgumentException($"Unknown option '{key}' for {command}.");
-        var value = key is "--user" or "--include-endpoints" ? "true" :
+        var value = key is "--user" or "--include-endpoints" or "--group" or "--grouped" or "--hide-names" or "--cli" or "--peak" ? "true" :
             ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal) && args[i].Length > 0
                 ? args[i] : throw new ArgumentException($"Missing value for {key}.");
         if (!values.TryAdd(key, value)) throw new ArgumentException($"Duplicate option '{key}'.");
     }
 
     var format = values.GetValueOrDefault("--format", "table");
-    if (format is not ("table" or "json")) throw new ArgumentException("--format must be table or json.");
+    if (format is not ("table" or "json" or "csv")) throw new ArgumentException("--format must be table, json or csv.");
     var sort = values.GetValueOrDefault("--sort", command == "traffic" ? "receive" : "cpu");
     if (command == "traffic" && sort is not ("receive" or "send" or "received" or "sent"))
         throw new ArgumentException("--sort must be receive, send, received or sent.");
     if (command != "traffic" && sort is not ("cpu" or "memory" or "io" or "gpu" or "threads"))
         throw new ArgumentException("--sort must be cpu, memory, io, gpu or threads.");
-    var limit = Number(values, "--top", command == "connections" ? 50 : 20, 200);
+    var requestedTop = Number(values, "--top", command == "connections" ? 50 : 20, 1000, 0);
+    var limit = requestedTop == 0 ? int.MaxValue : requestedTop;
+    var grouped = values.ContainsKey("--group") || values.ContainsKey("--grouped");
     var thresholdRecord = command == "record" && values.ContainsKey("--threshold");
     var duration = thresholdRecord ? Number(values, "--duration", 60, 3600) :
         Number(values, "--duration", command is "usage" or "record" or "traffic" ? 5 : 1, 60);
@@ -125,6 +136,14 @@ try
     if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("LnxMon CLI requires Linux.");
 
     var path = values.TryGetValue("--file", out var file) ? Path.GetFullPath(file) : null;
+    if (values.ContainsKey("--cli") || values.ContainsKey("--record-directory"))
+    {
+        if (path is not null) throw new ArgumentException("Choose --file or a CLI recording directory.");
+        var directory = Path.GetFullPath(values.GetValueOrDefault("--record-directory") ??
+            LinuxUsageArchiveStore.StatePath("cli/recordings"));
+        path = Path.Combine(directory, command == "trends" ? "cli-trends.json.gz" :
+            $"cli-history-{LinuxUsageArchiveStore.ReadBootId()}.lnxincident");
+    }
     string Required(string name) => values.TryGetValue(name, out var value) ? value :
         throw new ArgumentException($"{name} is required for {command}.");
     double Threshold() => double.TryParse(Required("--threshold"), NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold)
@@ -137,12 +156,27 @@ try
         report = await LinuxSavedReports.UsageAsync(LinuxSavedReports.ParseDate(Required("--start")),
             LinuxSavedReports.ParseDate(Required("--end")), limit, stop.Token, path);
     else if (command == "trends")
-        report = await LinuxSavedReports.TrendAsync(Instant("--start"), Instant("--end"),
-            LinuxSavedReports.ParseMetrics(Required("--metrics")), stop.Token, path);
+    {
+        var hours = Number(values, "--hours", 0, 168);
+        if (hours != 0 && values.ContainsKey("--start")) throw new ArgumentException("Choose --hours or --start.");
+        var now = DateTimeOffset.UtcNow;
+        var end = hours != 0 && !values.ContainsKey("--end")
+            ? new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerMinute, TimeSpan.Zero) : Instant("--end");
+        report = await LinuxSavedReports.TrendAsync(hours == 0 ? Instant("--start") : end.AddHours(-hours), end,
+            LinuxSavedReports.ParseMetrics(Required("--metrics")), stop.Token, path,
+            source: values.ContainsKey("--cli") || values.ContainsKey("--record-directory") ? "cliTrends" : "desktopTrends");
+    }
     else if (command == "history")
-        report = LinuxSavedReports.DetailedHistory(Instant("--start"), Instant("--end"), sort, offset, 20, 5, path);
+        report = LinuxSavedReports.DetailedHistory(Instant("--start"), Instant("--end"), sort, offset, 20, 5, path,
+            source: values.ContainsKey("--cli") || values.ContainsKey("--record-directory") ? "cliHistory" : "desktopHistory");
     else if (command == "incident")
-        report = LinuxSavedReports.Incident(path ?? Required("--file"), offset, 20, 5);
+    {
+        if (new[] { "--offset", "--peak", "--index", "--at" }.Count(values.ContainsKey) > 1)
+            throw new ArgumentException("Choose one incident selector.");
+        report = LinuxSavedReports.Incident(path ?? Required("--file"), offset, 20, 5,
+            values.ContainsKey("--index") ? Number(values, "--index", 0, 100_000, 0) : null,
+            values.ContainsKey("--at") ? Instant("--at") : null, values.ContainsKey("--peak"));
+    }
     else if (command == "compare")
         report = LinuxSavedReports.CompareIncidents(path ?? Required("--file"), Path.GetFullPath(Required("--second-file")));
     else if (thresholdRecord)
@@ -152,11 +186,15 @@ try
         report = await LinuxHeadlessRecording.RecordAsync(path ?? Required("--file"), duration, stop.Token,
             values.GetValueOrDefault("--metric", "cpu"));
     else if (command == "export")
-        report = LinuxHeadlessRecording.ExportCsv(path ?? Required("--file"), Required("--output"),
-            values.GetValueOrDefault("--kind", "resources"));
+    {
+        var source = values.GetValueOrDefault("--source", "incident");
+        if (source is not ("incident" or "history")) throw new ArgumentException("--source must be incident or history.");
+        report = LinuxHeadlessRecording.ExportCsv(path ?? (source == "history" ? new LinuxLiveHistoryStore().Path : Required("--file")),
+            Required("--output"), values.GetValueOrDefault("--kind", "resources"));
+    }
     else if (command == "diagnose")
         report = await LinuxDiagnosis.SlowdownAsync(values.ContainsKey("--at") ? Instant("--at") : null, path,
-            includeNames: true, stop.Token);
+            includeNames: !values.ContainsKey("--hide-names"), stop.Token);
     else if (command == "watch")
     {
         var watch = LinuxWatchOptions.Create(Path.GetFullPath(Required("--folder")), Required("--metric"), Threshold(),
@@ -189,18 +227,19 @@ try
             "processes" => new
             {
                 sample.Timestamp, sample.UnavailableProcesses, ObservedProcesses = sample.Processes.Count,
-                Processes = LinuxLiveReports.Processes(sample, sort, limit, values.GetValueOrDefault("--filter"))
+                Processes = LinuxLiveReports.Processes(sample, sort, limit, values.GetValueOrDefault("--filter"), grouped)
             },
             _ => new
             {
                 System = LinuxLiveReports.Resources(sample), Error = window.Error?.ToString(),
-                Processes = LinuxLiveReports.Processes(sample, sort, limit)
+                Processes = LinuxLiveReports.Processes(sample, sort, limit, values.GetValueOrDefault("--filter"), grouped)
             }
         };
     }
 
     var output = JsonSerializer.SerializeToElement(report, new JsonSerializerOptions(JsonSerializerDefaults.Web));
     if (format == "json") Console.WriteLine(output.GetRawText());
+    else if (format == "csv") ConsoleCsv.Write(output, Console.Out);
     else ConsoleTable.Write(output);
     return 0;
 }
@@ -241,7 +280,8 @@ static string[] Normalize(string[] arguments)
         _ => arguments
     };
     if (normalized.Length == 0) return normalized;
-    for (var index = 1; index < normalized.Length; index += normalized[index] is "--include-endpoints" or "--user" ? 1 : 2)
+    for (var index = 1; index < normalized.Length; index += normalized[index] is "--include-endpoints" or "--user" or "--group" or "--grouped" or
+        "--pinned-only" or "--traffic" or "--sensors" or "--no-save" or "--no-settings" or "--hide-names" or "--cli" or "--peak" ? 1 : 2)
     {
         normalized[index] = normalized[index] switch
         {
@@ -249,6 +289,11 @@ static string[] Normalize(string[] arguments)
             "--disk2" => "--secondary-disk",
             "--start-date" => "--start",
             "--end-date" => "--end",
+            "--start-utc" => "--start",
+            "--end-utc" => "--end",
+            "--metric" when normalized[0] == "trends" => "--metrics",
+            "--incident-utc" when normalized[0] == "diagnose" => "--at",
+            "--incident-file" when normalized[0] == "diagnose" => "--file",
             "--for" => "--hold-seconds",
             _ => normalized[index]
         };

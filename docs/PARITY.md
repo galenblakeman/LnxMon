@@ -23,12 +23,18 @@ The headless hosts read committed desktop archives and keep live sessions
 independent. Headless CSV export covers saved incident resources and processes.
 Linux-owned socket observations and reported coverage apply to Connections. The CLI and MCP can also sample observed TCP deltas from sockets with verified owners.
 The current headless tools focus on slowdown evidence and system resource
-thresholds. Platform event and crash analysis, app/service-targeted capture
-rules, and persisted CLI-owned trend archives are separate capabilities.
+thresholds. Platform event and crash analysis and app/service-targeted capture
+rules are separate capabilities.
 
 [MacMon CLI](https://github.com/galenblakeman/MacMon/blob/main/docs/CLI.md) ·
 [MacMon MCP](https://github.com/galenblakeman/MacMon/blob/main/docs/MCP.md) ·
 [WinMon MCP](https://github.com/galenblakeman/WinMon/blob/main/docs/MCP.md)
+
+## CLI interactive parity
+
+The terminal uses Linux collector data for colored resource gauges, gap-aware 60-second graphs, retained-observation navigation and six views. It supports monochrome and ASCII charts, per-view filters and sorts, executable grouping and lifetime-aware pins. CLI preferences and opt-in checkpoint/trend recordings use separate files from the desktop. Table, JSON and CSV reports remain scriptable. The release smoke checks terminal behavior through a pseudo-terminal.
+
+The Linux Services tab shows direct verified systemd main-process readings. Native launchd worker accounting, macOS bundle filtering and crash reports are platform-specific workflows. Linux terminal traffic covers observed TCP sockets. Portable upgrades follow the download/extract workflow.
 
 ## Native verification
 

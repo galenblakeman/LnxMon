@@ -103,4 +103,7 @@ with subprocess.Popen([mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text
     server.stdin.close()
     assert server.wait(timeout=5) == 0
 PY
+    if [[ $layout == portable ]]; then
+        timeout 60s python3 packaging/smoke-watch.py "$cli"
+    fi
 done

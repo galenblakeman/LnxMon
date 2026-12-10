@@ -6,6 +6,8 @@ namespace MonCore.Linux;
 public sealed record LinuxProcessReading(int Pid, string Name, long StartToken, string Domain,
     double? CpuPercent, ulong? ResidentBytes, double? IoBytesPerSecond, double? GpuPercent, long? ThreadCount)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? Members { get; init; }
     public long? HandleCount { get; init; }
 }
 
@@ -57,12 +59,13 @@ public static class LinuxLiveReports
     }
 
     public static async Task ObserveAsync(Action<MonitorSample, NetworkConnectionsFrame?> observe,
-        CancellationToken cancellationToken, bool connections = false)
+        CancellationToken cancellationToken, bool connections = false, SamplingOptions? devices = null,
+        Func<LinuxMonitoringOptions>? monitoring = null)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Live monitoring requires Linux.");
         var session = LinuxMonitorSession.Create(
-            () => new LinuxMonitoringOptions(ProcessTraffic: false) { CollectConnections = connections },
-            () => new SamplingOptions(RetainAll: true), action => action());
+            monitoring ?? (() => new LinuxMonitoringOptions(ProcessTraffic: false) { CollectConnections = connections }),
+            () => (devices ?? new SamplingOptions()) with { RetainAll = true }, action => action());
         session.LiveSampleRecorded += sample => observe(sample, session.Connections.Latest?.Connections);
         try { await session.Run(cancellationToken); }
         finally { session.Close(); }
@@ -73,8 +76,10 @@ public static class LinuxLiveReports
             process.ObservedCpuPercent, process.WorkingSetBytes, process.IoBytesPerSecond, process.GpuPercent,
             process.ThreadCount) { HandleCount = process.HandleCount };
 
-    public static LinuxProcessReading[] Processes(MonitorSample sample, string sort, int limit, string? filter = null) =>
-        sample.Processes
+    public static LinuxProcessReading[] Processes(MonitorSample sample, string sort, int limit, string? filter = null,
+        bool grouped = false) =>
+        (grouped ? ProcessRanking.Rank([sample], grouped: true, includeInactive: true,
+            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes : sample.Processes)
             .Where(process => string.IsNullOrEmpty(filter) ||
                 process.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                 process.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal))
@@ -89,7 +94,7 @@ public static class LinuxLiveReports
                 _ => throw new ArgumentException($"Unknown process sort '{sort}'.")
             })
             .ThenBy(process => process.ProcessId)
-            .Take(limit).Select(Process).ToArray();
+            .Take(limit).Select(process => grouped ? Process(process) with { Members = Math.Max(1, process.MemberCount) } : Process(process)).ToArray();
 
     public static LinuxProcessReading? FindProcess(MonitorSample sample, int pid, long? token, string? domain)
     {

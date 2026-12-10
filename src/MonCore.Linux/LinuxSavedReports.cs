@@ -46,7 +46,7 @@ public static class LinuxSavedReports
     }
 
     public static async Task<object> TrendAsync(DateTimeOffset start, DateTimeOffset end,
-        ResourceTrendMetric[] metrics, CancellationToken token, string? path = null, bool includeNames = true)
+        ResourceTrendMetric[] metrics, CancellationToken token, string? path = null, bool includeNames = true, string source = "desktopTrends")
     {
         ValidateWindow(start, end, TimeSpan.FromDays(7));
         if (start.UtcTicks % TimeSpan.TicksPerMinute != 0 || end.UtcTicks % TimeSpan.TicksPerMinute != 0)
@@ -57,7 +57,7 @@ public static class LinuxSavedReports
 
         return new
         {
-            Source = "desktopTrends", StartUtc = start, EndUtc = end, ObservedMinutes = buckets.Length,
+            Source = source, StartUtc = start, EndUtc = end, ObservedMinutes = buckets.Length,
             Status = failed ? "unavailable" : buckets.Any(bucket => metrics.Any(metric =>
                 bucket.Values.TryGetValue(metric, out var value) && !value.IsBreak && value.ObservedSeconds > 0))
                 ? "ok" : "notObserved",
@@ -128,7 +128,7 @@ public static class LinuxSavedReports
             or ArgumentException or TimeZoneNotFoundException or InvalidTimeZoneException or OverflowException;
 
     public static object DetailedHistory(DateTimeOffset start, DateTimeOffset end, string sort, int offset, int limit,
-        int top, string? path = null, CaptureMetric? metric = null)
+        int top, string? path = null, string source = "desktopHistory", CaptureMetric? metric = null)
     {
         ValidateWindow(start, end, TimeSpan.FromHours(1));
         IncidentRecording? recording = null;
@@ -140,7 +140,7 @@ public static class LinuxSavedReports
             .Where(sample => sample.Timestamp >= start && sample.Timestamp < end).ToArray();
         return new
         {
-            Source = "desktopHistory", StartUtc = start, EndUtc = end,
+            Source = source, StartUtc = start, EndUtc = end,
             Status = failed ? "unavailable" : samples.Length == 0 ? "notObserved" : "ok",
             Metric = metric?.ToString(), ProcessSort = sort,
             RetainedStartUtc = observations.Length == 0 ? (DateTimeOffset?)null : observations.Min(row => row.Sample.Timestamp),
@@ -165,9 +165,31 @@ public static class LinuxSavedReports
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public static object Incident(string path, int offset, int limit, int top, bool centerOnSelection = false)
+    public static object Incident(string path, int offset, int limit, int top, int? selectedIndex = null,
+        DateTimeOffset? at = null, bool peak = false, bool centerOnSelection = false)
     {
         var incident = IncidentRecording.Load(IncidentPath(path));
+        if (selectedIndex is not null || at is not null || peak)
+        {
+            var points = incident.Observations;
+            if (points.Length == 0) throw new ArgumentException("The incident has no observations.");
+            if (peak)
+                selectedIndex = points.Select((row, index) => (Index: index, Value: CaptureRules.Value(incident.Metric, row.Sample)))
+                    .Where(item => item.Value is not null).OrderByDescending(item => item.Value)
+                    .Select(item => (int?)item.Index).FirstOrDefault() ?? incident.SelectedIndex;
+            if (at is { } instant)
+            {
+                var nearest = points.Select((row, index) => (Index: index, Distance: (row.Sample.Timestamp - instant).Duration()))
+                    .MinBy(item => item.Distance);
+                if (nearest.Distance > TimeSpan.FromSeconds(2)) throw new ArgumentException("No observation within two seconds of --at.");
+                selectedIndex = nearest.Index;
+            }
+            if (selectedIndex is not { } index || index < 0 || index >= points.Length)
+                throw new ArgumentException("The observation index is outside the incident.");
+            incident = incident with { SelectedIndex = index };
+            offset = index;
+            limit = 1;
+        }
         if (centerOnSelection)
             offset = Math.Clamp(incident.SelectedIndex - limit / 2, 0, Math.Max(0, incident.Observations.Length - limit));
         return new
