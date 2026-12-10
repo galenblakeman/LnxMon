@@ -53,8 +53,37 @@ Description: Linux resource monitor
 CONTROL
 deb="LnxMon-${version}_${architecture}.deb"
 dpkg-deb --root-owner-group --build "$package" "$output/$deb"
+headless_assets=()
+for host in Cli Mcp; do
+    binary="lnxmon-${host,,}"
+    project="src/LnxMon.$host/LnxMon.$host.csproj"
+    headless_bundle="LnxMon-$host-$version-$runtime"
+    headless_deb="LnxMon-$host-${version}_${architecture}.deb"
+    headless_package="$stage/deb-$host"
+    install -d "$headless_package/DEBIAN" "$headless_package/usr/lib/$binary" "$headless_package/usr/bin"
+    dotnet restore "$project" --locked-mode "${release_properties[@]}"
+    dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
+        -o "$headless_package/usr/lib/$binary"
+    ln -s "../lib/$binary/$binary" "$headless_package/usr/bin/$binary"
+    cat > "$headless_package/DEBIAN/control" <<CONTROL
+Package: $binary
+Version: $version
+Architecture: $architecture
+Maintainer: Galen Blakeman
+Section: utils
+Priority: optional
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70
+Homepage: https://github.com/galenblakeman/LnxMon
+Description: LnxMon $host for headless Linux resource monitoring
+CONTROL
+    mv "$headless_package/usr/lib/$binary" "$stage/$headless_bundle"
+    tar -C "$stage" -czf "$output/$headless_bundle.tar.gz" "$headless_bundle"
+    mv "$stage/$headless_bundle" "$headless_package/usr/lib/$binary"
+    dpkg-deb --root-owner-group --build "$headless_package" "$output/$headless_deb"
+    headless_assets+=("$headless_bundle.tar.gz" "$headless_deb")
+done
 (
     cd "$output"
-    sha256sum "$bundle.tar.gz" "$deb" > "SHA256SUMS-$runtime.txt"
+    sha256sum "$bundle.tar.gz" "$deb" "${headless_assets[@]}" > "SHA256SUMS-$runtime.txt"
     sha256sum -c "SHA256SUMS-$runtime.txt"
 )

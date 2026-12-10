@@ -242,19 +242,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        _session = new MonitorSession(() =>
-        {
-            var source = new LinuxFrameSource(() => Volatile.Read(ref _monitoring));
-            Volatile.Write(ref _linuxSource, source);
-            return source;
-        }, () =>
+        _session = LinuxMonitorSession.Create(() => Volatile.Read(ref _monitoring), () =>
         {
             var devices = Volatile.Read(ref _devices);
             return new SamplingOptions(PrimaryDrive: devices.PrimaryDisk, SecondaryDrive: devices.SecondaryDisk,
                 Retain: Volatile.Read(ref _retainProcesses), NetworkInterfaceId: devices.NetworkInterface)
             { GpuDeviceId = devices.GpuId };
-        }, action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
-            retainUsageHistory: true, retainConnectionProcessSamples: false);
+        }, action => Dispatcher.UIThread.Post(action), source => Volatile.Write(ref _linuxSource, source),
+            retainUsageHistory: true);
         ApplyHistoryRetention();
         var cutoff = DateTimeOffset.UtcNow.AddMinutes(-_historyPreferences.RetentionMinutes);
         foreach (var sample in recovered.Where(sample => sample.Timestamp >= cutoff).TakeLast(_session.History.Capacity))

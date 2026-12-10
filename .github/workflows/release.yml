@@ -39,6 +39,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y desktop-file-utils x11-utils xvfb
           bash packaging/smoke-release.sh "$RUNTIME"
+      - name: Validate headless packages
+        run: bash packaging/smoke-headless.sh "${{ matrix.runtime }}"
       - uses: actions/upload-artifact@v4
         with:
           name: lnxmon-${{ matrix.runtime }}

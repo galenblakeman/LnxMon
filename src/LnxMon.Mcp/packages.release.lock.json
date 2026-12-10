@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "MonCore": {
+        "type": "Transitive",
+        "resolved": "6.0.2-macos.1",
+        "contentHash": "GnBvxzGRnwrY38zWwM9uv158tcI4cIDnSfRbOeGnnYBz4ol1NEhpRYQoZuGXLJh5dRwR3x3RTk3IvZMaPlhlZA=="
+      },
+      "moncore.linux": {
+        "type": "Project",
+        "dependencies": {
+          "MonCore": "[6.0.2-macos.1, 6.0.2-macos.1]"
+        }
+      }
+    },
+    "net10.0/linux-arm64": {},
+    "net10.0/linux-x64": {}
+  }
+}

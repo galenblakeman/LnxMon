@@ -1,0 +1,42 @@
+# Build and release LnxMon
+
+[User guides](USER-GUIDE.md) · [Parity status](PARITY.md)
+
+## Build and run
+
+Install the .NET 10 SDK selected by `global.json`. On Linux, run:
+
+```sh
+dotnet restore LnxMon.slnx --locked-mode -m:1
+dotnet build LnxMon.slnx --no-restore -m:1
+dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore
+dotnet run --project src/LnxMon --no-restore
+```
+
+The desktop needs a Linux X11 or Wayland session. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
+
+## Cut a release
+
+1. Set the stable version in `Directory.Build.props` and run the **Linux release**
+   workflow on the branch to rehearse the build. It runs tests and builds, checksums
+   and smoke-tests both package formats on native Linux x64 and ARM64 runners.
+2. Once the release commit is on GitHub, push its matching tag, such as `v5.0.0`.
+   The same workflow creates a GitHub draft after both builds pass. A mismatch
+   between the tag and the project version fails validation.
+3. Review the draft notes and the fourteen assets, then publish the draft on GitHub.
+   The public Updates feed picks up the published stable release.
+
+Run `bash packaging/build-release.sh linux-x64` or substitute `linux-arm64` to
+build locally. Assets go under `artifacts/releases/<runtime>`. Use a matching
+Linux desktop or Xvfb for `bash packaging/smoke-release.sh linux-x64`. Run
+`bash packaging/smoke-headless.sh linux-x64` to check the CLI and MCP tarballs
+and extracted Debian packages without a display. The release dependency locks
+under `src` cover both Linux runtimes.
+
+Forks can set `-p:LnxMonUpdateRepository=OWNER/REPO` when building. Other
+package maintainers can set `-p:LnxMonPackageManager=<tool>` to route update
+instructions to their manager. Flatpak and Snap are detected at runtime.
+
+## Dependency provenance
+
+`MonCore 6.0.2-macos.1` was copied from the sibling MacMon pinned local feed. Its package SHA-256 is `DC5F7A8BDA37D0E11172ED96CA99ADF29172AEE8FFAC5DF1411A0BA2CB116437`. MacMon's new-core handoff was still awaiting complete native validation when this pin was made. Replace this package only with a separately versioned, validated shared build; do not reuse its identity for different bytes.

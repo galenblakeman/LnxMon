@@ -9,10 +9,26 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 | Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, persistent pins and selected details, searchable Connections, systemd Services and XDG Startup, full retained History chart with resource modes and a moment marker, a compact dashboard and historical gauges, session/today/last-seven-days Usage, period-aware Usage CSV and saved theme, device, chart and layout settings | Broader accessibility and localization |
 | Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints with partial-coverage reporting, system and user systemd service inventory, pending jobs, start/stop/restart requests and XDG desktop autostart, and systemd unit enablement | Other startup mechanisms and per-app traffic accounting |
 | Investigation | Ten-minute bounded in-memory observations, portable saved incident open/save with selected-moment process inspection, 35-day persisted Usage totals, same-boot live-history checkpoints, seven-day resource trends, opt-in ICMP probes and automatic captures | More rule scopes and native edge-case checks |
-| Other hosts | None | Standalone CLI and MCP hosts using the shared headless libraries |
-| Distribution | Self-contained x64 and ARM64 archives and Debian packages, stable GitHub update feed, tag-driven draft workflow | First GitHub Actions rehearsal and stable publication |
+| Other hosts | Headless CLI and local stdio MCP with live and saved diagnostics, incident recording and comparison, threshold watches, and CLI dashboard and resource/process CSV export | Native crash/event diagnosis and Linux equivalents for sibling-specific diagnostic sources |
+| Distribution | Separate self-contained desktop, CLI and MCP archives and Debian packages for x64 and ARM64, stable GitHub update feed, tag-driven draft workflow | First GitHub Actions rehearsal and stable publication |
 
 The collector has deterministic procfs fixtures for baseline/rates, PID reuse, counter rollback, missing selected devices, two-disk selection and IPv4/IPv6 connection rows. Process presentation tests cover lifetime-aware individual pins and exact-path group pins. The Usage store test covers saved days, observed coverage and changed-boot lifetime reset; the incident test covers a saved Linux process lifetime and selected-moment round trip. XDG startup fixtures cover user override, desktop filtering, `TryExec` and unreadable entries; systemd 249 JSON fixtures cover live and installed unit parsing, templates, failure states and partial responses. Native Ubuntu/WSL checks cover procfs sampling, exact process-lifetime socket attribution and partial coverage. A Linux desktop build and WSLg visual checks covered live Processes, grouped selection/details/pinning, Connections, Services with an installed-only template, Startup and its refresh, device selection, the recent timeline and selected History, and Usage. Broader distribution, hardware, sleep/wake, permission and long-run acceptance remain outstanding.
+
+## Headless parity scope
+
+The Linux CLI and MCP follow the sibling workflows for terminal monitoring,
+machine-readable results, live slowdown triage, saved evidence and bounded
+captures. Linux reports use systemd inventory and Linux collector semantics.
+The headless hosts read committed desktop archives and keep live sessions
+independent. Headless CSV export covers saved incident resources and processes.
+Linux-owned socket observations and reported coverage apply to Connections. The CLI and MCP can also sample observed TCP deltas from sockets with verified owners.
+The current headless tools focus on slowdown evidence and system resource
+thresholds. Platform event and crash analysis, app/service-targeted capture
+rules, and persisted CLI-owned trend archives are separate capabilities.
+
+[MacMon CLI](https://github.com/galenblakeman/MacMon/blob/main/docs/CLI.md) ·
+[MacMon MCP](https://github.com/galenblakeman/MacMon/blob/main/docs/MCP.md) ·
+[WinMon MCP](https://github.com/galenblakeman/WinMon/blob/main/docs/MCP.md)
 
 ## Native verification
 
@@ -38,7 +54,7 @@ The package’s NuGet content digest also matches the historical [MacMon lockfil
 
 Hardware support is limited to Intel `coretemp` package temperature, AMD `k10temp` Tdie, and the first AMDGPU DRM device’s readable busy, VRAM and edge-temperature data. Fixtures exercise readable sensors, invalid values and a runtime-suspended adapter. The Ubuntu VM exposed neither a supported CPU sensor nor an AMDGPU adapter. Native X11 showed unavailable readings for both while resource sampling continued. Physical sensor accuracy, other drivers, CPU/disk fan and temperature coverage, and multi-GPU selection remain open. [Intel coretemp](https://docs.kernel.org/hwmon/coretemp.html) · [AMD k10temp](https://docs.kernel.org/hwmon/k10temp.html) · [AMDGPU monitoring](https://docs.kernel.org/gpu/amdgpu/driver-misc.html)
 
-Owned socket endpoints establish process ownership for the observed endpoints. Process-relative procfs network counters are namespace-wide, so LnxMon cannot use them as per-app byte counts. Per-app traffic attribution still requires an independently validated Linux accounting source. [Linux proc_pid_net(5)](https://man7.org/linux/man-pages/man5/proc_pid_net.5.html)
+Owned socket endpoints establish process ownership for the observed endpoints. Process-relative procfs network counters are namespace-wide, so LnxMon cannot use them as per-app byte counts. LnxMon samples optional TCP socket counters from Linux socket diagnostics and attributes only consecutive observations with verified ownership. Connected sockets can be missed and UDP byte counts remain unavailable. [Linux proc_pid_net(5)](https://man7.org/linux/man-pages/man5/proc_pid_net.5.html)
 
 Trends exports the selected metric and range as minute CSV. Resource exports include coverage and discontinuities, and ICMP exports include per-target replies, timeouts, unavailable attempts and average and peak round-trip time. A native X11 export of the reloaded loopback minute produced the expected row for `127.0.0.1` with two replies and 0 ms average and peak. The resource writer’s locale-independent formatting and spreadsheet escaping are covered by a regression test.
 

@@ -20,9 +20,8 @@ public partial class PreferencesWindow
 
     private void SetDeviceChoices(MonitoredDevices devices)
     {
-        var disks = DiscoverNames("/sys/block", name => !name.StartsWith("loop", StringComparison.Ordinal) &&
-            !name.StartsWith("ram", StringComparison.Ordinal) && !name.StartsWith("zram", StringComparison.Ordinal));
-        var interfaces = DiscoverNames("/sys/class/net", name => name != "lo");
+        var disks = LinuxHardwareInventory.Disks();
+        var interfaces = LinuxHardwareInventory.Interfaces();
         var diskChoices = disks.Select(name => new DeviceChoice(name, name)).ToArray();
         _refreshingDeviceChoices = true;
         try
@@ -40,18 +39,6 @@ public partial class PreferencesWindow
     {
         var choices = _gpuDevices.Select(device => new DeviceChoice(device.Id, device.Name));
         SetChoices(GpuChoice, choices, devices.GpuId, savedLabel: devices.GpuName);
-    }
-
-    private static string[] DiscoverNames(string directory, Func<string, bool> include)
-    {
-        if (!OperatingSystem.IsLinux()) return [];
-        try
-        {
-            return Directory.EnumerateDirectories(directory).Select(Path.GetFileName).OfType<string>()
-                .Where(include).Order(StringComparer.Ordinal).ToArray();
-        }
-        catch (IOException) { return []; }
-        catch (UnauthorizedAccessException) { return []; }
     }
 
     private static void SetChoices(ComboBox box, IEnumerable<DeviceChoice> available, string? selected,

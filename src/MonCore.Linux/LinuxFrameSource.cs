@@ -259,7 +259,7 @@ internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestam
     IReadOnlyList<RawCpu> LogicalCpu, ulong? MemoryTotalBytes, ulong? MemoryAvailableBytes,
     ulong? MemoryCachedBytes, RawCounter? Disk, RawCounter? SecondaryDisk, RawCounter? Network,
     IReadOnlyDictionary<int, RawProcess> Processes, int UnavailableProcesses,
-    NetworkConnectionsFrame Connections, double? MemoryPressure, ulong? CompressedBytes);
+    NetworkConnectionsFrame? Connections, double? MemoryPressure, ulong? CompressedBytes);
 
 internal sealed class LinuxProcReader(string procRoot, string sysRoot, long clockTicksPerSecond)
 {
@@ -334,7 +334,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
             primaryDisk, secondaryDisk,
             ReadNetwork(options.NetworkInterfaceId), processes, unavailable,
-            _connections.Read(processes, unavailable, monitoring), MemoryPressure(),
+            monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null, MemoryPressure(),
             CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
     }
 

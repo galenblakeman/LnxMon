@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using MonCore.Monitoring;
+using MonCore.Linux;
 using static LnxMon.MainWindow;
 
 namespace LnxMon;
@@ -29,7 +30,7 @@ public partial class HardwareInfoWindow : Window
     private async Task RefreshAsync()
     {
         RefreshButton.IsEnabled = CopyButton.IsEnabled = false;
-        var model = await Task.Run(ReadProcessorModel);
+        var model = await Task.Run(LinuxHardwareInventory.ReadProcessorModel) ?? "Unavailable";
         if (!IsVisible) return;
 
         var sample = _latestSample();
@@ -109,23 +110,6 @@ public partial class HardwareInfoWindow : Window
 
     private static string Available(string? name) => string.IsNullOrWhiteSpace(name) ? "Unavailable" : name;
     private string Temperature(double? value) => TemperatureDisplay.Format(value, _temperatureUnit);
-
-    private static string ReadProcessorModel()
-    {
-        if (!OperatingSystem.IsLinux()) return "Unavailable";
-        try
-        {
-            foreach (var line in File.ReadLines("/proc/cpuinfo"))
-            {
-                var separator = line.IndexOf(':');
-                if (separator < 0 || line[..separator].Trim() is not ("model name" or "Hardware")) continue;
-                var model = line[(separator + 1)..].Trim();
-                if (model.Length > 0) return model;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return "Unavailable";
-    }
 
     private sealed class HardwareSection(string title, string summary, string details, bool Expanded = false)
     {

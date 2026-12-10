@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/LnxMon/LnxMon.csproj" />
+    <Project Path="src/LnxMon.Cli/LnxMon.Cli.csproj" />
+    <Project Path="src/LnxMon.Mcp/LnxMon.Mcp.csproj" />
     <Project Path="src/MonCore.Linux/MonCore.Linux.csproj" />
   </Folder>
   <Folder Name="/tests/">
