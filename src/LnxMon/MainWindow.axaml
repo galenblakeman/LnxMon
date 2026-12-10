@@ -2,198 +2,752 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LnxMon"
         x:Class="LnxMon.MainWindow"
-        Title="LnxMon" Width="900" Height="730" MinWidth="640" MinHeight="510">
-  <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" RowSpacing="10">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-      <StackPanel Spacing="3">
-        <TextBlock Text="LnxMon" FontSize="26" FontWeight="SemiBold" />
-        <TextBlock x:Name="StatusText" Text="Waiting for Linux measurements" Opacity="0.7" />
+        WindowDecorations="BorderOnly"
+        Title="LnxMon" Icon="/Assets/LnxMon.png" Background="{DynamicResource MonitorPanel}" Width="940" Height="820" MinWidth="680" MinHeight="600">
+  <Window.Styles>
+    <Style Selector="ListBox.monitorTable ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="ListBox.monitorTable">
+      <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Visible" />
+      <Setter Property="ScrollViewer.AllowAutoHide" Value="False" />
+    </Style>
+    <Style Selector="ListBox.monitorTable ScrollBar:vertical">
+      <Setter Property="Width" Value="12" />
+    </Style>
+    <Style Selector="Grid.activityFilters">
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Margin" Value="8,0" />
+    </Style>
+    <Style Selector="local|ActivityTableGrid.activityColumns">
+      <Setter Property="MinHeight" Value="19" />
+    </Style>
+    <Style Selector="local|ActivityTableGrid.activityColumns > TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Opacity" Value="0.82" />
+    </Style>
+    <Style Selector="Button.activityColumnSort">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.activityColumnSort.sorted">
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.activityAction">
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="MinWidth" Value="76" />
+      <Setter Property="Padding" Value="12,5" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Margin" Value="4,2,0,2" />
+    </Style>
+    <Style Selector="WrapPanel#ActivityActionButtons">
+      <Setter Property="Grid.Column" Value="2" />
+    </Style>
+    <Style Selector="Grid.stackedActions > WrapPanel#ActivityActionButtons">
+      <Setter Property="Grid.Row" Value="1" />
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Grid.ColumnSpan" Value="3" />
+    </Style>
+    <Style Selector="TextBlock#ActivitySelectionTitle">
+      <Setter Property="FontSize" Value="16" />
+    </Style>
+    <Style Selector="Grid.collapsedActions > StackPanel#ActivityIdentity TextBlock#ActivitySelectionTitle">
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="Button.caption">
+      <Setter Property="Width" Value="42" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="36,*">
+    <Grid Height="36" ColumnDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource MonitorChrome}">
+      <Border Grid.ColumnSpan="3" Background="Transparent" PointerPressed="OnTitleBarPressed"
+              ToolTip.Tip="{Binding Text, ElementName=StatusText}" />
+      <TextBlock x:Name="StatusText" Text="Waiting for Linux measurements" IsVisible="False" />
+      <StackPanel Orientation="Horizontal" Spacing="6" Margin="16,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False">
+        <Image Source="/Assets/LnxMon.png" Width="19" Height="19" VerticalAlignment="Center" />
+        <TextBlock Text="LnxMon" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <TextBlock x:Name="TitleVersion" Opacity="0.75" FontSize="11" VerticalAlignment="Center" />
       </StackPanel>
-      <Button Grid.Column="4" Content="Settings" VerticalAlignment="Center">
-        <Button.Flyout>
-          <Flyout>
-            <StackPanel Spacing="8">
-              <ComboBox x:Name="ThemeBox" AutomationProperties.Name="Color theme" />
-              <TextBlock x:Name="PreferencesStatusText" Text="Device, layout, chart and pin choices save automatically." MaxWidth="300" TextWrapping="Wrap" />
-            </StackPanel>
-          </Flyout>
-        </Button.Flyout>
-      </Button>
-      <CheckBox x:Name="CompactBox" Grid.Column="3" Content="Compact" VerticalAlignment="Center" />
-      <ComboBox x:Name="ExportKindBox" AutomationProperties.Name="CSV data" Grid.Column="1" MinWidth="130" VerticalAlignment="Center" />
-      <Button x:Name="ExportButton" Grid.Column="2" Content="Export CSV…" VerticalAlignment="Center" />
+      <Menu Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="Main menu">
+        <MenuItem Header="_File">
+          <MenuItem x:Name="OpenIncidentMenu" HotKey="Ctrl+O" Header="_Open incident…" />
+          <MenuItem x:Name="SaveIncidentMenu" Header="_Save incident…" />
+          <Separator />
+          <MenuItem x:Name="ExportCsvMenu" HotKey="Ctrl+E" Header="_Export CSV…" />
+          <Separator />
+          <MenuItem x:Name="PreferencesMenu" HotKey="Ctrl+P" Header="_Preferences…" />
+          <Separator />
+          <MenuItem x:Name="ExitMenu" Header="E_xit LnxMon" />
+        </MenuItem>
+        <MenuItem Header="_View">
+          <MenuItem x:Name="FullViewMenu" Header="_Full View" ToggleType="Radio" IsChecked="True" />
+          <MenuItem x:Name="CompactMenu" InputGesture="Ctrl+Shift+M" Header="_Compact View" ToggleType="Radio" />
+          <MenuItem x:Name="KeepOnTopMenu" Header="_Keep on Top" ToggleType="CheckBox" />
+          <Separator />
+          <MenuItem x:Name="HistoryMenu" HotKey="F7" Header="_History…" />
+        </MenuItem>
+        <MenuItem Header="_Tools">
+          <MenuItem x:Name="HardwareInfoMenu" HotKey="Ctrl+Shift+I" Header="_Hardware Info…" />
+        </MenuItem>
+        <MenuItem Header="_Help">
+          <MenuItem x:Name="GuideMenu" Header="_Guide…" HotKey="F1" />
+          <MenuItem x:Name="ShortcutsMenu" Header="_Keyboard shortcuts…" />
+          <Separator />
+          <MenuItem x:Name="AboutMenu" Header="_About LnxMon" />
+        </MenuItem>
+      </Menu>
+      <StackPanel x:Name="CompactActions" Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                  HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" IsVisible="False">
+        <Button x:Name="FullViewButton" Classes="monitorControl toolbarButton" AutomationProperties.Name="Full view" Content="{local:MonitorButtonLabel Icon=Expand, Text=Full view}" />
+        <ToggleButton x:Name="KeepOnTopButton" Classes="monitorControl toolbarButton" AutomationProperties.Name="Always on top" Content="{local:MonitorButtonLabel Icon=Pin, Text=Always on top}"
+                      IsChecked="{Binding Topmost, RelativeSource={RelativeSource AncestorType=Window}, Mode=OneWay}" />
+      </StackPanel>
+      <StackPanel Grid.Column="3" Orientation="Horizontal">
+        <Button Classes="caption" Content="−" Click="OnMinimizeClick" AutomationProperties.Name="Minimize" ToolTip.Tip="Minimize" />
+        <Button Classes="caption" x:Name="MaximizeButton" Content="□" Click="OnMaximizeClick"
+                AutomationProperties.Name="Maximize" ToolTip.Tip="Maximize" />
+        <Button Classes="caption" Content="×" Click="OnCloseClick" AutomationProperties.Name="Close" ToolTip.Tip="Close" />
+      </StackPanel>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="12">
-      <Border Grid.Column="0" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-        <StackPanel Spacing="8">
-          <TextBlock Text="CPU" FontWeight="SemiBold" />
-          <TextBlock x:Name="CpuText" Text="—" FontSize="24" />
-          <ProgressBar x:Name="CpuBar" AutomationProperties.Name="CPU usage" Minimum="0" Maximum="100" Height="8" />
-        </StackPanel>
+    <Grid x:Name="DashboardLayout" Grid.Row="1" Margin="0,4,0,8" RowDefinitions="Auto,0.9*,Auto,*" RowSpacing="4">
+    <StackPanel Grid.Row="0">
+      <UniformGrid x:Name="GaugeStrip" Margin="10,0" Columns="5">
+        <UniformGrid.Styles>
+          <Style Selector="local|MeterGauge">
+            <Setter Property="BorderBrush" Value="{DynamicResource MonitorDivider}" />
+            <Setter Property="BorderThickness" Value="0,0,1,0" />
+          </Style>
+        </UniformGrid.Styles>
+        <local:MeterGauge x:Name="CpuGauge" Title="CPU" Accent="{DynamicResource MonitorCpu}" />
+        <local:MeterGauge x:Name="MemoryGauge" Title="Memory" Accent="{DynamicResource MonitorMemory}" />
+        <local:MeterGauge x:Name="DiskGauge" Title="Disk" Accent="{DynamicResource MonitorDisk}" />
+        <local:MeterGauge x:Name="SecondaryDiskMeter" Title="Disk 2" Accent="{DynamicResource MonitorSecondDisk}" IsVisible="False" />
+        <local:MeterGauge x:Name="NetworkGauge" Title="Network" Accent="{DynamicResource MonitorNetwork}" />
+        <local:MeterGauge x:Name="GpuGauge" Title="GPU" Accent="{DynamicResource MonitorGpu}" BorderThickness="0" />
+      </UniformGrid>
+      <local:MeterDetailsStrip x:Name="MeterDetails" Margin="10,0" />
+    </StackPanel>
+    <Grid x:Name="LiveChartPanel" Grid.Row="1" Background="{DynamicResource MonitorPlot}" RowDefinitions="Auto,*,Auto" MinHeight="156">
+      <Border Background="{DynamicResource MonitorHeader}" Padding="18,3"
+              BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="5">
+          <TextBlock Text="Chart" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <ComboBox x:Name="LiveModeBox" Grid.Column="1" Width="150" AutomationProperties.Name="Chart layout or focus metric" />
+          <Button Grid.Column="2" Classes="monitorControl iconControl" Content="{local:MonitorButtonLabel Icon=Settings}" ToolTip.Tip="Chart options" AutomationProperties.Name="Chart options">
+            <Button.Flyout>
+              <Flyout Placement="Bottom">
+                <WrapPanel MaxWidth="320">
+                  <CheckBox x:Name="PlotCpu" Content="CPU" Foreground="{DynamicResource MonitorCpu}" Margin="0,0,10,0" />
+                  <CheckBox x:Name="PlotMemory" Content="Memory" Foreground="{DynamicResource MonitorMemory}" Margin="0,0,10,0" />
+                  <CheckBox x:Name="PlotDisk" Content="Disk 1" Foreground="{DynamicResource MonitorDisk}" Margin="0,0,10,0" />
+                  <CheckBox x:Name="PlotSecondDisk" Content="Disk 2" Foreground="{DynamicResource MonitorSecondDisk}" Margin="0,0,10,0" />
+                  <CheckBox x:Name="PlotNetwork" Content="Network" Foreground="{DynamicResource MonitorNetwork}" Margin="0,0,10,0" />
+                  <CheckBox x:Name="PlotGpu" Content="GPU" Foreground="{DynamicResource MonitorGpu}" Margin="0,0,10,0" />
+                </WrapPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button x:Name="ChartHistoryButton" Classes="monitorControl toolbarButton" Grid.Column="4" AutomationProperties.Name="History" Content="{local:MonitorButtonLabel Icon=History, Text=History}" />
+          <Button x:Name="ChartCaptureButton" Classes="monitorControl toolbarButton" Grid.Column="5" AutomationProperties.Name="Auto captures…" Content="{local:MonitorButtonLabel Icon=Capture, Text=Auto captures…}" />
+          <Button x:Name="ToggleChartPanel" Classes="monitorControl iconControl" Grid.Column="6" HorizontalContentAlignment="Center"
+                  AutomationProperties.Name="Collapse chart" ToolTip.Tip="Collapse chart" />
+        </Grid>
       </Border>
-      <Border Grid.Column="1" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-        <StackPanel Spacing="8">
-          <TextBlock Text="Memory" FontWeight="SemiBold" />
-          <TextBlock x:Name="MemoryText" Text="—" FontSize="24" />
-          <ProgressBar x:Name="MemoryBar" AutomationProperties.Name="Memory usage" Minimum="0" Maximum="100" Height="8" />
-        </StackPanel>
+      <local:ResourceHistoryChart x:Name="LiveChart" Grid.Row="1" Margin="10,0" AutomationProperties.Name="Live resource chart" />
+      <Border x:Name="ChartFooter" Grid.Row="2" Padding="18,3" Background="{DynamicResource MonitorHeader}"
+              BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <Button x:Name="ChartPauseButton" Classes="monitorControl toolbarButton" Content="{local:MonitorButtonLabel Icon=Pause, Text=Pause}" MinWidth="82" HotKey="F8" AutomationProperties.Name="Pause chart" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <ToggleButton x:Name="ChartRange2" Classes="monitorControl chartRange" Content="2m" AutomationProperties.Name="2 minute chart" />
+            <ToggleButton x:Name="ChartRange10" Classes="monitorControl chartRange" Content="10m" AutomationProperties.Name="10 minute chart" />
+            <ToggleButton x:Name="ChartRange30" Classes="monitorControl chartRange" Content="30m" AutomationProperties.Name="30 minute chart" />
+            <ToggleButton x:Name="ChartRange60" Classes="monitorControl chartRange" Content="60m" AutomationProperties.Name="60 minute chart" />
+          </StackPanel>
+        </Grid>
       </Border>
-      <Border Grid.Column="2" Padding="14" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-        <StackPanel Spacing="8">
-          <TextBlock Text="Disk activity" FontWeight="SemiBold" />
-          <TextBlock x:Name="DiskText" Text="—" FontSize="24" />
-          <ProgressBar x:Name="DiskBar" AutomationProperties.Name="Primary disk activity" Minimum="0" Maximum="100" Height="8" />
-        </StackPanel>
-      </Border>
     </Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="12">
-      <StackPanel Grid.Column="0" Spacing="2">
-        <TextBlock Text="Network" FontWeight="SemiBold" />
-        <TextBlock x:Name="NetworkText" Text="—" />
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <ToggleButton x:Name="ProcessorDetailsButton" Content="Logical CPUs" />
-          <ToggleButton x:Name="HardwareDetailsButton" Content="Hardware" />
-        </StackPanel>
-        <TextBlock x:Name="HardwareDetailsText" TextWrapping="Wrap" IsVisible="False" />
-        <TextBlock x:Name="ProcessorDetailsText" TextWrapping="Wrap" IsVisible="False" />
-        <TextBlock x:Name="DashboardMomentText" IsVisible="False" />
-      </StackPanel>
-      <StackPanel Grid.Column="1" Spacing="2">
-        <TextBlock Text="Disk I/O" FontWeight="SemiBold" />
-        <TextBlock x:Name="DiskRateText" Text="—" TextWrapping="Wrap" />
-        <TextBlock x:Name="SecondaryDiskRateText" Text="—" TextWrapping="Wrap" />
-      </StackPanel>
-    </Grid>
-    <Grid x:Name="DeviceControls" Grid.Row="3" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="10">
-      <StackPanel Spacing="2">
-        <TextBlock Text="Disk 1" />
-        <ComboBox x:Name="PrimaryDiskBox" AutomationProperties.Name="Primary disk" MinWidth="100" />
-      </StackPanel>
-      <StackPanel Grid.Column="1" Spacing="2">
-        <TextBlock Text="Disk 2" />
-        <ComboBox x:Name="SecondaryDiskBox" AutomationProperties.Name="Secondary disk" MinWidth="100" />
-      </StackPanel>
-      <StackPanel Grid.Column="2" Spacing="2">
-        <TextBlock Text="Network interface" />
-        <ComboBox x:Name="NetworkInterfaceBox" AutomationProperties.Name="Network interface" MinWidth="100" />
-      </StackPanel>
-      <Button x:Name="RefreshDevicesButton" Grid.Column="3" Content="Refresh devices" VerticalAlignment="Bottom" />
-    </Grid>
-    <TabControl x:Name="MainTabs" Grid.Row="4">
-      <TabItem Header="Processes">
-        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
-            <TextBlock x:Name="ProcessMomentText" Text="Live processes" VerticalAlignment="Center" />
-            <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="Search name or PID" />
-            <ComboBox x:Name="SortBox" AutomationProperties.Name="Process sort order" Grid.Column="2" MinWidth="120" />
-            <CheckBox x:Name="GroupProcessesBox" Grid.Column="3" Content="Group" VerticalAlignment="Center" />
-          </Grid>
-          <ListBox x:Name="ProcessList" Grid.Row="1" FontFamily="monospace" />
-          <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="ProcessDetailsText" Text="Select a process for details" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button x:Name="PinProcessButton" Grid.Column="1" Content="Pin" IsEnabled="False" VerticalAlignment="Center" />
-          </Grid>
+    <Border x:Name="DashboardGrip" Grid.Row="2" Width="36" Height="3" CornerRadius="2"
+            HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource MonitorDivider}" />
+    <GridSplitter x:Name="DashboardSplitter" Grid.Row="2" Height="6" HorizontalAlignment="Stretch"
+                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="Resize chart and tables" />
+    <Grid x:Name="ActivityPanel" Grid.Row="3" RowDefinitions="*,Auto" MinHeight="155" ClipToBounds="True" Background="{DynamicResource MonitorSurface}">
+    <Border Height="40" VerticalAlignment="Top" Background="{DynamicResource MonitorHeader}"
+            BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" />
+    <TabControl x:Name="MainTabs" Padding="0">
+      <TabControl.Resources>
+        <x:Double x:Key="ActivityColumnFontSize">12</x:Double>
+      </TabControl.Resources>
+      <TabControl.Styles>
+        <Style Selector="TabItem">
+          <Setter Property="FontSize" Value="14" />
+          <Setter Property="Padding" Value="9,5" />
+        </Style>
+      </TabControl.Styles>
+      <TabItem Header="Process">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="3" Margin="0,1,0,0">
+          <Border Background="{DynamicResource MonitorHeader}">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="Sort by" VerticalAlignment="Center" />
+                <ComboBox x:Name="ProcessSortBox" Width="98" AutomationProperties.Name="Sort processes by" />
+              </StackPanel>
+              <CheckBox x:Name="ProcessAppsOnlyBox" Grid.Column="1" Content="App Only" ToolTip.Tip="Show executables registered by Linux desktop launchers." />
+              <CheckBox x:Name="PinnedProcessesBox" Grid.Column="2" Content="Pin only" />
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3">
+                <ToggleButton x:Name="IndividualProcessesButton" Classes="monitorControl toolbarButton" Content="Individual" IsChecked="True" />
+                <ToggleButton x:Name="GroupProcessesBox" Classes="monitorControl toolbarButton" Content="Group" />
+              </StackPanel>
+              <TextBlock x:Name="ProcessMomentText" Grid.Column="4" Text="Live processes" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource MonitorHeader}">
+            <local:ActivityTableGrid Layout="Process" Classes="activityColumns" Rows="{Binding #ProcessList}">
+              <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Text="Pin" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="1" Label="Process" HorizontalAlignment="Left"
+                        Tag="process:3" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by process" />
+              <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Grid.Column="2" Text="History" HorizontalAlignment="Center" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="CPU" HorizontalAlignment="Right" Numeric="True"
+                        Tag="process:0" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by cpu" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="4" Label="Memory" HorizontalAlignment="Right" Numeric="True"
+                        Tag="process:1" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by memory" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="5" Label="I/O" HorizontalAlignment="Right" Numeric="True"
+                        Tag="process:2" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by i/o" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="6" Label="Threads" HorizontalAlignment="Right" Numeric="True"
+                        Tag="process:4" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by threads" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="7" Label="GPU" HorizontalAlignment="Right" Numeric="True"
+                        Tag="process:5" Click="OnActivityColumnSortClick" ToolTip.Tip="Observed AMDGPU engine use. One engine busy for the whole interval is 100%; parallel engines can exceed 100%." />
+            </local:ActivityTableGrid>
+          </Border>
+          <ListBox x:Name="ProcessList" Classes="monitorTable" Grid.Row="2" AutomationProperties.Name="Processes">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:CompileBindings="False">
+                <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2">
+                  <local:ActivityTableGrid Layout="Process">
+                    <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" Click="OnProcessRowPinClick"
+                            AutomationProperties.Name="{Binding PinAction}" VerticalAlignment="Center" Content="{local:MonitorButtonLabel Icon=Pin}" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Usage.Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Subtitle}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <local:ActivitySparkline Grid.Column="2" Samples="{Binding Trail}" Height="22" Margin="8,0" />
+                    <TextBlock Grid.Column="3" Text="{Binding Cpu}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="4" Text="{Binding Memory}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="5" Text="{Binding Io}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="6" Text="{Binding Threads}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="7" Text="{Binding Gpu}" TextAlignment="Right" VerticalAlignment="Center" />
+                  </local:ActivityTableGrid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </Grid>
       </TabItem>
-      <TabItem Header="Connections">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <TextBlock x:Name="ConnectionsStatusText" Text="Waiting for endpoint observations" TextWrapping="Wrap" />
-          <TextBox x:Name="ConnectionsSearchBox" Grid.Row="1" PlaceholderText="Search process, PID or endpoint" />
-          <ListBox x:Name="ConnectionsList" Grid.Row="2" FontFamily="monospace" />
-        </Grid>
-      </TabItem>
-      <TabItem Header="Services">
-        <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="ServicesStatusText" Text="Waiting for service inventory" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <ComboBox x:Name="ServiceManagerBox" Grid.Column="1" AutomationProperties.Name="Systemd manager" />
-            <CheckBox x:Name="ShowJobsBox" Grid.Column="2" Content="Jobs" VerticalAlignment="Center" />
-            <Button x:Name="ServicesRefreshButton" Grid.Column="3" Content="Refresh" />
-          </Grid>
-          <TextBox x:Name="ServicesSearchBox" Grid.Row="1" PlaceholderText="Search unit or description" />
-          <ListBox x:Name="ServicesList" Grid.Row="2" FontFamily="monospace" />
-          <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
-            <TextBlock x:Name="ServiceActionStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
-            <Button x:Name="ServiceStartButton" Grid.Column="1" Content="Start" IsEnabled="False" />
-            <Button x:Name="ServiceStopButton" Grid.Column="2" Content="Stop" IsEnabled="False" />
-            <Button x:Name="ServiceRestartButton" Grid.Column="3" Content="Restart" IsEnabled="False" />
-          </Grid>
-        </Grid>
-      </TabItem>
-      <TabItem Header="Startup">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="StartupStatusText" Text="Waiting for startup inventory" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <ComboBox x:Name="StartupSourceBox" Grid.Column="1" AutomationProperties.Name="Startup inventory source" />
-            <Button x:Name="StartupRefreshButton" Grid.Column="2" Content="Refresh" />
-          </Grid>
-          <TextBox x:Name="StartupSearchBox" Grid.Row="1" PlaceholderText="Search name, command or file" />
-          <ListBox x:Name="StartupList" Grid.Row="2" FontFamily="monospace" />
-        </Grid>
-      </TabItem>
-      <TabItem Header="History">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="HistoryStatusText" Text="Recent samples appear here" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <ComboBox x:Name="IncidentMetricBox" AutomationProperties.Name="Saved incident metric" Grid.Column="1" MinWidth="100" />
-            <Button x:Name="SaveIncidentButton" Grid.Column="2" Content="Save incident…" />
-            <Button x:Name="OpenIncidentButton" Grid.Column="3" Content="Open…" />
-            <Button x:Name="ReturnLiveButton" Grid.Column="4" Content="Return to live" IsEnabled="False" />
-          </Grid>
-          <StackPanel Grid.Row="1" Spacing="4">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-              <ComboBox x:Name="HistoryModeBox" AutomationProperties.Name="History chart metric" />
-              <TextBlock x:Name="HistoryLegend" Grid.Column="1" Opacity="0.7" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-              <Button Grid.Column="2" Content="Automatic capture">
+      <TabItem Header="Jobs">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="4" Margin="0,1,0,0">
+          <Border Background="{DynamicResource MonitorHeader}">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="Sort by" VerticalAlignment="Center" />
+                <ComboBox x:Name="JobSortBox" Width="90" AutomationProperties.Name="Sort jobs by" />
+              </StackPanel>
+              <CheckBox x:Name="JobWorkersBox" Grid.Column="1" Content="Workers" ToolTip.Tip="Include observed worker processes beneath verified service hosts." />
+              <CheckBox x:Name="JobPinsOnlyBox" Grid.Column="2" Content="Pin only" />
+              <ComboBox x:Name="JobStateBox" Grid.Column="3" Width="108" AutomationProperties.Name="Job status" />
+              <Button Grid.Column="4" Classes="monitorControl toolbarButton" AutomationProperties.Name="Options" Content="{local:MonitorButtonLabel Icon=More, Text=Options}">
                 <Button.Flyout>
                   <Flyout>
-                    <StackPanel Spacing="4">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <ComboBox x:Name="AutomaticMetricBox" AutomationProperties.Name="Capture metric" />
-                        <TextBox x:Name="AutomaticThresholdBox" Width="70" PlaceholderText="Threshold" AutomationProperties.Name="Capture threshold" />
-                        <TextBox x:Name="AutomaticHoldBox" Width="62" PlaceholderText="Samples" AutomationProperties.Name="Consecutive samples" />
-                        <Button x:Name="AutomaticToggleButton" Content="Enable" />
-                        <Button x:Name="OpenLatestCaptureButton" Content="Open latest" />
-                      </StackPanel>
-                      <TextBlock x:Name="AutomaticStatusText" Text="Threshold in percent or Mbps · consecutive one-second samples" TextWrapping="Wrap" />
+                    <StackPanel Spacing="6">
+                      <ComboBox x:Name="JobSourceBox" MinWidth="124" AutomationProperties.Name="Systemd source" />
+                      <Button x:Name="ServicesRefreshButton" Classes="monitorControl" AutomationProperties.Name="Refresh jobs" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh jobs}" />
                     </StackPanel>
                   </Flyout>
                 </Button.Flyout>
               </Button>
+              <TextBlock x:Name="ServicesStatusText" Grid.Column="5" Text="Waiting for service inventory" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
-            <local:ResourceHistoryChart x:Name="HistoryChart" AutomationProperties.Name="Retained resource chart" Height="88" />
-          </StackPanel>
-          <ListBox x:Name="HistoryList" AutomationProperties.Name="Retained observation list" Grid.Row="2" FontFamily="monospace" />
+          </Border>
+          <Grid Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="1">
+            <Border Background="{DynamicResource MonitorHeader}">
+              <local:ActivityTableGrid Layout="Jobs" Classes="activityColumns" Rows="{Binding #ServicesList}">
+                <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Text="Pin" /><local:ActivitySortHeader Classes="activityColumnSort" x:Name="JobNameHeader" Grid.Column="1" Label="Job / process" HorizontalAlignment="Left"
+                        Tag="jobs:3" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by job / process" />
+                <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Grid.Column="2" Text="History" HorizontalAlignment="Center" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="Status" HorizontalAlignment="Left"
+                        Tag="jobs:4" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by status" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="4" Label="CPU" HorizontalAlignment="Right" Numeric="True"
+                        Tag="jobs:0" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by cpu" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="5" Label="Memory" HorizontalAlignment="Right" Numeric="True"
+                        Tag="jobs:1" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by memory" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="6" Label="I/O" HorizontalAlignment="Right" Numeric="True"
+                        Tag="jobs:2" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by i/o" />
+              </local:ActivityTableGrid>
+            </Border>
+            <ListBox x:Name="ServicesList" Grid.Row="1" Classes="monitorTable" AutomationProperties.Name="Systemd jobs">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2">
+                    <local:ActivityTableGrid Layout="Jobs">
+                      <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" IsEnabled="{Binding CanPin}" Click="OnServicePinClick"
+                              AutomationProperties.Name="{Binding PinAction}" VerticalAlignment="Center" Padding="6,2" Content="{local:MonitorButtonLabel Icon=Pin}" />
+                      <StackPanel Grid.Column="1" ToolTip.Tip="{Binding Description}">
+                        <TextBlock Text="{Binding Unit}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Subtitle}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <local:ActivitySparkline Grid.Column="2" Samples="{Binding Trail}" Height="22" Margin="8,0" />
+                      <TextBlock Grid.Column="3" Text="{Binding State}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="4" Text="{Binding Cpu}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="5" Text="{Binding Memory}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="6" Text="{Binding Io}" TextAlignment="Right" VerticalAlignment="Center" />
+                    </local:ActivityTableGrid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
+          <TextBlock x:Name="ServiceActionStatus" Grid.Row="2" IsVisible="False" Margin="8,0" TextTrimming="CharacterEllipsis" />
         </Grid>
       </TabItem>
-      <TabItem x:Name="TrendsTab" Header="Trends">
-        <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
-            <ComboBox x:Name="TrendMetricBox" AutomationProperties.Name="Trend metric" />
-            <ComboBox x:Name="TrendRangeBox" Grid.Column="1" AutomationProperties.Name="Trend range" />
-            <TextBlock x:Name="TrendStatusText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <Button x:Name="ExportTrendButton" Grid.Column="3" Content="Export minutes…" />
+      <TabItem Header="Connections">
+        <Grid RowDefinitions="Auto,*" RowSpacing="3" Margin="0,1,0,0">
+          <Border Background="{DynamicResource MonitorHeader}">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="Sort by" VerticalAlignment="Center" />
+                <ComboBox x:Name="ConnectionSortBox" Width="104" AutomationProperties.Name="Sort connections by" />
+                    <ComboBox x:Name="EndpointSortBox" Width="104" IsVisible="False" AutomationProperties.Name="Sort endpoints by" />
+              </StackPanel>
+              <CheckBox x:Name="ConnectionAppsOnlyBox" Grid.Column="1" Content="App Only" ToolTip.Tip="Show executables registered by Linux desktop launchers." />
+              <CheckBox x:Name="ConnectionPinsOnlyBox" Grid.Column="2" Content="Pin only" />
+              <ComboBox x:Name="ConnectionPeriodBox" Grid.Column="3" Width="112" AutomationProperties.Name="Connection observation period" ToolTip.Tip="Show endpoints observed in the retained period." />
+              <Button Grid.Column="4" Classes="monitorControl toolbarButton" AutomationProperties.Name="Options" Content="{local:MonitorButtonLabel Icon=More, Text=Options}">
+                <Button.Flyout>
+                  <Flyout>
+                    <StackPanel Spacing="6">
+                      <ComboBox x:Name="ConnectionViewBox" MinWidth="120" AutomationProperties.Name="Connection view" />
+                      <ComboBox x:Name="ConnectionProtocolBox" MinWidth="120" AutomationProperties.Name="Protocol filter" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <Button x:Name="ClearConnectionDrilldown" Grid.Column="5" Classes="monitorControl toolbarButton" AutomationProperties.Name="Back" Content="{local:MonitorButtonLabel Icon=Back, Text=Back}" IsVisible="False" ToolTip.Tip="All endpoints" />
+              <TextBlock x:Name="ConnectionsStatusText" Grid.Column="6" Text="Waiting for endpoint observations" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <Grid x:Name="ConnectionSummaryTable" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="1">
+            <Border Background="{DynamicResource MonitorHeader}">
+              <local:ActivityTableGrid Layout="Connections" Classes="activityColumns" Rows="{Binding #ConnectionSummaryList}">
+                <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Text="Pin" /><local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="1" Label="App / process" HorizontalAlignment="Left"
+                        Tag="connections:3" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by app / process" />
+                <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Grid.Column="2" Text="History" HorizontalAlignment="Center"
+                           ToolTip.Tip="Number of endpoints in recent observations" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="Endpoints" HorizontalAlignment="Right" Numeric="True"
+                        Tag="connections:0" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by endpoints" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="4" Label="TCP" HorizontalAlignment="Right" Numeric="True"
+                        Tag="connections:1" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by tcp" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="5" Label="UDP" HorizontalAlignment="Right" Numeric="True"
+                        Tag="connections:2" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by udp" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="6" Label="Last seen" HorizontalAlignment="Right" Numeric="True" Tag="connections:4" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="7" Label="TCP sent" HorizontalAlignment="Right" Numeric="True"
+                        Tag="connections:5" Click="OnActivityColumnSortClick" ToolTip.Tip="TCP send rate above observed session total. Click to sort by send rate." />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="8" Label="TCP received" HorizontalAlignment="Right" Numeric="True"
+                        Tag="connections:6" Click="OnActivityColumnSortClick" ToolTip.Tip="TCP receive rate above observed session total. Click to sort by receive rate." />
+              </local:ActivityTableGrid>
+            </Border>
+            <ListBox x:Name="ConnectionSummaryList" Grid.Row="1" Classes="monitorTable" AutomationProperties.Name="Connection summary">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2">
+                    <local:ActivityTableGrid Layout="Connections">
+                      <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" IsEnabled="{Binding CanPin}" Click="OnConnectionPinClick"
+                              AutomationProperties.Name="{Binding PinAction}" Padding="6,2" VerticalAlignment="Center" Content="{local:MonitorButtonLabel Icon=Pin}" />
+                      <StackPanel Grid.Column="1" ToolTip.Tip="{Binding Subtitle}">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Subtitle}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <local:ActivitySparkline Grid.Column="2" Samples="{Binding Trail}" Height="22" Margin="6,0"
+                                               Accent="{DynamicResource MonitorNetwork}" />
+                      <TextBlock Grid.Column="3" Text="{Binding Total}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="4" Text="{Binding Tcp}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="5" Text="{Binding Udp}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="6" Text="{Binding LastSeen}" TextAlignment="Right" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="7" VerticalAlignment="Center" ToolTip.Tip="{Binding SentTip}">
+                        <TextBlock Text="{Binding SentRate}" TextAlignment="Right" />
+                        <TextBlock Text="{Binding SentTotal}" TextAlignment="Right" FontSize="10" Opacity="0.75" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="8" VerticalAlignment="Center" ToolTip.Tip="{Binding ReceivedTip}">
+                        <TextBlock Text="{Binding ReceivedRate}" TextAlignment="Right" />
+                        <TextBlock Text="{Binding ReceivedTotal}" TextAlignment="Right" FontSize="10" Opacity="0.75" />
+                      </StackPanel>
+                    </local:ActivityTableGrid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
           </Grid>
-          <Grid Grid.Row="1" ColumnDefinitions="2*,Auto,3*" ColumnSpacing="8">
-            <TextBox x:Name="ProbeTargetBox" PlaceholderText="ICMP hostname or IP address" AutomationProperties.Name="ICMP target" />
-            <Button x:Name="ProbeButton" Grid.Column="1" Content="Start probe" />
-            <TextBlock x:Name="ProbeStatusText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <Grid x:Name="ConnectionEndpointTable" Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="1" IsVisible="False">
+            <Border Background="{DynamicResource MonitorHeader}">
+              <local:ActivityTableGrid Layout="Endpoints" Classes="activityColumns" Rows="{Binding #ConnectionsList}">
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="0" Label="Process" HorizontalAlignment="Left" Tag="endpoints:0" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="1" Label="Protocol" HorizontalAlignment="Left" Tag="endpoints:1" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="2" Label="Local endpoint" HorizontalAlignment="Left" Tag="endpoints:2" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="Remote endpoint" HorizontalAlignment="Left" Tag="endpoints:3" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="4" Label="State" HorizontalAlignment="Left" Tag="endpoints:4" Click="OnActivityColumnSortClick" />
+              </local:ActivityTableGrid>
+            </Border>
+            <ListBox x:Name="ConnectionsList" Grid.Row="1" Classes="monitorTable">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
+                    <local:ActivityTableGrid Layout="Endpoints">
+                      <TextBlock Grid.Column="0" Text="{Binding Process}" ToolTip.Tip="{Binding Process}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="{Binding Protocol}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="{Binding Local}" ToolTip.Tip="{Binding Local}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" Text="{Binding Remote}" ToolTip.Tip="{Binding Remote}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="4" Text="{Binding State}" TextTrimming="CharacterEllipsis" />
+                    </local:ActivityTableGrid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
           </Grid>
-          <local:TrendChart x:Name="TrendPlot" Grid.Row="2" Height="75" AutomationProperties.Name="Minute averages" />
-          <ListBox x:Name="TrendList" Grid.Row="3" FontFamily="monospace" AutomationProperties.Name="Minute observations" />
         </Grid>
       </TabItem>
       <TabItem Header="Usage">
-        <Grid RowDefinitions="Auto,*" RowSpacing="8" Margin="0,10,0,0">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="UsageStatusText" Text="Usage accumulates while monitoring" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <ComboBox x:Name="UsagePeriodBox" AutomationProperties.Name="Usage period" Grid.Column="1" MinWidth="130" />
+        <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="3" Margin="0,1,0,0">
+          <Border Background="{DynamicResource MonitorHeader}">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Text="Sort by" VerticalAlignment="Center" />
+                <ComboBox x:Name="UsageSortBox" Width="108" AutomationProperties.Name="Sort usage by" />
+              </StackPanel>
+              <CheckBox x:Name="UsageAppsOnlyBox" Grid.Column="1" Content="App Only" ToolTip.Tip="Show executables registered by Linux desktop launchers." />
+              <Button x:Name="CopyUsageButton" Grid.Column="2" Classes="monitorControl toolbarButton" AutomationProperties.Name="Copy" Content="{local:MonitorButtonLabel Icon=Copy, Text=Copy}" ToolTip.Tip="Copy the displayed rows" />
+              <Button x:Name="ResetUsageButton" Grid.Column="3" Classes="monitorControl toolbarButton" AutomationProperties.Name="Reset" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Reset}" ToolTip.Tip="Reset session usage totals. Today and Last 7 days are kept." />
+              <ComboBox x:Name="UsagePeriodBox" Grid.Column="4" Width="108" AutomationProperties.Name="Usage period" />
+              <TextBlock x:Name="UsageStatusText" Grid.Column="5" Text="Usage accumulates while monitoring" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource MonitorHeader}">
+            <local:ActivityTableGrid Layout="Usage" Classes="activityColumns" Rows="{Binding #UsageList}">
+              <local:ActivitySortHeader Classes="activityColumnSort"  Label="App" HorizontalAlignment="Left"
+                        Tag="usage:3" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by app" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="1" Label="CPU time" HorizontalAlignment="Right" Numeric="True"
+                        Tag="usage:0" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by cpu time" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="2" Label="Share" HorizontalAlignment="Right" Numeric="True" Tag="usage:4" Click="OnActivityColumnSortClick" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="I/O" HorizontalAlignment="Right" Numeric="True"
+                        Tag="usage:1" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by i/o" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="4" Label="Processes" HorizontalAlignment="Right" Numeric="True" Tag="usage:5" Click="OnActivityColumnSortClick" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="5" Label="Last active" HorizontalAlignment="Right" Numeric="True"
+                        Tag="usage:2" Click="OnActivityColumnSortClick" ToolTip.Tip="Sort by last active" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="6" Label="GPU time" HorizontalAlignment="Right" Numeric="True"
+                        Tag="usage:6" Click="OnActivityColumnSortClick" ToolTip.Tip="Observed attributable GPU engine-seconds in the selected period" />
+              <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="7" Label="GPU share" HorizontalAlignment="Right" Numeric="True"
+                        Tag="usage:7" Click="OnActivityColumnSortClick" ToolTip.Tip="Share of GPU engine time attributed to all apps in the selected period" />
+            </local:ActivityTableGrid>
+          </Border>
+          <ListBox x:Name="UsageList" Grid.Row="2" Classes="monitorTable">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:CompileBindings="False">
+                <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
+                  <local:ActivityTableGrid Layout="Usage">
+                    <StackPanel ToolTip.Tip="{Binding Path}">
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding Path}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding Cpu}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Share}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="{Binding Io}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="4" Text="{Binding Processes}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="5" Text="{Binding LastActive}" TextAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="6" Text="{Binding GpuTime}" TextAlignment="Right" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="7" Text="{Binding GpuShare}" TextAlignment="Right" VerticalAlignment="Center" />
+                  </local:ActivityTableGrid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <local:ActivityTableGrid Layout="Usage" Grid.Row="3"
+                ToolTip.Tip="Observed machine busy time that could not be assigned to an app. Table search does not change this total." Rows="{Binding #UsageList}">
+            <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" Text="Not attributed" Opacity="0.75" />
+            <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" x:Name="UsageUnattributedCpu" Grid.Column="1" Text="—" TextAlignment="Right" />
+            <TextBlock FontSize="{StaticResource ActivityColumnFontSize}" x:Name="UsageUnattributedShare" Grid.Column="2" Text="—" TextAlignment="Right" />
+          </local:ActivityTableGrid>
+        </Grid>
+      </TabItem>
+      <TabItem Header="Startup">
+        <Grid RowDefinitions="Auto,*" RowSpacing="3" Margin="0,1,0,0">
+          <Border Background="{DynamicResource MonitorHeader}">
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
+              <Button x:Name="StartupRefreshButton" Grid.Column="0" Classes="monitorControl toolbarButton" AutomationProperties.Name="Refresh startup apps" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh startup apps}" />
+              <Button Grid.Column="1" Classes="monitorControl toolbarButton" AutomationProperties.Name="Options" Content="{local:MonitorButtonLabel Icon=More, Text=Options}">
+                <Button.Flyout>
+                  <Flyout>
+                    <StackPanel Spacing="6">
+                      <ComboBox x:Name="StartupSourceBox" AutomationProperties.Name="Startup inventory source" />
+                      <ComboBox x:Name="StartupStateBox" AutomationProperties.Name="Startup state filter" />
+                      <ComboBox x:Name="StartupSortBox" AutomationProperties.Name="Sort startup entries by" />
+                    </StackPanel>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <TextBlock x:Name="StartupStatusText" Grid.Column="2" Text="Waiting for startup inventory" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+          <Grid Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="1">
+            <Border Background="{DynamicResource MonitorHeader}">
+              <local:ActivityTableGrid Layout="Startup" Classes="activityColumns" Rows="{Binding #StartupList}">
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="0" Label="Entry" HorizontalAlignment="Left" Tag="startup:0" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="1" Label="State" HorizontalAlignment="Left" Tag="startup:1" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="2" Label="Scope" HorizontalAlignment="Left" Tag="startup:2" Click="OnActivityColumnSortClick" />
+                <local:ActivitySortHeader Classes="activityColumnSort" Grid.Column="3" Label="Command / details" HorizontalAlignment="Left" Tag="startup:3" Click="OnActivityColumnSortClick" />
+              </local:ActivityTableGrid>
+            </Border>
+            <ListBox x:Name="StartupList" Grid.Row="1" Classes="monitorTable">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:CompileBindings="False">
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
+                    <local:ActivityTableGrid Layout="Startup">
+                      <StackPanel Grid.Column="0" ToolTip.Tip="{Binding Path}">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Key}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasDistinctKey}" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Text="{Binding State}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="{Binding Scope}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" Text="{Binding CommandOrDetails}" ToolTip.Tip="{Binding CommandOrDetails}" TextTrimming="CharacterEllipsis" />
+                    </local:ActivityTableGrid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
           </Grid>
-          <ListBox x:Name="UsageList" Grid.Row="1" FontFamily="monospace" />
         </Grid>
       </TabItem>
     </TabControl>
-    <TextBlock x:Name="DashboardFooter" Grid.Row="5" Text="Rates need two samples. A dash means unavailable. Process CPU is a share of the whole machine."
-               TextWrapping="Wrap" Opacity="0.7" />
+      <Grid ColumnSpacing="6" VerticalAlignment="Top" Margin="338,2,18,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="96" />
+          <ColumnDefinition Width="*" MinWidth="104" MaxWidth="260" />
+          <ColumnDefinition Width="28" />
+        </Grid.ColumnDefinitions>
+        <ComboBox x:Name="ActivityLimitBox" Grid.Column="1" Height="30" HorizontalAlignment="Stretch" AutomationProperties.Name="Maximum table rows" />
+        <TextBox x:Name="ActivitySearchBox" Grid.Column="2" Height="30" Background="{DynamicResource MonitorSearch}" AutomationProperties.Name="Search current table" />
+        <Button x:Name="ToggleActivityPanel" Classes="monitorControl iconControl" Grid.Column="3" HorizontalContentAlignment="Center"
+                AutomationProperties.Name="Collapse activity" ToolTip.Tip="Collapse activity" />
+      </Grid>
+      <Border x:Name="ActivityFooter" Grid.Row="1" Background="{DynamicResource MonitorHeader}"
+              BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
+        <Grid x:Name="ActivityActionsLayout" ColumnDefinitions="4,*,Auto,Auto" RowDefinitions="Auto,Auto"
+              ColumnSpacing="10" Margin="0,0,14,0" SizeChanged="OnActivityActionsSizeChanged">
+          <Border Grid.RowSpan="2" Background="{DynamicResource MonitorCpu}" />
+          <StackPanel x:Name="ActivityIdentity" Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,7">
+            <TextBlock x:Name="ActivitySelectionTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ActivitySelectionText" FontSize="12" Opacity="0.85" TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+          </StackPanel>
+          <WrapPanel x:Name="ActivityActionButtons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,4" />
+          <Button x:Name="ToggleActivityActions" Grid.Column="3" Classes="monitorControl iconControl"
+                  HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                  AutomationProperties.Name="Collapse row actions" />
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid x:Name="HistoryHost" IsVisible="False">
+      <Grid x:Name="HistorySurface" RowDefinitions="Auto,*" Background="{DynamicResource MonitorPanel}">
+        <Grid.Styles>
+          <Style Selector="Border.historyCard">
+            <Setter Property="Background" Value="{DynamicResource MonitorSurface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource MonitorDivider}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="ClipToBounds" Value="True" />
+          </Style>
+          <Style Selector="ListBox.historyRows">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Visible" />
+            <Setter Property="ScrollViewer.AllowAutoHide" Value="False" />
+          </Style>
+          <Style Selector="ListBox.historyRows ListBoxItem">
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+          </Style>
+        </Grid.Styles>
+        <Border Background="{DynamicResource MonitorHeader}" BorderBrush="{DynamicResource MonitorDivider}"
+                BorderThickness="0,0,0,1" Padding="14,10">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Text="History" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Button x:Name="CapturePreferencesButton" Classes="monitorControl" AutomationProperties.Name="Automatic captures…" Content="{local:MonitorButtonLabel Icon=Capture, Text=Automatic captures…}" />
+              <Button x:Name="OpenIncidentButton" Classes="monitorControl" AutomationProperties.Name="Open incident…" Content="{local:MonitorButtonLabel Icon=Open, Text=Open incident…}" ToolTip.Tip="Open incident (Ctrl+O)" />
+              <Button x:Name="SaveIncidentButton" Classes="monitorControl" AutomationProperties.Name="Save incident…" Content="{local:MonitorButtonLabel Icon=Save, Text=Save incident…}" ToolTip.Tip="Save incident (Ctrl+S)" />
+            </StackPanel>
+          </Grid>
+        </Border>
+        <TabControl x:Name="HistoryTabs" Grid.Row="1" Margin="12,4,12,12" SelectedIndex="0" AutomationProperties.Name="History views">
+          <TabControl.Styles>
+            <Style Selector="TabItem">
+              <Setter Property="FontSize" Value="14" />
+              <Setter Property="Padding" Value="10,6" />
+            </Style>
+          </TabControl.Styles>
+          <TabItem x:Name="RecentTab" Header="Detailed history">
+            <Grid Margin="0,4,0,0" RowDefinitions="Auto,*,Auto,Auto,1.35*" RowSpacing="6">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <ComboBox x:Name="HistoryModeBox" Width="142" AutomationProperties.Name="History chart metric" />
+                <TextBlock x:Name="HistoryLegend" Grid.Column="1" Opacity="0.78" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="Incident metric" VerticalAlignment="Center" Opacity="0.78" />
+                  <ComboBox x:Name="IncidentMetricBox" MinWidth="90" AutomationProperties.Name="Saved incident metric" />
+                </StackPanel>
+                <Button x:Name="ReturnLiveButton" Grid.Column="3" Classes="monitorControl" AutomationProperties.Name="Return to live" Content="{local:MonitorButtonLabel Icon=Play, Text=Return to live}" IsEnabled="False" />
+              </Grid>
+              <Border Grid.Row="1" Classes="historyCard" Background="{DynamicResource MonitorPlot}" MinHeight="100" MaxHeight="245">
+                <local:ResourceHistoryChart x:Name="HistoryChart" AutomationProperties.Name="Retained resource chart" />
+              </Border>
+              <Slider x:Name="HistorySlider" Grid.Row="2" Minimum="0" Maximum="1" SmallChange="1" LargeChange="10"
+                      TickFrequency="1" IsSnapToTickEnabled="True" IsEnabled="False" Height="40" MinHeight="40"
+                      AutomationProperties.Name="Selected observation, oldest to newest" />
+              <TextBlock x:Name="HistoryStatusText" Grid.Row="3" Text="Recent samples appear here" TextTrimming="CharacterEllipsis"
+                         ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+              <Border Grid.Row="4" Classes="historyCard">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Background="{DynamicResource MonitorHeader}" Padding="8,6,24,6">
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="8" Opacity="0.85">
+                      <TextBlock Grid.Column="0" Text="Time" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="CPU" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="Memory" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" Text="Disk" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="4" Text="Receive" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </Border>
+                  <ListBox x:Name="HistoryList" Grid.Row="1" Classes="historyRows" AutomationProperties.Name="Retained observations">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:CompileBindings="False">
+                        <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
+                          <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0" Text="{Binding Time}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Cpu}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding Memory}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding Disk}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="4" Text="{Binding Receive}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </Border>
+            </Grid>
+          </TabItem>
+          <TabItem x:Name="TrendsTab" Header="Trends">
+            <Grid Margin="0,4,0,0" RowDefinitions="Auto,Auto,*,Auto,1.1*" RowSpacing="6">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                <ComboBox x:Name="TrendMetricBox" Width="160" AutomationProperties.Name="Trend metric" />
+                <ComboBox x:Name="TrendRangeBox" Grid.Column="1" Width="116" AutomationProperties.Name="Trend range" />
+                <TextBlock x:Name="TrendStatusText" Grid.Column="2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <Button x:Name="ExportTrendButton" Grid.Column="3" Classes="monitorControl" AutomationProperties.Name="Export minutes…" Content="{local:MonitorButtonLabel Icon=Export, Text=Export minutes…}" />
+              </Grid>
+              <Grid Grid.Row="1" ColumnDefinitions="Auto,2*,Auto,3*" ColumnSpacing="8">
+                <TextBlock Text="ICMP probe" VerticalAlignment="Center" />
+                <TextBox x:Name="ProbeTargetBox" Grid.Column="1" PlaceholderText="Hostname or IP address" AutomationProperties.Name="ICMP target" />
+                <Button x:Name="ProbeButton" Grid.Column="2" Classes="monitorControl" AutomationProperties.Name="Start probe" Content="{local:MonitorButtonLabel Icon=Play, Text=Start probe}" />
+                <TextBlock x:Name="ProbeStatusText" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+              </Grid>
+              <Border Grid.Row="2" Classes="historyCard" Background="{DynamicResource MonitorPlot}" MinHeight="96">
+                <local:TrendChart x:Name="TrendPlot" AutomationProperties.Name="Minute averages and minimum–maximum ranges" />
+              </Border>
+              <TextBlock x:Name="TrendLegend" Grid.Row="3" Opacity="0.8"
+                         Text="Lines show minute averages. Marks show peaks when available." />
+              <Border Grid.Row="4" Classes="historyCard">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Background="{DynamicResource MonitorHeader}" Padding="8,6,24,6">
+                    <Grid ColumnDefinitions="1.4*,*,*,*,*,2*" ColumnSpacing="8" Opacity="0.85">
+                      <TextBlock Grid.Column="0" Text="Minute" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="Average" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="Minimum" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="3" Text="Maximum" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="4" Text="Observed" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="5" Text="Source / event" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </Border>
+                  <ListBox x:Name="TrendList" Grid.Row="1" Classes="historyRows" AutomationProperties.Name="Minute observations">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:CompileBindings="False">
+                        <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
+                          <Grid ColumnDefinitions="1.4*,*,*,*,*,2*" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0" Text="{Binding Time}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Average}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding Minimum}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding Maximum}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="4" Text="{Binding Observed}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="5" Text="{Binding Detail}" ToolTip.Tip="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </Border>
+            </Grid>
+          </TabItem>
+          <TabItem x:Name="SavedIncidentsTab" Header="Saved Incidents">
+            <Grid Margin="0,4,0,0" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock x:Name="SavedIncidentsStatus" VerticalAlignment="Center" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="RefreshIncidentsButton" Grid.Column="1" Classes="monitorControl" AutomationProperties.Name="Refresh" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh}" />
+              </Grid>
+              <Border Grid.Row="1" Classes="historyCard">
+                <Grid RowDefinitions="Auto,*">
+                  <Border Background="{DynamicResource MonitorHeader}" Padding="8,6,24,6">
+                    <Grid ColumnDefinitions="*,130,140" ColumnSpacing="8" Opacity="0.85">
+                      <TextBlock Text="Incident" />
+                      <TextBlock Grid.Column="1" Text="Source" />
+                      <TextBlock Grid.Column="2" Text="File modified" TextAlignment="Right" />
+                    </Grid>
+                  </Border>
+                  <ListBox x:Name="SavedIncidentList" Grid.Row="1" Classes="historyRows" AutomationProperties.Name="Saved incidents">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:CompileBindings="False">
+                        <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,6">
+                          <Grid ColumnDefinitions="*,130,140" ColumnSpacing="8" ToolTip.Tip="{Binding Path}">
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Kind}" />
+                            <TextBlock Grid.Column="2" Text="{Binding Modified}" TextAlignment="Right" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </Grid>
+              </Border>
+              <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock x:Name="SavedIncidentPath" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <Button x:Name="OpenSavedIncidentButton" Grid.Column="1" Classes="monitorControl" AutomationProperties.Name="Open selected" Content="{local:MonitorButtonLabel Icon=Open, Text=Open selected}"
+                        IsEnabled="False" />
+              </Grid>
+            </Grid>
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+    </Grid>
   </Grid>
 </Window>

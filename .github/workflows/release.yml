@@ -1,0 +1,70 @@
+name: Linux release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lnxmon-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            runtime: linux-x64
+          - runner: ubuntu-24.04-arm
+            runtime: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Run tests
+        run: dotnet test LnxMon.slnx --configuration Release -p:RestoreLockedMode=true
+      - name: Build release assets
+        run: bash packaging/build-release.sh "${{ matrix.runtime }}"
+      - name: Validate the desktop and package
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils x11-utils xvfb
+          bash packaging/smoke-release.sh "$RUNTIME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lnxmon-${{ matrix.runtime }}
+          path: artifacts/releases/${{ matrix.runtime }}/*
+          if-no-files-found: error
+
+  draft-release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lnxmon-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify assets and stage the draft
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum --strict -c SHA256SUMS-linux-x64.txt
+          sha256sum --strict -c SHA256SUMS-linux-arm64.txt
+          gh release create "$TAG" --draft --verify-tag --generate-notes --title "LnxMon $TAG" \
+            ./*.tar.gz ./*.deb ./SHA256SUMS-*.txt

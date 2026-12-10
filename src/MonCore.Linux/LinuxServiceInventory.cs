@@ -1,10 +1,15 @@
 using System.Diagnostics;
+using System.Globalization;
+using MonCore.Monitoring;
 using System.Text.Json;
 
 namespace MonCore.Linux;
 
 public sealed record LinuxService(string Unit, string Load, string Active, string Sub, string Description,
-    string? Enablement = null);
+    string? Enablement = null)
+{
+    public ProcessLifetimeIdentity? MainProcess { get; init; }
+}
 
 public sealed record LinuxServiceInventoryResult(IReadOnlyList<LinuxService> Services, string? Error,
     string? Warning = null)
@@ -37,7 +42,72 @@ public static class LinuxServiceInventory
         var liveResponse = await RunAsync(executable, user, ["list-units", "--type=service", "--all", "--output=json"], cancellationToken);
         var live = liveResponse.Output is null ? new LinuxServiceInventoryResult([], liveResponse.Error) : Parse(liveResponse.Output);
         var filesResponse = await RunAsync(executable, user, ["list-unit-files", "--type=service", "--all", "--output=json"], cancellationToken);
-        return Merge(live, filesResponse.Output, filesResponse.Error);
+        var merged = Merge(live, filesResponse.Output, filesResponse.Error);
+        var activeUnits = live.Services.Where(service => service.Active is "active" or "activating" or "reloading")
+            .Select(service => service.Unit).Where(IsControllableUnit).ToArray();
+        if (activeUnits.Length == 0) return merged;
+        var identities = new Dictionary<string, ProcessLifetimeIdentity>(StringComparer.Ordinal);
+        var ticksPerSecond = LinuxFrameSource.ReadClockTicksPerSecond();
+        foreach (var batch in activeUnits.Chunk(64))
+        {
+            var response = await RunAsync(executable, user,
+                ["show", "--property=Id,MainPID,ControlGroup", "--", .. batch], cancellationToken);
+            if (response.Output is null) continue;
+            foreach (var pair in ParseMainProcesses(response.Output, "/proc", ticksPerSecond))
+                identities[pair.Key] = pair.Value;
+        }
+        return merged with
+        {
+            Services = merged.Services.Select(service => identities.TryGetValue(service.Unit, out var identity)
+                ? service with { MainProcess = identity } : service).ToArray()
+        };
+    }
+
+    internal static IReadOnlyDictionary<string, ProcessLifetimeIdentity> ParseMainProcesses(string output, string procRoot,
+        long ticksPerSecond)
+    {
+        var identities = new Dictionary<string, ProcessLifetimeIdentity>(StringComparer.Ordinal);
+        var unit = "";
+        var cgroup = "";
+        var pid = 0;
+        foreach (var line in output.Replace("\r", "", StringComparison.Ordinal).Split('\n').Append(""))
+        {
+            if (line.Length == 0)
+            {
+                if (IsControllableUnit(unit) && pid > 0 && cgroup.Length > 1 && cgroup[0] == '/' &&
+                    VerifyMainProcess(procRoot, pid, cgroup, ticksPerSecond) is { } identity)
+                    identities[unit] = identity;
+                unit = cgroup = "";
+                pid = 0;
+            }
+            else if (line.StartsWith("Id=", StringComparison.Ordinal)) unit = line[3..];
+            else if (line.StartsWith("ControlGroup=", StringComparison.Ordinal)) cgroup = line[13..];
+            else if (line.StartsWith("MainPID=", StringComparison.Ordinal))
+                int.TryParse(line.AsSpan(8), NumberStyles.None, CultureInfo.InvariantCulture, out pid);
+        }
+        return identities;
+    }
+
+    private static ProcessLifetimeIdentity? VerifyMainProcess(string procRoot, int pid, string cgroup, long ticksPerSecond)
+    {
+        var start = LinuxProcReader.ReadStartMicroseconds(procRoot, pid, ticksPerSecond);
+        if (start is null) return null;
+
+        try
+        {
+            var path = Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "cgroup");
+            var verified = File.ReadLines(path).Any(line =>
+            {
+                var fields = line.Split(':', 3);
+                return fields.Length == 3 && (fields[1] is "" or "name=systemd") &&
+                    (fields[2] == cgroup || fields[2].StartsWith(cgroup + "/", StringComparison.Ordinal));
+            });
+            if (verified && LinuxProcReader.ReadStartMicroseconds(procRoot, pid, ticksPerSecond) == start)
+                return new ProcessLifetimeIdentity(pid, start.Value, ProcessLifetimeDomain.UnixMicroseconds);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
     }
 
     public static async Task<LinuxStartupUnitsResult> ReadStartupUnitsAsync(bool user,

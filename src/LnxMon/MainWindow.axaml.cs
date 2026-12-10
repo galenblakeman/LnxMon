@@ -1,4 +1,7 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using MonCore.Linux;
@@ -10,6 +13,7 @@ public partial class MainWindow : Window
 {
     private readonly CancellationTokenSource _stopping = new();
     private MonitorSession? _session;
+    private LinuxFrameSource? _linuxSource;
     private MonitorSample? _current;
     private long? _selectedMoment;
     private bool _updatingHistory;
@@ -20,10 +24,7 @@ public partial class MainWindow : Window
     private StartupInventoryResult? _startupInventory;
     private bool _startupLoading;
     private LinuxStartupUnitsResult? _startupUnits;
-    private string? _primaryDiskId;
-    private string? _secondaryDiskId;
-    private string? _networkInterfaceId;
-    private bool _updatingDevices;
+    private MonitoredDevices _devices = new();
     private readonly ProcessPins _pins = new(ProcessIdentityPolicy.ExactPaths);
     private ProcessSelection _processSelection = new(ProcessIdentityPolicy.ExactPaths);
     private Func<ProcessUsage, bool>? _retainProcesses;
@@ -43,23 +44,73 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         InitializeTrends();
-        InitializeAutomaticCapture();
+        InitializeSavedIncidents();
+        HistorySlider.ValueChanged += (_, _) =>
+        {
+            if (_updatingHistory || !HistorySlider.IsEnabled) return;
+            HistoryList.SelectedIndex = HistoryList.ItemCount - 1 - (int)Math.Round(HistorySlider.Value);
+            if (HistoryList.SelectedItem is { } row) HistoryList.ScrollIntoView(row);
+        };
         InitializeDashboard();
-        SortBox.ItemsSource = new[] { "CPU", "Memory", "Disk I/O", "Name" };
-        SortBox.SelectedIndex = 0;
-        ExportKindBox.ItemsSource = new[] { "Resources", "Processes", "Usage", "Connections" };
-        ExportKindBox.SelectedIndex = 0;
-        UsagePeriodBox.ItemsSource = new[] { "Session", "Today", "Last 7 days" };
-        UsagePeriodBox.SelectedIndex = 0;
-        UsagePeriodBox.SelectionChanged += (_, _) => ShowUsage();
         IncidentMetricBox.ItemsSource = new[] { "CPU", "Memory", "Disk 1", "Disk 2", "Network" };
         IncidentMetricBox.SelectedIndex = 0;
         SaveIncidentButton.Click += async (_, _) => await SaveIncidentAsync();
+        ChartHistoryButton.Click += (_, _) => ShowHistoryWindow();
+        ChartCaptureButton.Click += async (_, _) => await OpenPreferencesAsync(capture: true);
         OpenIncidentButton.Click += async (_, _) => await OpenIncidentAsync();
-        ExportButton.Click += async (_, _) => await ExportAsync();
+        OpenIncidentMenu.Click += async (_, _) =>
+        {
+            ShowHistoryWindow();
+            await OpenIncidentAsync();
+        };
+        SaveIncidentMenu.Click += async (_, _) =>
+        {
+            ShowHistoryWindow();
+            await SaveIncidentAsync();
+        };
+        ExportCsvMenu.Click += async (_, _) => await ShowExportChooserAsync();
+        ExitMenu.Click += (_, _) => Close();
+        HistoryMenu.Click += (_, _) => ShowHistoryWindow();
+        PreferencesMenu.Click += async (_, _) => await OpenPreferencesAsync();
+        HardwareInfoMenu.Click += async (_, _) =>
+            await new HardwareInfoWindow(() => _session?.LatestFull, _appearance.Temperature).ShowDialog(this);
+        var version = typeof(MainWindow).Assembly.GetName().Version;
+        TitleVersion.Text = version?.ToString(3);
+        GuideMenu.Click += async (_, _) => await ShowGuideAsync();
+        ShortcutsMenu.Click += async (_, _) => await new HelpWindow(shortcuts: true).ShowDialog(this);
+        AboutMenu.Click += async (_, _) => await ShowAboutAsync();
+        KeyDown += (_, args) =>
+        {
+            if (args.Key == Key.M && args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+            {
+                CompactMenu.IsChecked = !CompactMenu.IsChecked;
+                args.Handled = true;
+            }
+            else if (args.Key == Key.Escape && CompactMenu.IsChecked)
+            {
+                CompactMenu.IsChecked = false;
+                args.Handled = true;
+            }
+            else if (args.Key == Key.F && args.KeyModifiers == KeyModifiers.Control && !CompactMenu.IsChecked)
+            {
+                if (_activityCollapsed) SetPanelCollapsed(chart: false, false);
+                ActivitySearchBox.Focus();
+                ActivitySearchBox.SelectAll();
+                args.Handled = true;
+            }
+        };
+        PropertyChanged += (_, change) =>
+        {
+            if (change.Property != WindowStateProperty) return;
+            var maximized = WindowState == WindowState.Maximized;
+            var label = maximized ? "Restore" : "Maximize";
+            MaximizeButton.Content = maximized ? "❐" : "□";
+            AutomationProperties.SetName(MaximizeButton, label);
+            ToolTip.SetTip(MaximizeButton, label);
+        };
+        CapturePreferencesButton.Click += async (_, _) => await OpenPreferencesAsync(capture: true);
         ReturnLiveButton.Click += (_, _) => ReturnToLive();
         HistoryList.SelectionChanged += (_, _) => SelectHistory();
-        SearchBox.TextChanged += (_, _) => ShowProcesses();
         ProcessList.SelectionChanged += (_, _) => SelectProcess();
         GroupProcessesBox.IsCheckedChanged += (_, _) =>
         {
@@ -67,36 +118,21 @@ public partial class MainWindow : Window
             UpdateProcessRetention();
             ShowProcesses();
         };
-        PinProcessButton.Click += (_, _) => ToggleProcessPin();
-        ConnectionsSearchBox.TextChanged += (_, _) => ShowConnections();
-        StartupSourceBox.ItemsSource = new[] { "Desktop autostart", "System units", "User units" };
-        StartupSourceBox.SelectedIndex = 0;
-        StartupSourceBox.SelectionChanged += async (_, _) =>
-        {
-            _startupUnits = null;
-            StartupList.ItemsSource = Array.Empty<string>();
-            await RefreshStartupAsync();
-        };
-        StartupSearchBox.TextChanged += (_, _) => ShowStartup();
         StartupRefreshButton.Click += async (_, _) => await RefreshStartupAsync();
         InitializeServices();
-        PrimaryDiskBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
-        SecondaryDiskBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
-        NetworkInterfaceBox.SelectionChanged += (_, _) => DeviceSelectionChanged();
-        RefreshDevicesButton.Click += (_, _) => RefreshDevices();
-        SortBox.SelectionChanged += (_, _) => ShowProcesses();
+        InitializeActivity();
         InitializePreferences();
         Opened += async (_, _) =>
         {
             if (OperatingSystem.IsLinux()) await LoadPreferencesAsync();
             if (_stopping.IsCancellationRequested) return;
-            RefreshDevices();
             if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
             if (_stopping.IsCancellationRequested) return;
             var recovered = OperatingSystem.IsLinux() ? await LoadLiveHistoryAsync() : [];
             if (OperatingSystem.IsLinux() && !_stopping.IsCancellationRequested) await LoadTrendsAsync();
             if (_stopping.IsCancellationRequested) return;
             StartMonitoring(recovered);
+            _ = CheckUpdatesIfDueAsync();
             await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
         };
         Closing += async (_, e) =>
@@ -119,6 +155,85 @@ public partial class MainWindow : Window
         };
     }
 
+    private void OnTitleBarPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2) ToggleMaximized();
+        else BeginMoveDrag(e);
+        e.Handled = true;
+    }
+
+    private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object? sender, RoutedEventArgs e) => ToggleMaximized();
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    private void ToggleMaximized() => WindowState = WindowState == WindowState.Maximized
+        ? WindowState.Normal : WindowState.Maximized;
+
+    private async Task ShowGuideAsync()
+    {
+        var destination = await new HelpWindow().ShowDialog<GuideDestination?>(this);
+        switch (destination)
+        {
+            case GuideDestination.Chart:
+                CompactMenu.IsChecked = false;
+                SetPanelCollapsed(chart: true, false);
+                LiveModeBox.Focus();
+                break;
+            case GuideDestination.Process:
+                CompactMenu.IsChecked = false;
+                SetPanelCollapsed(chart: false, false);
+                MainTabs.SelectedIndex = 0;
+                ActivitySearchBox.Focus();
+                break;
+            case GuideDestination.History:
+                ShowHistoryWindow();
+                break;
+            case GuideDestination.Appearance:
+                await OpenPreferencesAsync(section: PreferenceSection.Appearance);
+                break;
+            case GuideDestination.Devices:
+                await OpenPreferencesAsync(section: PreferenceSection.Devices);
+                break;
+            case GuideDestination.Captures:
+                await OpenPreferencesAsync(capture: true);
+                break;
+            case GuideDestination.Hardware:
+                await new HardwareInfoWindow(() => _session?.LatestFull, _appearance.Temperature).ShowDialog(this);
+                break;
+        }
+    }
+
+    private async Task ShowAboutAsync()
+    {
+        var close = MonitorButton.Create(MonitorIcon.Close, "Close");
+        close.IsDefault = close.IsCancel = true;
+        var dialog = new Window
+        {
+            Classes = { "monitorDialog" },
+            Title = "About LnxMon",
+            Width = 320,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(20),
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock { Text = $"LnxMon {TitleVersion.Text}", FontSize = 20 },
+                    new TextBlock { Text = "Linux resource monitor" },
+                    close
+                }
+            }
+        };
+        close.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(this);
+    }
+
     private void StartMonitoring(IReadOnlyList<MonitorSample> recovered)
     {
         if (!OperatingSystem.IsLinux())
@@ -127,16 +242,29 @@ public partial class MainWindow : Window
             return;
         }
 
-        _session = new MonitorSession(() => new LinuxFrameSource(), () => new SamplingOptions(
-                PrimaryDrive: Volatile.Read(ref _primaryDiskId),
-                SecondaryDrive: Volatile.Read(ref _secondaryDiskId),
-                Retain: Volatile.Read(ref _retainProcesses),
-                NetworkInterfaceId: Volatile.Read(ref _networkInterfaceId)),
-            action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
+        _session = new MonitorSession(() =>
+        {
+            var source = new LinuxFrameSource(() => Volatile.Read(ref _monitoring));
+            Volatile.Write(ref _linuxSource, source);
+            return source;
+        }, () =>
+        {
+            var devices = Volatile.Read(ref _devices);
+            return new SamplingOptions(PrimaryDrive: devices.PrimaryDisk, SecondaryDrive: devices.SecondaryDisk,
+                Retain: Volatile.Read(ref _retainProcesses), NetworkInterfaceId: devices.NetworkInterface)
+            { GpuDeviceId = devices.GpuId };
+        }, action => Dispatcher.UIThread.Post(action), identityPolicy: ProcessIdentityPolicy.ExactPaths,
             retainUsageHistory: true, retainConnectionProcessSamples: false);
-        foreach (var sample in recovered) _session.Record(sample);
+        ApplyHistoryRetention();
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(-_historyPreferences.RetentionMinutes);
+        foreach (var sample in recovered.Where(sample => sample.Timestamp >= cutoff).TakeLast(_session.History.Capacity))
+        {
+            _session.Record(sample);
+            RecordChartSample(sample);
+        }
         ShowHistory();
         _session.Recorded += ShowLatest;
+        _session.LiveSampleRecorded += RecordChartSample;
         _session.LiveSampleRecorded += RecordUsage;
         _session.LiveSampleRecorded += CheckpointLiveHistory;
         _session.LiveSampleRecorded += RecordTrends;
@@ -149,7 +277,13 @@ public partial class MainWindow : Window
         _liveHistoryStore = new LinuxLiveHistoryStore();
         try
         {
-            return await _liveHistoryStore.LoadAsync();
+            if (!_historyPreferences.KeepAcrossRestarts)
+            {
+                await QueueLiveHistoryDeleteAsync();
+                return [];
+            }
+            var recovered = await _liveHistoryStore.LoadAsync(TimeSpan.FromMinutes(_historyPreferences.RetentionMinutes));
+            return _historyPreferences.KeepAcrossRestarts ? recovered : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
                                    System.Text.Json.JsonException or OverflowException or ArgumentException)
@@ -161,24 +295,29 @@ public partial class MainWindow : Window
 
     private void CheckpointLiveHistory(MonitorSample sample)
     {
-        if (Environment.TickCount64 - _lastHistorySave < 30_000 || !_historySaveTask.IsCompleted) return;
+        if (!_historyPreferences.KeepAcrossRestarts || Environment.TickCount64 - _lastHistorySave < 30_000 || !_historySaveTask.IsCompleted) return;
         _lastHistorySave = Environment.TickCount64;
         _ = SaveLiveHistoryAsync();
     }
 
     private async Task SaveLiveHistoryAsync()
     {
-        if (_session is null || _liveHistoryStore is null || !_session.HasLiveSample) return;
+        if (!_historyPreferences.KeepAcrossRestarts || _session is null || _liveHistoryStore is null || !_session.HasLiveSample)
+        {
+            await _historySaveTask;
+            return;
+        }
         var recording = LinuxIncidentRecording.Capture(_session, null, CaptureMetric.Cpu);
-        await _historySaveTask;
-        _historySaveTask = WriteLiveHistoryAsync(_liveHistoryStore, recording);
+        var store = _liveHistoryStore;
+        _historySaveTask = WriteLiveHistoryAsync(_historySaveTask, store, recording);
         await _historySaveTask;
     }
 
-    private async Task WriteLiveHistoryAsync(LinuxLiveHistoryStore store, IncidentRecording recording)
+    private async Task WriteLiveHistoryAsync(Task previous, LinuxLiveHistoryStore store, IncidentRecording recording)
     {
         try
         {
+            await previous;
             await store.SaveAsync(recording);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -244,68 +383,72 @@ public partial class MainWindow : Window
         StatusText.Text = $"{sample.Timestamp.ToLocalTime():HH:mm:ss} · {sample.Processes.Count} processes" +
                           (_session.Error is { } error ? $" · partial: {error}" :
                               sample.IsGap ? " · waiting for a complete interval" : "");
-        if (_selectedMoment is null) ShowDashboardSample(sample);
+        ShowDashboardSample(sample);
+        if (_pausedChartSamples is null) UpdateLiveChart();
         ShowProcesses();
         ShowConnections();
         ShowHistory();
         ShowUsage();
+        RecordServiceReadings(sample);
     }
 
-    private void RefreshDevices()
+    private Window? _historyWindow;
+
+    private void ShowHistoryWindow()
     {
-        if (!OperatingSystem.IsLinux()) return;
-        _updatingDevices = true;
-        try
+        if (_historyWindow is { } existing)
         {
-            SetDeviceChoices(PrimaryDiskBox, "/sys/block", IsDiskDevice, _primaryDiskId);
-            SetDeviceChoices(SecondaryDiskBox, "/sys/block", IsDiskDevice, _secondaryDiskId);
-            SetDeviceChoices(NetworkInterfaceBox, "/sys/class/net", name => name != "lo", _networkInterfaceId);
+            existing.Activate();
+            return;
         }
-        finally { _updatingDevices = false; }
-        DeviceSelectionChanged();
-    }
 
-    private static void SetDeviceChoices(ComboBox box, string directory, Func<string, bool> include, string? device)
-    {
-        var selected = device ?? "Automatic";
-        string[] names;
-        try { names = Directory.EnumerateDirectories(directory).Select(Path.GetFileName).OfType<string>()
-            .Where(include).Order(StringComparer.Ordinal).ToArray(); }
-        catch (IOException) { names = []; }
-        catch (UnauthorizedAccessException) { names = []; }
-        var choices = new[] { "Automatic" }.Concat(names).ToList();
-        if (!choices.Contains(selected, StringComparer.Ordinal)) choices.Add(selected);
-        box.ItemsSource = choices;
-        box.SelectedItem = selected;
-    }
-
-    private static bool IsDiskDevice(string name) =>
-        !name.StartsWith("loop", StringComparison.Ordinal) &&
-        !name.StartsWith("ram", StringComparison.Ordinal) &&
-        !name.StartsWith("zram", StringComparison.Ordinal);
-
-    private void DeviceSelectionChanged()
-    {
-        if (_updatingDevices) return;
-        static string? Selection(ComboBox box) => box.SelectedItem is string { Length: > 0 } name &&
-            name != "Automatic" ? name : null;
-        var primary = Selection(PrimaryDiskBox);
-        var secondary = Selection(SecondaryDiskBox);
-        var network = Selection(NetworkInterfaceBox);
-        if (primary == _primaryDiskId && secondary == _secondaryDiskId && network == _networkInterfaceId) return;
-        Volatile.Write(ref _primaryDiskId, primary);
-        Volatile.Write(ref _secondaryDiskId, secondary);
-        Volatile.Write(ref _networkInterfaceId, network);
-        SavePreferences();
+        HistoryHost.Children.Remove(HistorySurface);
+        HistoryTabs.SelectedItem = RecentTab;
+        var window = new Window
+        {
+            Classes = { "monitorDialog" },
+            Title = "LnxMon History",
+            Width = 960,
+            Height = 700,
+            MinWidth = 660,
+            MinHeight = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = HistorySurface
+        };
+        _historyWindow = window;
+        window.KeyDown += async (_, args) =>
+        {
+            if (args.Key == Key.Escape)
+            {
+                args.Handled = true;
+                window.Close();
+            }
+            else if (args.KeyModifiers == KeyModifiers.Control && args.Key is Key.O or Key.S)
+            {
+                args.Handled = true;
+                if (args.Key == Key.O) await OpenIncidentAsync();
+                else await SaveIncidentAsync();
+            }
+        };
+        window.Closed += (_, _) =>
+        {
+            window.Content = null;
+            _historyWindow = null;
+            ReturnToLive();
+        };
+        window.Show(this);
+        _appearance.ApplyPalette(window);
+        ShowHistory();
     }
 
     private void ShowHistory()
     {
-        if (_session is null || _selectedMoment is not null || _openedIncident is not null) return;
+        if (_historyWindow is null || TrendsVisible || _session is null || _selectedMoment is not null || _openedIncident is not null) return;
         var samples = _session.History.Samples;
         HistoryChart.Samples = samples.ToArray();
         _updatingHistory = true;
         HistoryList.ItemsSource = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
+        SetHistorySlider(samples.Count, samples.Count - 1);
         _updatingHistory = false;
         HistoryStatusText.Text = _historyNotice is { } notice && DateTimeOffset.UtcNow < _historyNoticeUntil
             ? notice : $"{samples.Count} retained · select a moment";
@@ -316,15 +459,18 @@ public partial class MainWindow : Window
         _historyNotice = message;
         _historyNoticeUntil = DateTimeOffset.UtcNow.AddSeconds(8);
         HistoryStatusText.Text = message;
+        if (SavedIncidentsVisible) SavedIncidentsStatus.Text = message;
     }
 
     private void SelectHistory()
     {
         if (_updatingHistory || HistoryList.SelectedItem is not HistoryRow row) return;
+        _updatingHistory = true;
+        SetHistorySlider(HistoryList.ItemCount, HistoryList.ItemCount - 1 - HistoryList.SelectedIndex);
+        _updatingHistory = false;
         _selectedMoment = row.Sample.MonotonicTimestamp;
         HistoryChart.Selected = row.Sample;
         _current = row.Sample;
-        ShowDashboardSample(row.Sample);
         ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}";
         HistoryStatusText.Text = _openedIncident is null
             ? $"Inspecting {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}; live recording continues"
@@ -332,6 +478,13 @@ public partial class MainWindow : Window
         ReturnLiveButton.IsEnabled = true;
         ShowProcesses();
         ShowConnections();
+    }
+
+    private void SetHistorySlider(int count, int selected)
+    {
+        HistorySlider.IsEnabled = count > 1;
+        HistorySlider.Maximum = Math.Max(1, count - 1);
+        HistorySlider.Value = Math.Max(0, selected);
     }
 
     private void ReturnToLive()
@@ -385,7 +538,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await (_historyWindow ?? this).StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Save LnxMon incident",
             SuggestedFileName = $"LnxMon-Incident-{DateTime.Now:yyyyMMdd-HHmmss}.lnxincident",
@@ -399,6 +552,8 @@ public partial class MainWindow : Window
         {
             await Task.Run(() => recording.Save(path));
             ShowHistoryNotice($"Saved {recording.Observations.Length} observations to {Path.GetFileName(path)}");
+            await RememberIncidentAsync(path);
+            await RefreshSavedIncidentsAsync();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
                                    System.Text.Json.JsonException)
@@ -409,18 +564,19 @@ public partial class MainWindow : Window
 
     private async Task OpenIncidentAsync()
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var files = await (_historyWindow ?? this).StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open LnxMon incident",
             AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("LnxMon incident") { Patterns = ["*.lnxincident"] }]
         });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (path is not null) await OpenIncidentFileAsync(path);
+        if (path is not null) await OpenIncidentFileAsync(path, remember: true);
     }
 
-    private async Task OpenIncidentFileAsync(string path)
+    private async Task OpenIncidentFileAsync(string path, bool remember = false)
     {
+        var historyWindow = _historyWindow;
         try
         {
             var recording = await Task.Run(() => IncidentRecording.Load(path));
@@ -429,8 +585,10 @@ public partial class MainWindow : Window
                 ShowHistoryNotice("This incident has no observations.");
                 return;
             }
+            if (_historyWindow != historyWindow || _stopping.IsCancellationRequested) return;
             _openedIncident = recording;
             _openedIncidentName = Path.GetFileName(path);
+            HistoryTabs.SelectedItem = RecentTab;
             IncidentMetricBox.SelectedIndex = recording.Metric switch
             {
                 CaptureMetric.Memory => 1,
@@ -448,7 +606,8 @@ public partial class MainWindow : Window
             _updatingHistory = false;
             SelectHistory();
             if (recording.Trigger is { } trigger)
-                AutomaticStatusText.Text = $"Saved trigger: {trigger.Metric} {trigger.Value:0.##} · limit {trigger.Threshold:0.##} · {trigger.HoldSeconds} samples";
+                ShowHistoryNotice($"Saved trigger: {trigger.Metric} {trigger.Value:0.##} · limit {trigger.Threshold:0.##} · {trigger.HoldSeconds} samples");
+            if (remember) await RememberIncidentAsync(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
                                    System.Text.Json.JsonException or OverflowException)
@@ -457,81 +616,75 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowConnections()
-    {
-        if (_session is null) return;
-        if (_openedIncident is not null)
-        {
-            ConnectionsStatusText.Text = "Connection endpoints are not stored in this incident";
-            ConnectionsList.ItemsSource = Array.Empty<string>();
-            return;
-        }
-        var capture = _selectedMoment is null ? _session.Connections.Latest :
-            _current is { } moment ? _session.Connections.Find(moment) : null;
-        if (capture?.Connections is not { } frame)
-        {
-            ConnectionsStatusText.Text = "No endpoint observation for this moment";
-            ConnectionsList.ItemsSource = Array.Empty<string>();
-            return;
-        }
-        if (!frame.Available)
-        {
-            ConnectionsStatusText.Text = "Connection tables unavailable";
-            ConnectionsList.ItemsSource = Array.Empty<string>();
-            return;
-        }
-        var owners = capture.Owners.GroupBy(p => p.Identity).ToDictionary(group => group.Key, group => group.First());
-        var query = ConnectionsSearchBox.Text?.Trim();
-        var rows = frame.Connections.Select(connection =>
-        {
-            var name = connection.Identity is { } identity && owners.TryGetValue(identity, out var process)
-                ? process.Name : $"PID {connection.ProcessId}";
-            var destination = connection.RemoteEndpoint?.ToString() ?? "—";
-            var state = connection.State?.ToString() ?? "";
-            return $"{name,-24}  {connection.Protocol,-3}  {connection.LocalEndpoint,-23} → {destination,-23} {state}";
-        });
-        if (!string.IsNullOrEmpty(query)) rows = rows.Where(row => row.Contains(query, StringComparison.OrdinalIgnoreCase));
-        ConnectionsList.ItemsSource = rows.Take(200).ToArray();
-        ConnectionsStatusText.Text = $"{frame.Connections.Count} owned endpoints" +
-            (frame.PartiallyAvailable ? $" · partial ({frame.UnavailableSockets} unmatched sockets, {frame.UnavailableProcesses} unreadable processes" +
-                                        (frame.LimitReached ? ", scan limit reached" : "") + ")" : "");
-    }
-
     private (UsagePeriod Period, double ObservedSeconds)? SelectedArchiveUsage()
     {
-        if (_usageArchive is not { } archive || UsagePeriodBox.SelectedIndex <= 0) return null;
+        if (_usageArchive is not { } archive || _usagePeriod <= 0) return null;
         var today = archive.CalendarDate(DateTimeOffset.Now);
-        return archive.Query(UsagePeriodBox.SelectedIndex == 1 ? today : today.AddDays(-6), today);
+        return archive.Query(_usagePeriod == 1 ? today : today.AddDays(-6), today);
     }
 
     private void ShowUsage()
     {
         if (_session is null) return;
         IReadOnlyList<AppUsage> apps;
-        if (UsagePeriodBox.SelectedIndex == 0)
+        long busy;
+        long unattributed;
+        var live = _usagePeriod == 0;
+        if (live)
         {
             apps = _session.Usage.Apps;
-            UsageStatusText.Text = $"Session since {_session.Usage.Since:t} · observed CPU time and disk I/O";
+            busy = _session.Usage.MachineBusyTicks;
+            unattributed = _session.Usage.NotAttributedCpuTicks;
+            UsageStatusText.Text = $"{apps.Count} apps · session since {_session.Usage.Since:t}";
         }
         else if (SelectedArchiveUsage() is { } usage)
         {
             var (period, observedSeconds) = usage;
             apps = period.Apps;
-            UsageStatusText.Text = $"{(UsagePeriodBox.SelectedIndex == 1 ? "Today" : "Last 7 days")} · " +
-                $"{TimeSpan.FromSeconds(Math.Floor(observedSeconds)):g} observed · missing time is excluded";
+            busy = period.MachineBusyTicks;
+            unattributed = period.NotAttributedTicks;
+            UsageStatusText.Text = $"{apps.Count} apps · {TimeSpan.FromSeconds(Math.Floor(observedSeconds)):g} observed";
         }
         else
         {
             apps = [];
+            busy = unattributed = 0;
             UsageStatusText.Text = _usageArchiveError ?? "Daily usage archive unavailable";
         }
         if (_usageArchiveError is not null && _usageArchive is not null)
             UsageStatusText.Text += $" · {_usageArchiveError}";
-        UsageList.ItemsSource = apps.OrderByDescending(a => a.CpuTicks).Take(50)
-            .Select(a => $"{a.Name,-28}  CPU {TimeSpan.FromTicks(a.CpuTicks),14:g}  " +
-                         $"I/O {Size((ulong)Math.Max(0, a.IoBytes)),10}" +
-                         (UsagePeriodBox.SelectedIndex == 0 ? $"  Running {a.Running}" : "")).ToArray();
+        var query = ActivityQuery;
+        var filtered = apps.Where(app => (UsageAppsOnlyBox.IsChecked != true || IsDesktopApplication(app.ImagePath)) &&
+            (app.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             app.ImagePath.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        var observedGpuSeconds = apps.Sum(app => app.GpuSeconds ?? 0);
+        var sorted = UsageSortBox.SelectedIndex switch
+        {
+            1 => filtered.OrderByDescending(app => app.IoBytes),
+            2 => filtered.OrderByDescending(app => app.LastActive?.Timestamp),
+            3 => SortAscending(UsageSortBox) ? filtered.OrderBy(app => app.Name, StringComparer.OrdinalIgnoreCase)
+                : filtered.OrderByDescending(app => app.Name, StringComparer.OrdinalIgnoreCase),
+            5 => filtered.OrderByDescending(app => app.Lifetimes),
+            6 or 7 => filtered.OrderByDescending(app => app.GpuSeconds),
+            _ => filtered.OrderByDescending(app => app.CpuTicks)
+        };
+        var rows = sorted.Take(ActivityLimit).Select(app => new UsageRow(app.Key, app.Name, app.ImagePath,
+            $"{TimeSpan.FromTicks(app.CpuTicks):g}", Share(app.CpuTicks, busy),
+            Size((ulong)Math.Max(0, app.IoBytes)), live ? $"{app.Lifetimes} ({app.Running})" : $"{app.Lifetimes}",
+            app.LastActive?.Timestamp.ToLocalTime().ToString(live ? "T" : "g") ?? "—",
+            app.GpuSeconds is { } seconds ? $"{seconds:0.##} s" : "—",
+            Percent(observedGpuSeconds > 0 ? 100 * app.GpuSeconds / observedGpuSeconds : null))).ToArray();
+        UsageUnattributedCpu.Text = busy > 0 ? $"{TimeSpan.FromTicks(unattributed):g}" : "—";
+        UsageUnattributedShare.Text = Share(unattributed, busy);
+        ReplaceActivityRows(UsageList, rows, row => row.Key);
     }
+
+    private static bool IsDesktopApplication(string executable) => DesktopApplications.Contains(executable);
+
+    private static string Share(long ticks, long busy) => Percent(busy > 0 ? 100d * ticks / busy : null);
+
+    private sealed record UsageRow(string Key, string Name, string Path, string Cpu, string Share, string Io,
+        string Processes, string LastActive, string GpuTime, string GpuShare);
 
     private async Task RefreshStartupAsync()
     {
@@ -543,8 +696,9 @@ public partial class MainWindow : Window
         }
         if (_stopping.IsCancellationRequested) return;
         _startupLoading = true;
-        StartupRefreshButton.IsEnabled = StartupSourceBox.IsEnabled = false;
-        var source = StartupSourceBox.SelectedIndex;
+        StartupRefreshButton.IsEnabled = false;
+        StartupSourceBox.IsEnabled = false;
+        var source = _startupSource;
         StartupStatusText.Text = source == 0 ? "Reading XDG autostart entries…" : "Reading systemd enablement…";
         try
         {
@@ -558,58 +712,70 @@ public partial class MainWindow : Window
         finally
         {
             _startupLoading = false;
-            StartupRefreshButton.IsEnabled = StartupSourceBox.IsEnabled = true;
+            StartupRefreshButton.IsEnabled = true;
+            StartupSourceBox.IsEnabled = true;
         }
     }
 
     private void ShowStartup()
     {
-        var query = StartupSearchBox.Text?.Trim() ?? "";
-        if (StartupSourceBox.SelectedIndex > 0)
+        var query = ActivityQuery;
+        StartupRow[] rows;
+        if (_startupSource > 0)
         {
             if (_startupUnits is not { } units) return;
             StartupStatusText.Text = units.Error ?? $"{units.Units.Count} installed units · " +
                 $"{units.Units.Count(unit => unit.Enablement is "enabled" or "enabled-runtime")} enabled";
-            StartupList.ItemsSource = units.Units.Where(unit =>
-                    unit.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    unit.Enablement.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .Select(unit => $"{unit.Unit,-50}  {unit.Enablement}").ToArray();
-            return;
+            rows = units.Units.Select(unit => new StartupRow(unit.Unit, unit.Unit, unit.Enablement,
+                _startupSource == 1 ? "System" : "User", "", "", unit.Enablement is "enabled" or "enabled-runtime")).ToArray();
         }
-        if (_startupInventory is not { } inventory) return;
-        var entries = inventory.Entries.Where(entry =>
-            entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            entry.Command.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            entry.FileName.Contains(query, StringComparison.OrdinalIgnoreCase));
-        StartupList.ItemsSource = entries.Select(entry =>
-            $"{entry.Name,-28}  {entry.State,-8}  {entry.Scope,-6}  {entry.Reason}  {entry.Command}").ToArray();
-        StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
-            $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
-            (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)");
+        else
+        {
+            if (_startupInventory is not { } inventory) return;
+            rows = inventory.Entries.Select(entry => new StartupRow(entry.FileName, entry.Name, entry.State.ToString(),
+                entry.Scope, entry.Reason, entry.Path, entry.State == StartupState.Enabled, entry.Command)).ToArray();
+            StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
+                $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
+                (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)");
+        }
+        var filtered = rows.Where(row => (StartupStateBox.SelectedIndex == 0 ||
+                row.Enabled == (StartupStateBox.SelectedIndex == 1)) &&
+            (row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || row.Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.CommandOrDetails.Contains(query, StringComparison.OrdinalIgnoreCase) || row.Details.Contains(query, StringComparison.OrdinalIgnoreCase) || row.State.Contains(query, StringComparison.OrdinalIgnoreCase)));
+        Func<StartupRow, string> key = StartupSortBox.SelectedIndex switch
+        {
+            1 => row => row.State,
+            2 => row => row.Scope,
+            3 => row => row.CommandOrDetails,
+            _ => row => row.Name
+        };
+        var sorted = SortAscending(StartupSortBox) ? filtered.OrderBy(key, StringComparer.OrdinalIgnoreCase)
+            : filtered.OrderByDescending(key, StringComparer.OrdinalIgnoreCase);
+        ReplaceActivityRows(StartupList, sorted.Take(ActivityLimit).ToArray(), row => (row.Key, row.Scope));
     }
 
-    private async Task ExportAsync()
+    private sealed record StartupRow(string Key, string Name, string State, string Scope, string Details, string Path,
+        bool Enabled, string Command = "")
+    {
+        public bool HasDistinctKey => !string.Equals(Key, Name, StringComparison.Ordinal);
+        public string CommandOrDetails => Command.Length > 0 ? Command : Details;
+    }
+
+    private async Task ExportAsync(CsvExportKind kind)
     {
         if (_session is null) return;
-        var kind = ExportKindBox.SelectedIndex switch
-        {
-            1 => CsvExportKind.ProcessSamples,
-            2 => CsvExportKind.UsageTotals,
-            3 => CsvExportKind.Connections,
-            _ => CsvExportKind.ResourceHistory
-        };
         if (_openedIncident is not null && kind is CsvExportKind.UsageTotals or CsvExportKind.Connections)
         {
             StatusText.Text = "This incident contains resource and process samples only; choose one of those CSV types.";
             return;
         }
         var usage = kind == CsvExportKind.UsageTotals ? SelectedArchiveUsage()?.Period : null;
-        if (kind == CsvExportKind.UsageTotals && UsagePeriodBox.SelectedIndex > 0 && usage is null)
+        if (kind == CsvExportKind.UsageTotals && _usagePeriod > 0 && usage is null)
         {
             StatusText.Text = _usageArchiveError ?? "The selected Usage period is unavailable.";
             return;
         }
-        var kindLabel = kind == CsvExportKind.UsageTotals ? UsagePeriodBox.SelectedIndex switch
+        var kindLabel = kind == CsvExportKind.UsageTotals ? _usagePeriod switch
         {
             1 => "Usage-Today",
             2 => "Usage-Last7Days",
@@ -649,10 +815,12 @@ public partial class MainWindow : Window
     {
         if (_current is not { } sample) return;
         var grouped = GroupProcessesBox.IsChecked == true;
-        var sort = SortBox.SelectedIndex switch
+        var sort = _processSort switch
         {
             1 => ProcessSort.Memory,
             2 => ProcessSort.Io,
+            4 => ProcessSort.Threads,
+            5 => ProcessSort.Gpu,
             _ => ProcessSort.Cpu
         };
         IReadOnlyList<MonitorSample> history = _openedIncident is { } incident
@@ -675,18 +843,43 @@ public partial class MainWindow : Window
         var pinned = _pins.Resolve(sample, activeRows, grouped, _selectedMoment is not null);
         var display = pinned.Select(p => new ProcessRow(p.Usage, true, p.State))
             .Concat(activeRows.Where(p => !_pins.Contains(p, grouped)).Select(p => new ProcessRow(p, false, null)));
-        var query = SearchBox.Text?.Trim();
+        var query = ActivityQuery;
         if (!string.IsNullOrEmpty(query))
             display = display.Where(row => row.Usage.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                                            row.Usage.ProcessId.ToString().Contains(query, StringComparison.Ordinal) ||
                                            row.Usage.ImagePath.Contains(query, StringComparison.OrdinalIgnoreCase));
-        if (SortBox.SelectedIndex == 3) display = display.OrderByDescending(row => row.Pinned)
-            .ThenBy(row => row.Usage.Name, StringComparer.OrdinalIgnoreCase);
-        var visible = display.Take(50).ToArray();
+        if (_processSort == 3)
+        {
+            var pinnedFirst = display.OrderByDescending(row => row.Pinned);
+            display = SortAscending(ProcessSortBox) ? pinnedFirst.ThenBy(row => row.Usage.Name, StringComparer.OrdinalIgnoreCase)
+                : pinnedFirst.ThenByDescending(row => row.Usage.Name, StringComparer.OrdinalIgnoreCase);
+        }
+        if (ProcessAppsOnlyBox.IsChecked == true) display = display.Where(row => IsDesktopApplication(row.Usage.ImagePath));
+        if (PinnedProcessesBox.IsChecked == true) display = display.Where(row => row.Pinned);
+        var trailSamples = history.Where(s => s.Timestamp <= sample.Timestamp).TakeLast(29).ToList();
+        if (trailSamples.Count == 0 || SampleKey.Of(trailSamples[^1]) != SampleKey.Of(sample)) trailSamples.Add(sample);
+        else trailSamples[^1] = sample;
+        var limit = ActivityLimit;
+        var unpinned = 0;
+        var visible = display.Where(row => row.Pinned || unpinned++ < limit).ToArray();
+        var trails = BuildProcessTrails(visible, grouped, trailSamples);
+        for (var index = 0; index < visible.Length; index++) visible[index] = visible[index] with { Trail = trails[index] };
+        var threadCount = sample.Processes.Sum(process => process.ThreadCount ?? 0);
+        ProcessMomentText.Text = $"{visible.Length}/{sample.Processes.Count} processes" +
+            (threadCount > 0 ? $" · {threadCount} threads" : "") +
+            (_selectedMoment is not null ? $" · {sample.Timestamp.ToLocalTime():T}" : "");
         _updatingProcesses = true;
-        ProcessList.ItemsSource = visible;
-        ProcessList.SelectedItem = visible.FirstOrDefault(row => _processSelection.Contains(row.Usage, grouped));
-        _updatingProcesses = false;
+        _replacingActivityRows = true;
+        try
+        {
+            ProcessList.ItemsSource = visible;
+            ProcessList.SelectedItem = visible.FirstOrDefault(row => _processSelection.Contains(row.Usage, grouped));
+        }
+        finally
+        {
+            _updatingProcesses = false;
+            _replacingActivityRows = false;
+        }
         ShowProcessDetails();
     }
 
@@ -723,9 +916,13 @@ public partial class MainWindow : Window
         ShowProcessDetails();
     }
 
-    private void ToggleProcessPin()
+    private void OnProcessRowPinClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (ProcessList.SelectedItem is not ProcessRow row) return;
+        if (sender is Button { DataContext: ProcessRow row }) ToggleProcessPin(row);
+    }
+
+    private void ToggleProcessPin(ProcessRow row)
+    {
         _pins.Toggle(row.Usage, GroupProcessesBox.IsChecked == true);
         SavePreferences();
         UpdateProcessRetention();
@@ -740,38 +937,61 @@ public partial class MainWindow : Window
             process => pinned(process) || selected(process));
     }
 
-    private void ShowProcessDetails()
+    private void ShowProcessDetails() => RefreshActivityActions();
+
+    private static double?[][] BuildProcessTrails(ProcessRow[] rows, bool grouped, IReadOnlyList<MonitorSample> samples)
     {
-        if (ProcessList.SelectedItem is not ProcessRow row)
+        var trails = rows.Select(_ => new double?[samples.Count]).ToArray();
+        if (rows.Length == 0) return trails;
+
+        if (grouped)
         {
-            ProcessDetailsText.Text = "Select a process for details";
-            PinProcessButton.IsEnabled = false;
-            PinProcessButton.Content = "Pin";
-            return;
+            var indices = rows.Select((row, index) => (Key: ProcessRanking.GroupKey(row.Usage, ProcessIdentityPolicy.ExactPaths), index))
+                .ToDictionary(pair => pair.Key, pair => pair.index, StringComparer.Ordinal);
+            for (var time = 0; time < samples.Count; time++)
+            {
+                if (samples[time].IsGap) continue;
+                var incomplete = new HashSet<int>();
+                foreach (var process in samples[time].Processes)
+                {
+                    var key = ProcessRanking.GroupKey(process, ProcessIdentityPolicy.ExactPaths);
+                    if (!indices.TryGetValue(key, out var index)) continue;
+                    if (process.ObservedCpuPercent is { } cpu) trails[index][time] = (trails[index][time] ?? 0) + cpu;
+                    else incomplete.Add(index);
+                }
+                foreach (var index in incomplete) trails[index][time] = null;
+            }
         }
-        var p = row.Usage;
-        PinProcessButton.IsEnabled = true;
-        PinProcessButton.Content = row.Pinned ? "Unpin" : "Pin";
-        var identity = p.MemberCount > 1 ? $"{p.MemberCount} processes · PIDs {string.Join(", ", p.MemberIds)}" :
-            $"PID {p.ProcessId} · {p.ThreadCount?.ToString() ?? "—"} threads";
-        ProcessDetailsText.Text = $"{identity} · {(_selectedMoment is null ? "Live" : "Historical")}" +
-            (row.State is { } state && state != PinnedProcessState.Present ? $" · {state}" : "") +
-            (p.ImagePath.Length > 0 ? $" · {p.ImagePath}" : " · executable path unavailable");
+        else
+        {
+            var indices = rows.Select((row, index) => (row.Usage.Identity, index))
+                .ToDictionary(pair => pair.Identity, pair => pair.index);
+            for (var time = 0; time < samples.Count; time++)
+            {
+                if (samples[time].IsGap) continue;
+                foreach (var process in samples[time].Processes)
+                    if (indices.TryGetValue(process.Identity, out var index)) trails[index][time] = process.ObservedCpuPercent;
+            }
+        }
+        return trails;
     }
 
     private sealed record ProcessRow(ProcessUsage Usage, bool Pinned, PinnedProcessState? State)
     {
-        public override string ToString() =>
-            $"{(Pinned ? "★" : " ")} {Usage.Name,-27}  " +
-            (Usage.MemberCount > 1 ? $"{Usage.MemberCount,3} processes" : $"PID {Usage.ProcessId,-8}") +
-            $"  CPU {Percent(Usage.ObservedCpuPercent),6}  RAM {Size(Usage.WorkingSetBytes),9}  " +
-            $"I/O {Rate(Usage.IoBytesPerSecond),10}" +
-            (State is { } state && state != PinnedProcessState.Present ? $"  {state}" : "");
+        public IReadOnlyList<double?> Trail { get; init; } = [];
+        public string PinAction => Pinned ? $"Unpin {Usage.Name}" : $"Pin {Usage.Name}";
+        public string Cpu => Percent(Usage.ObservedCpuPercent);
+        public string Gpu => Percent(Usage.GpuPercent);
+        public string Memory => Size(Usage.WorkingSetBytes);
+        public string Io => Rate(Usage.IoBytesPerSecond);
+        public string Threads => Usage.ThreadCount?.ToString() ?? "—";
+        public string Subtitle => (Usage.MemberCount > 1 ? $"{Usage.MemberCount} processes" : $"PID {Usage.ProcessId}") +
+            (State is { } state && state != PinnedProcessState.Present ? $" · {state}" : "");
     }
 
-    private static string Percent(double? value) => value is null ? "—" : $"{value:0.#}%";
-    private static string Rate(double? value) => value is null ? "—" : $"{Size((ulong)Math.Max(0, value.Value))}/s";
-    private static string Size(ulong? bytes)
+    internal static string Percent(double? value) => value is null ? "—" : $"{value:0.#}%";
+    internal static string Rate(double? value) => value is null ? "—" : $"{Size((ulong)Math.Max(0, value.Value))}/s";
+    internal static string Size(ulong? bytes)
     {
         if (bytes is null) return "—";
         double value = bytes.Value;
@@ -782,10 +1002,10 @@ public partial class MainWindow : Window
 
     private sealed record HistoryRow(MonitorSample Sample)
     {
-        public override string ToString() =>
-            $"{Sample.Timestamp.ToLocalTime():HH:mm:ss}  CPU {Percent(Sample.TotalCpuPercent),6}  " +
-            $"RAM {Size(Sample.Resources.UsedMemoryBytes),10}  " +
-            $"Disk {Percent(Sample.Resources.DiskActivePercent),6}  " +
-            $"Network ↓ {Rate(Sample.Resources.ReceiveBytesPerSecond),10}";
+        public string Time => Sample.Timestamp.ToLocalTime().ToString("HH:mm:ss");
+        public string Cpu => Percent(Sample.TotalCpuPercent);
+        public string Memory => Size(Sample.Resources.UsedMemoryBytes);
+        public string Disk => Percent(Sample.Resources.DiskActivePercent);
+        public string Receive => Rate(Sample.Resources.ReceiveBytesPerSecond);
     }
 }

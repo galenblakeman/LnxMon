@@ -1,0 +1,51 @@
+<Window xmlns:local="clr-namespace:LnxMon" xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LnxMon.HelpWindow" Classes="monitorDialog" Title="LnxMon Guide" Width="620" Height="610" MinWidth="420" MinHeight="330"
+        Background="{DynamicResource MonitorPanel}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Grid Margin="20" RowDefinitions="Auto,*,Auto" RowSpacing="14">
+    <TextBlock x:Name="Heading" FontSize="23" FontWeight="SemiBold" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <ItemsControl x:Name="GuideTopics">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:CompileBindings="False">
+              <Border Background="{DynamicResource MonitorSurface}" Padding="12" Margin="0,0,0,8" CornerRadius="6">
+                <StackPanel Spacing="7">
+                  <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                  <Button Classes="monitorControl" Content="{local:MonitorButtonLabel Icon=Play, Text=Show me}" Click="OnShowTopic" AutomationProperties.Name="{Binding ActionName}" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl x:Name="ShortcutGroups">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:CompileBindings="False">
+              <StackPanel Margin="0,0,0,12">
+                <Border Background="{DynamicResource MonitorHeader}" Padding="8,5">
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                </Border>
+                <ItemsControl ItemsSource="{Binding Rows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:CompileBindings="False">
+                      <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="8,4">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                          <TextBlock Text="{Binding Action}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                          <Border Grid.Column="1" Background="{DynamicResource MonitorSurface}" CornerRadius="4" Padding="7,2">
+                            <TextBlock Text="{Binding Keys}" FontWeight="Medium" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+    <Button Classes="monitorControl" x:Name="CloseButton" Grid.Row="2" HorizontalAlignment="Right" AutomationProperties.Name="Close" Content="{local:MonitorButtonLabel Icon=Close, Text=Close}" IsCancel="True" />
+  </Grid>
+</Window>

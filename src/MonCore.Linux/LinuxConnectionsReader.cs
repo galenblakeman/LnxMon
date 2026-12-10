@@ -9,12 +9,14 @@ namespace MonCore.Linux;
 /// <summary>Reads procfs TCP/UDP tables and associates socket inodes with verified process lifetimes.</summary>
 internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPerSecond)
 {
+    private readonly LinuxTcpTraffic _tcpTraffic = new();
+    private (bool Enabled, long Epoch) _trafficSettings;
     private const int MaximumEndpoints = 16_384;
     private const int MaximumProcesses = 4_096;
     private const int MaximumDescriptors = 32_768;
     private static readonly TimeSpan MaximumDuration = TimeSpan.FromMilliseconds(250);
 
-    public NetworkConnectionsFrame Read(IReadOnlyDictionary<int, RawProcess> processes, int unavailableProcesses)
+    public NetworkConnectionsFrame Read(IReadOnlyDictionary<int, RawProcess> processes, int unavailableProcesses, LinuxMonitoringOptions monitoring)
     {
         var started = Stopwatch.GetTimestamp();
         var sockets = new List<SocketRecord>();
@@ -103,7 +105,7 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
 
         var ipv4 = tcp4 || udp4;
         var ipv6 = tcp6 || udp6;
-        return new NetworkConnectionsFrame(result, new(ipv4), new(ipv6))
+        var frame = new NetworkConnectionsFrame(result, new(ipv4), new(ipv6))
         {
             LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds,
             ObservedMonotonicTimestamp = Stopwatch.GetTimestamp(),
@@ -112,6 +114,20 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
             UnavailableSockets = unmatched,
             LimitReached = limited
         };
+        var trafficSettings = (monitoring.ProcessTraffic, monitoring.TrafficEpoch);
+        if (trafficSettings != _trafficSettings)
+        {
+            _tcpTraffic.Reset();
+            _trafficSettings = trafficSettings;
+        }
+        if (monitoring.ProcessTraffic && procRoot == "/proc")
+        {
+            var traffic = LinuxTcpDiagnostics.Read();
+            var snapshot = _tcpTraffic.Record(traffic, sockets, owners, Stopwatch.GetTimestamp(),
+                !tcp4 || !tcp6 || unavailableProcesses > 0 || limited);
+            (snapshot with { Epoch = monitoring.TrafficEpoch }).AttachTo(frame);
+        }
+        return frame;
     }
 
     private bool ReadTable(string name, TransportProtocol protocol, bool ipv6,
@@ -191,20 +207,7 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
                    CultureInfo.InvariantCulture, out inode);
     }
 
-    private long? ReadIdentity(int pid)
-    {
-        try
-        {
-            var stat = File.ReadAllText(Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "stat"));
-            var close = stat.LastIndexOf(')');
-            if (close < 0) return null;
-            var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return fields.Length > 19 && long.TryParse(fields[19], CultureInfo.InvariantCulture, out var ticks)
-                ? ticks * 1_000_000 / clockTicksPerSecond : null;
-        }
-        catch (IOException) { return null; }
-        catch (UnauthorizedAccessException) { return null; }
-    }
+    private long? ReadIdentity(int pid) => LinuxProcReader.ReadStartMicroseconds(procRoot, pid, clockTicksPerSecond);
 
     private string? ReadExecutable(int pid)
     {

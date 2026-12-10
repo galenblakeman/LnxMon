@@ -1,4 +1,5 @@
 using MonCore.Linux;
+using MonCore.Monitoring;
 using NUnit.Framework;
 
 namespace MonCore.Linux.Tests;
@@ -41,6 +42,38 @@ public sealed class LinuxServiceInventoryTests
             }));
             Assert.That(services.Services.Select(service => service.Unit), Is.EqualTo(new[] { "worker.service" }));
         });
+    }
+
+    [Test]
+    public void AttachesMainProcessOnlyToItsVerifiedUnitAndLifetime()
+    {
+        var proc = Directory.CreateTempSubdirectory();
+        try
+        {
+            var pid = proc.CreateSubdirectory("42").FullName;
+            var fields = Enumerable.Repeat("0", 22).ToArray();
+            fields[0] = "S";
+            fields[19] = "154";
+            File.WriteAllText(Path.Combine(pid, "stat"), $"42 (worker with spaces) {string.Join(" ", fields)}");
+            File.WriteAllText(Path.Combine(pid, "cgroup"), "0::/system.slice/worker.service/child\n");
+            var result = LinuxServiceInventory.ParseMainProcesses("""
+                Id=worker.service
+                MainPID=42
+                ControlGroup=/system.slice/worker.service
+
+                Id=unrelated.service
+                MainPID=42
+                ControlGroup=/system.slice/work
+
+                Id=dead.service
+                MainPID=43
+                ControlGroup=/system.slice/dead.service
+                """, proc.FullName, ticksPerSecond: 100);
+            Assert.That(result.Keys, Is.EqualTo(new[] { "worker.service" }));
+            Assert.That(result["worker.service"],
+                Is.EqualTo(new ProcessLifetimeIdentity(42, 1_540_000, ProcessLifetimeDomain.UnixMicroseconds)));
+        }
+        finally { proc.Delete(recursive: true); }
     }
 
     [TestCase("worker.service", true)]

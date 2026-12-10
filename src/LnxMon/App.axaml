@@ -1,7 +1,203 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:LnxMon"
              x:Class="LnxMon.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <FontFamily x:Key="MonitorFontFamily">Liberation Sans, Arial, DejaVu Sans</FontFamily>
+      <StreamGeometry x:Key="MonitorSettingsIcon">M 6,0 L 9,0 9.5,2.3 11,3.2 13.2,2.5 14.8,5.3 13,6.9 13,8.6 14.8,10.2 13.2,13 11,12.3 9.5,13.2 9,15.5 6,15.5 5.5,13.2 4,12.3 1.8,13 0.2,10.2 2,8.6 2,6.9 0.2,5.3 1.8,2.5 4,3.2 5.5,2.3 Z M 7.5,4.8 A 2.9,2.9 0 1 0 7.5,10.6 A 2.9,2.9 0 1 0 7.5,4.8 Z</StreamGeometry>
+      <StreamGeometry x:Key="MonitorAppearanceIcon">M 8,0 A 8,8 0 1 0 8,16 A 8,8 0 1 0 8,0 Z M 8,2 A 6,6 0 0 0 8,14 Z</StreamGeometry>
+      <StreamGeometry x:Key="MonitorDevicesIcon">M 0,2 L 16,2 16,13 0,13 Z M 1.5,3.5 L 1.5,11.5 14.5,11.5 14.5,3.5 Z M 10,8 L 13,8 13,9.5 10,9.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="MonitorHistoryIcon">M 8,0 A 8,8 0 1 0 8,16 A 8,8 0 1 0 8,0 Z M 8,1.5 A 6.5,6.5 0 1 0 8,14.5 A 6.5,6.5 0 1 0 8,1.5 Z M 7.25,3 L 8.75,3 8.75,7.5 11.5,9 10.75,10.3 7.25,8.4 Z</StreamGeometry>
+      <StreamGeometry x:Key="MonitorSensorsIcon">M 0,8 L 3,8 5,3 6.5,3 9,12 11,6 12.2,6 13.2,8 16,8 16,9.5 12.2,9.5 11.6,8.5 9.7,14 8.4,14 5.7,5.7 4,9.5 0,9.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="MonitorCaptureIcon">M 1,3 L 5,3 6,1 10,1 11,3 15,3 15,14 1,14 Z M 8,5 A 3.5,3.5 0 1 0 8,12 A 3.5,3.5 0 1 0 8,5 Z</StreamGeometry>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="MonitorDanger" Color="#AD342F" />
+          <SolidColorBrush x:Key="MonitorCpu" Color="#356D1D" />
+          <SolidColorBrush x:Key="MonitorMemory" Color="#145DA8" />
+          <SolidColorBrush x:Key="MonitorDisk" Color="#9B3F14" />
+          <SolidColorBrush x:Key="MonitorSecondDisk" Color="#946008" />
+          <SolidColorBrush x:Key="MonitorNetwork" Color="#783BA7" />
+          <SolidColorBrush x:Key="MonitorGpu" Color="#006D73" />
+          <SolidColorBrush x:Key="MonitorDivider" Color="#C4CFDA" />
+          <SolidColorBrush x:Key="MonitorPanel" Color="#EAF0F5" />
+          <SolidColorBrush x:Key="MonitorSurface" Color="#F7F9FB" />
+          <SolidColorBrush x:Key="MonitorChrome" Color="#F7F9FB" />
+          <SolidColorBrush x:Key="MonitorHeader" Color="#EAF0F5" />
+          <SolidColorBrush x:Key="MonitorPlot" Color="#F7F9FB" />
+          <SolidColorBrush x:Key="MonitorSearch" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="MonitorSelected" Color="#1469B5" />
+          <SolidColorBrush x:Key="MonitorSelectedText" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="MonitorText" Color="#24374A" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="MonitorDanger" Color="#FFAAA2" />
+          <SolidColorBrush x:Key="MonitorCpu" Color="#91E653" />
+          <SolidColorBrush x:Key="MonitorMemory" Color="#72ADFF" />
+          <SolidColorBrush x:Key="MonitorDisk" Color="#FF9A5B" />
+          <SolidColorBrush x:Key="MonitorSecondDisk" Color="#FFD568" />
+          <SolidColorBrush x:Key="MonitorNetwork" Color="#D4A4F0" />
+          <SolidColorBrush x:Key="MonitorGpu" Color="#59E4DA" />
+          <SolidColorBrush x:Key="MonitorDivider" Color="#435365" />
+          <SolidColorBrush x:Key="MonitorPanel" Color="#101923" />
+          <SolidColorBrush x:Key="MonitorSurface" Color="#182532" />
+          <SolidColorBrush x:Key="MonitorChrome" Color="#182532" />
+          <SolidColorBrush x:Key="MonitorHeader" Color="#101923" />
+          <SolidColorBrush x:Key="MonitorPlot" Color="#182532" />
+          <SolidColorBrush x:Key="MonitorSearch" Color="#101923" />
+          <SolidColorBrush x:Key="MonitorSelected" Color="#145B8A" />
+          <SolidColorBrush x:Key="MonitorSelectedText" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="MonitorText" Color="#D3DFEA" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="{StaticResource MonitorFontFamily}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorText}" />
+    </Style>
+    <Style Selector="Window.monitorDialog">
+      <Setter Property="WindowDecorations" Value="BorderOnly" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel>
+            <Border Name="PART_TransparencyFallback" IsHitTestVisible="False" />
+            <Border Background="{TemplateBinding Background}" IsHitTestVisible="False" />
+            <VisualLayerManager Name="PART_VisualLayerManager">
+              <Grid RowDefinitions="Auto,*">
+                <local:DialogTitleBar />
+                <ContentPresenter Grid.Row="1" Name="PART_ContentPresenter"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  Margin="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </Grid>
+            </VisualLayerManager>
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ComboBox, TextBox">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="7,3" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBox[AcceptsReturn=True]">
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="{DynamicResource MonitorSurface}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorSelected}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorSelectedText}" />
+    </Style>
+
+    <Style Selector=":is(Button).monitorControl">
+      <Setter Property="Background" Value="{DynamicResource MonitorSurface}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorDivider}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorText}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorText}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorPanel}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorText}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl.monitorPrimary">
+      <Setter Property="Background" Value="{DynamicResource MonitorSelected}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorSelectedText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorSelected}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl.monitorPrimary:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(Button).monitorControl.monitorPrimary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorSelected}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorSelectedText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorText}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl.monitorDanger">
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorDanger}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorDanger}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl.monitorDanger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorDanger}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorDanger}" />
+    </Style>
+    <Style Selector=":is(Button).monitorControl:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorDivider}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorText}" />
+      <Setter Property="Opacity" Value="0.50" />
+    </Style>
+    <Style Selector="TextBlock.gaugePeak">
+      <Setter Property="Grid.Column" Value="1" />
+    </Style>
+    <Style Selector=":is(Button).toolbarButton">
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="7,3" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.iconControl">
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleButton.chartRange">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="7,3" />
+      <Setter Property="MinWidth" Value="34" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleButton.monitorControl:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource MonitorSelected}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorSelected}" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorSelectedText}" />
+    </Style>
+    <Style Selector="Button.rowPin">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Opacity" Value="0.60" />
+    </Style>
+    <Style Selector="Button.rowPin.pinned, Button.rowPin:pointerover">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Button.rowPin.pinned Path">
+      <Setter Property="Fill" Value="{Binding Stroke, RelativeSource={RelativeSource Self}}" />
+    </Style>
+    <Style Selector="Button.rowPin.pinned /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorDivider}" />
+    </Style>
+    <Style Selector=":is(Button):focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource MonitorText}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
   </Application.Styles>
 </Application>

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LnxMon
+Comment=Monitor Linux system resources
+Exec=/usr/bin/lnxmon
+Icon=io.github.galenblakeman.LnxMon
+Terminal=false
+Categories=System;Monitor;

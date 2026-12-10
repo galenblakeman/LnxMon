@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Avalonia;
-using Avalonia.Styling;
+using Avalonia.Controls;
 using MonCore.Linux;
 using MonCore.Monitoring;
 
@@ -8,26 +8,130 @@ namespace LnxMon;
 
 public partial class MainWindow
 {
-    private static readonly ThemeVariant[] Themes = [ThemeVariant.Default, ThemeVariant.Light, ThemeVariant.Dark];
+    private LinuxMonitoringOptions _monitoring = new();
+    private MonitorAppearance _appearance = new();
+    private PreferencesWindow? _preferencesWindow;
     private readonly string _preferencesPath = LinuxUsageArchiveStore.StatePath(Path.Combine("preferences", "settings.json"));
     private Task _preferencesWrite = Task.CompletedTask;
     private string? _bootId;
     private bool _preferencesLoaded;
+    private bool _applyingPreferences;
+    private StartupView _startupView;
 
     private void InitializePreferences()
     {
-        ThemeBox.ItemsSource = new[] { "System theme", "Light", "Dark" };
-        ThemeBox.SelectedIndex = 0;
-        ThemeBox.SelectionChanged += (_, _) =>
-        {
-            if (Application.Current is { } application && ThemeBox.SelectedIndex >= 0)
-                application.RequestedThemeVariant = Themes[ThemeBox.SelectedIndex];
-            SavePreferences();
-        };
-        SortBox.SelectionChanged += (_, _) => SavePreferences();
+        ActualThemeVariantChanged += (_, _) => ApplyPalette();
+        ApplyAppearance(_appearance);
         GroupProcessesBox.IsCheckedChanged += (_, _) => SavePreferences();
-        CompactBox.IsCheckedChanged += (_, _) => SavePreferences();
         HistoryModeBox.SelectionChanged += (_, _) => SavePreferences();
+        LiveModeBox.SelectionChanged += (_, _) => SavePreferences();
+    }
+
+    private async Task OpenPreferencesAsync(bool capture = false, PreferenceSection section = PreferenceSection.General)
+    {
+        if (!_preferencesLoaded) return;
+        if (_preferencesWindow is { } existing)
+        {
+            existing.ShowSection(capture ? PreferenceSection.AutomaticCaptures : section);
+            existing.Activate();
+            return;
+        }
+
+        var desktop = new DesktopPreferences(_devices, _startupView, Topmost,
+            _liveRangeIndex, LiveChart.Mode, HistoryModeBox.SelectedIndex, _monitoring, _historyPreferences);
+        var window = new PreferencesWindow(_appearance, _captureOptions, desktop, OperatingSystem.IsLinux(), _captureStatus, _captureReport);
+        _preferencesWindow = window;
+        InitializeUpdatePreferences(window);
+        window.ClearTrendsRequested = () => ConfirmClearTrendsAsync(window);
+        window.ShowSection(capture ? PreferenceSection.AutomaticCaptures : section);
+        window.DeviceDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestDeviceDiscovery();
+        window.FanDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestFanDiscovery();
+        if (_session?.LatestFull is { } latest) UpdatePreferenceReadings(latest);
+        PreferenceSelection? selection;
+        try
+        {
+            selection = await window.ShowDialog<PreferenceSelection?>(_historyWindow ?? this);
+        }
+        finally
+        {
+            _preferencesWindow = null;
+        }
+        if (selection is null || _stopping.IsCancellationRequested) return;
+        if (selection.OpenLatest)
+        {
+            ShowHistoryWindow();
+            await OpenLatestCaptureAsync();
+            return;
+        }
+
+        var previousHistory = _historyPreferences;
+        _applyingPreferences = true;
+        try
+        {
+            ApplyAppearance(selection.Appearance);
+            ApplyCaptureOptions(selection.Rules, selection.CaptureReport);
+            ApplyDesktopPreferences(selection.Desktop);
+            if (PackageManager is null && UpdateRepository is not null)
+                _automaticUpdateChecks = window.AutomaticUpdatesEnabled;
+        }
+        finally
+        {
+            _applyingPreferences = false;
+        }
+
+        SavePreferences();
+        _ = CheckUpdatesIfDueAsync();
+        await Task.WhenAll(_preferencesWrite, ApplyHistoryStorageChangesAsync(previousHistory));
+    }
+
+    private void UpdatePreferenceReadings(MonitorSample sample)
+    {
+        if (_preferencesWindow is not { } window) return;
+        window.UpdateReadings(sample, LiveMeterReadings(sample), CurrentTraffic(_session?.Connections.Latest?.Connections));
+    }
+
+    private void ApplyDesktopPreferences(DesktopPreferences desktop)
+    {
+        Volatile.Write(ref _devices, desktop.Devices);
+        if (desktop.History is { } history)
+        {
+            _historyPreferences = history.Normalize();
+            ApplyHistoryRetention();
+        }
+        if (desktop.Monitoring is { } monitoring)
+        {
+            var epoch = _monitoring.TrafficEpoch + (monitoring.ProcessTraffic == _monitoring.ProcessTraffic ? 0 : 1);
+            Volatile.Write(ref _monitoring, monitoring with { TrafficEpoch = epoch });
+            ShowConnections();
+        }
+        _startupView = Enum.IsDefined(desktop.Startup) ? desktop.Startup : StartupView.RememberLast;
+        Topmost = desktop.AlwaysOnTop;
+        SetChartRange(Math.Clamp(desktop.LiveRange, 0, ChartRangeMinutes.Length - 1));
+        SetLiveChartChoices(LiveModeBox, desktop.Devices, desktop.LiveMetric);
+        HistoryModeBox.SelectedIndex = Math.Clamp(desktop.HistoryMetric, 0, HistoryModeBox.ItemCount - 1);
+    }
+
+    private void ApplyAppearance(MonitorAppearance appearance)
+    {
+        var previousTemperature = _appearance.Temperature;
+        _appearance = appearance.Normalize();
+        LiveChart.TemperatureUnit = HistoryChart.TemperatureUnit = _appearance.Temperature;
+        if (previousTemperature != _appearance.Temperature) UpdateTrendMetricLabels();
+        if (Application.Current is { } application)
+            application.RequestedThemeVariant = _appearance.Variant;
+        ApplyPalette();
+        ApplyMeterAppearance();
+        if (_session?.LatestFull is { } sample) ShowDashboardSample(sample);
+    }
+
+    private void ApplyPalette()
+    {
+        if (Application.Current is { } application)
+            _appearance.ApplySurfaces(application.Resources, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+        _appearance.ApplyPalette(this);
+        if (_historyWindow is { } history) _appearance.ApplyPalette(history);
+        LiveChart.InvalidateVisual();
+        HistoryChart.InvalidateVisual();
     }
 
     private async Task LoadPreferencesAsync()
@@ -47,24 +151,65 @@ public partial class MainWindow
             if (token.IsCancellationRequested) return;
             if (preferences is { Version: 1 })
             {
-                Volatile.Write(ref _primaryDiskId, preferences.PrimaryDisk);
-                Volatile.Write(ref _secondaryDiskId, preferences.SecondaryDisk);
-                Volatile.Write(ref _networkInterfaceId, preferences.NetworkInterface);
-                SortBox.SelectedIndex = Math.Clamp(preferences.ProcessSort, 0, SortBox.ItemCount - 1);
+                _automaticUpdateChecks = preferences.AutomaticUpdateChecks;
+                _lastUpdateCheckUtc = preferences.LastUpdateCheckUtc;
+                _overviewResources = preferences.PlotResources & ChartResource.All;
+                foreach (var (mode, resources) in preferences.FocusPlotResources ?? [])
+                {
+                    var focused = ResourceHistoryChart.FocusResource(mode);
+                    if (focused != ChartResource.None) _focusResources[mode] = (resources & ChartResource.All) | focused;
+                }
+                ApplyDesktopPreferences(new DesktopPreferences(
+                    new MonitoredDevices(preferences.PrimaryDisk, preferences.SecondaryDisk, preferences.NetworkInterface,
+                        preferences.GpuId, preferences.GpuName),
+                    preferences.Startup, preferences.AlwaysOnTop, SavedRangeIndex(preferences),
+                    SavedMode(preferences.LiveChart), preferences.Chart,
+                    new LinuxMonitoringOptions(preferences.HardwareSensors, preferences.CpuFan, preferences.GpuFan, preferences.ProcessTraffic),
+                    new HistoryPreferences(preferences.HistoryRetentionMinutes, preferences.KeepHistory, preferences.KeepTrends)));
+                UpdateChartOptions();
+                _processSort = Math.Clamp(preferences.ProcessSort, 0, ProcessSorts.Length - 1);
+                _sortAscending[ProcessSortBox] = _processSort == 3 && (preferences.ProcessAscending ?? true);
+                var activityLimitIndex = Array.IndexOf(ActivityLimits, preferences.ActivityTop ?? 50);
+                if (activityLimitIndex >= 0) ActivityLimitBox.SelectedIndex = activityLimitIndex;
+                ShowActivityToolbar();
                 GroupProcessesBox.IsChecked = preferences.GroupProcesses;
-                CompactBox.IsChecked = preferences.Compact;
-                ThemeBox.SelectedIndex = Math.Clamp(preferences.Theme, 0, Themes.Length - 1);
-                HistoryModeBox.SelectedIndex = Math.Clamp(preferences.Chart, 0, HistoryModeBox.ItemCount - 1);
+                SetMeterDetailsHeight(preferences.MetersExpanded ? MeterDetailsStrip.ExpandedHeight : 0, false);
+                CompactMenu.IsChecked = _startupView switch
+                {
+                    StartupView.Full => false,
+                    StartupView.Compact => true,
+                    _ => preferences.Compact
+                };
+                _chartCollapsed = preferences.ChartCollapsed;
+                _activityCollapsed = preferences.ActivityCollapsed;
+                _activityActionsCollapsed = preferences.ActivityActionsCollapsed;
+                UpdateActivityActionLayout();
+                ApplyDashboardPanels();
+                var library = preferences.CustomPalettes;
+                var customId = preferences.CustomPaletteId;
+                if (library is null && preferences.CustomPalette is { Length: 5 } legacy)
+                {
+                    var defaults = AppearanceCatalog.Presets[0]!.Dark;
+                    if (PaletteColors.From([.. legacy, defaults.SecondDisk, defaults.Temperature]) is { } colors)
+                    {
+                        customId = Guid.Parse("a49c21a0-8042-4c21-a90a-18553a210b87");
+                        library = [new NamedChartPalette(customId.Value, "Custom", colors)];
+                    }
+                }
+                ApplyAppearance(new MonitorAppearance(preferences.Theme, preferences.Palette, preferences.Gauge,
+                    preferences.Peak, library, customId, preferences.Temperature));
+                ApplyCaptureOptions(preferences.AutomaticCaptures, preferences.CaptureReport);
                 var pins = preferences.Pins ?? [];
                 _pins.Restore(pins.Where(pin => pin is not null && (pin.Grouped || preferences.BootId == _bootId)));
                 UpdateProcessRetention();
+                _pinnedUnits.UnionWith((preferences.PinnedUnits ?? []).Where(key => !string.IsNullOrEmpty(key)));
             }
             else if (preferences is not null) throw new InvalidDataException("Unsupported settings version.");
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
-            PreferencesStatusText.Text = $"Could not load settings: {ex.Message}";
+            StatusText.Text = $"Could not load settings: {ex.Message}";
         }
         finally
         {
@@ -72,12 +217,31 @@ public partial class MainWindow
         }
     }
 
+    private static int SavedRangeIndex(Preferences preferences)
+    {
+        if (preferences.LiveRangeMinutes == 0) return preferences.LiveRange == 0 ? 0 : 1;
+        return Math.Max(0, Array.IndexOf(ChartRangeMinutes, preferences.LiveRangeMinutes));
+    }
+
+    private static HistoryChartMode SavedMode(int value) => (HistoryChartMode)value switch
+    {
+        HistoryChartMode.Cpu => HistoryChartMode.FocusCpu,
+        HistoryChartMode.Memory => HistoryChartMode.FocusMemory,
+        HistoryChartMode.DiskActivity or HistoryChartMode.DiskThroughput or HistoryChartMode.DiskLatency => HistoryChartMode.FocusDisk,
+        HistoryChartMode.Network => HistoryChartMode.FocusNetwork,
+        _ => (HistoryChartMode)value
+    };
+
     private void SavePreferences()
     {
-        if (!_preferencesLoaded || _stopping.IsCancellationRequested) return;
-        var preferences = new Preferences(1, _primaryDiskId, _secondaryDiskId, _networkInterfaceId, _bootId,
-            _pins.Snapshot(), SortBox.SelectedIndex, GroupProcessesBox.IsChecked == true, CompactBox.IsChecked == true,
-            ThemeBox.SelectedIndex, HistoryModeBox.SelectedIndex);
+        if (!_preferencesLoaded || _applyingPreferences || _stopping.IsCancellationRequested) return;
+        var preferences = new Preferences(1, _devices.PrimaryDisk, _devices.SecondaryDisk, _devices.NetworkInterface, _bootId,
+            _pins.Snapshot(), _processSort, GroupProcessesBox.IsChecked == true, CompactMenu.IsChecked,
+            _appearance.Theme, HistoryModeBox.SelectedIndex, (int)LiveChart.Mode, _liveRangeIndex,
+            _appearance.Palette, _appearance.Gauge, _appearance.Peak, _captureOptions, null, _startupView, Topmost, ChartRangeMinutes[_liveRangeIndex], _overviewResources, _pinnedUnits.ToArray(), _chartCollapsed, _activityCollapsed, _appearance.Library, _appearance.CustomId, _activityActionsCollapsed, ActivityLimit, SortAscending(ProcessSortBox), MeterDetails.DetailsHeight >= MeterDetailsStrip.ExpandedHeight, new Dictionary<HistoryChartMode, ChartResource>(_focusResources),
+            _monitoring.HardwareSensors, _monitoring.CpuFan, _monitoring.GpuFan, _monitoring.ProcessTraffic, _historyPreferences.RetentionMinutes,
+            _historyPreferences.KeepAcrossRestarts, _historyPreferences.KeepTrends, _devices.GpuId, _devices.GpuName, _appearance.Temperature, _captureReport,
+            _automaticUpdateChecks, _lastUpdateCheckUtc);
         _preferencesWrite = WritePreferencesAsync(_preferencesWrite, preferences);
     }
 
@@ -103,15 +267,24 @@ public partial class MainWindow
                     File.Delete(temporary);
                 }
             });
-            PreferencesStatusText.Text = "Settings saved.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            PreferencesStatusText.Text = $"Could not save settings: {ex.Message}";
+            StatusText.Text = $"Could not save settings: {ex.Message}";
         }
     }
 
     private sealed record Preferences(int Version, string? PrimaryDisk, string? SecondaryDisk,
         string? NetworkInterface, string? BootId, SavedProcessPin[]? Pins, int ProcessSort, bool GroupProcesses,
-        bool Compact, int Theme, int Chart);
+        bool Compact, int Theme, int Chart, int LiveChart = 0, int LiveRange = 0,
+        int Palette = 0, GaugePresentation Gauge = GaugePresentation.Bowl, int Peak = 2,
+        AutomaticCaptureOption[]? AutomaticCaptures = null, string[]? CustomPalette = null,
+        StartupView Startup = StartupView.RememberLast, bool AlwaysOnTop = false,
+        int LiveRangeMinutes = 0, ChartResource PlotResources = ChartResource.All, string[]? PinnedUnits = null, bool ChartCollapsed = false, bool ActivityCollapsed = false,
+        NamedChartPalette[]? CustomPalettes = null, Guid? CustomPaletteId = null, bool ActivityActionsCollapsed = false, int? ActivityTop = null, bool? ProcessAscending = null, bool MetersExpanded = false,
+        Dictionary<HistoryChartMode, ChartResource>? FocusPlotResources = null,
+        bool HardwareSensors = true, string? CpuFan = null, string? GpuFan = null, bool ProcessTraffic = true,
+        int HistoryRetentionMinutes = 30, bool KeepHistory = true, bool KeepTrends = true, string? GpuId = null, string? GpuName = null,
+        TemperatureUnit Temperature = TemperatureUnit.Celsius, CaptureReportOptions? CaptureReport = null,
+        bool AutomaticUpdateChecks = false, DateTimeOffset? LastUpdateCheckUtc = null);
 }

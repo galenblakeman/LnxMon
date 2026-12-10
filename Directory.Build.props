@@ -1,5 +1,25 @@
 <Project>
+  <!-- Product metadata shared by every project. Bump Version for each release. -->
   <PropertyGroup>
+    <Version>5.0.0</Version>
+    <Product>LnxMon</Product>
+    <Authors>Galen Blakeman</Authors>
+    <Company>Galen Blakeman</Company>
+    <Copyright>Copyright © 2026 Galen Blakeman</Copyright>
+    <RepositoryUrl>https://github.com/galenblakeman/LnxMon</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(LnxMonReleaseBuild)' == 'true'">
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/packages.release.lock.json</NuGetLockFilePath>
   </PropertyGroup>
 </Project>

@@ -1,0 +1,42 @@
+<Window xmlns:local="clr-namespace:LnxMon" xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LnxMon.HardwareInfoWindow" Classes="monitorDialog" Title="Hardware Info"
+        Width="640" Height="640" MinWidth="420" MinHeight="360"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource MonitorPanel}">
+  <Grid Margin="20,16" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+    <TextBlock Text="Hardware" FontSize="22" FontWeight="SemiBold" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="Sections">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:CompileBindings="False">
+            <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
+              <Expander IsExpanded="{Binding Expanded, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" AutomationProperties.Name="{Binding Title}"
+                        Background="{DynamicResource MonitorSurface}">
+                <Expander.Header>
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                    <TextBlock Grid.Column="1" Text="{Binding Summary}" TextTrimming="CharacterEllipsis"
+                               TextAlignment="Right" Opacity="0.75" FontSize="12" ToolTip.Tip="{Binding Summary}" />
+                  </Grid>
+                </Expander.Header>
+                <SelectableTextBlock Text="{Binding Details}" TextWrapping="Wrap" Margin="8,4"
+                                     AutomationProperties.Name="{Binding Title}" />
+              </Expander>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+    <TextBlock x:Name="SnapshotStatus" Grid.Row="2" TextWrapping="Wrap" Opacity="0.8"
+               AutomationProperties.LiveSetting="Polite" />
+    <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Classes="monitorControl" x:Name="RefreshButton" AutomationProperties.Name="Refresh" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh}" />
+        <Button Classes="monitorControl" x:Name="CopyButton" AutomationProperties.Name="Copy details" Content="{local:MonitorButtonLabel Icon=Copy, Text=Copy details}" />
+      </StackPanel>
+      <Button Classes="monitorControl" x:Name="CloseButton" Grid.Column="2" AutomationProperties.Name="Close" Content="{local:MonitorButtonLabel Icon=Close, Text=Close}" IsDefault="True" IsCancel="True" />
+    </Grid>
+  </Grid>
+</Window>

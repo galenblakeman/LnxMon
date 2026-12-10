@@ -1,0 +1,385 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:LnxMon"
+        x:Class="LnxMon.PreferencesWindow" Classes="monitorDialog"
+        Title="LnxMon Preferences" Width="800" Height="720" MinWidth="640" MinHeight="445"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource MonitorPanel}">
+  <Window.Styles>
+    <Style Selector="TextBlock.preferenceTitle">
+      <Setter Property="FontSize" Value="20" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.preferenceHeading">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource MonitorCpu}" />
+    </Style>
+    <Style Selector="ListBox#Sections ListBoxItem">
+      <Setter Property="Padding" Value="10,9" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="TabControl TabItem">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Padding" Value="8,7" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto">
+    <Grid ColumnDefinitions="216,*">
+      <Border Background="{DynamicResource MonitorHeader}" BorderBrush="{DynamicResource MonitorDivider}"
+              BorderThickness="0,0,1,0" Padding="8,12">
+        <ListBox x:Name="Sections" SelectedIndex="0" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Preference sections">
+          <ListBoxItem AutomationProperties.Name="General">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Data="{StaticResource MonitorSettingsIcon}" Width="14" Height="14" />
+              <TextBlock Text="General" VerticalAlignment="Center" />
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Appearance">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Data="{StaticResource MonitorAppearanceIcon}" Width="14" Height="14" />
+              <TextBlock Text="Appearance" VerticalAlignment="Center" />
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Monitored devices">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Data="{StaticResource MonitorDevicesIcon}" Width="14" Height="14" />
+              <TextBlock Text="Monitored devices" VerticalAlignment="Center" />
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="History">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Data="{StaticResource MonitorHistoryIcon}" Width="14" Height="14" />
+              <TextBlock Text="History" VerticalAlignment="Center" />
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Hardware sensors">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <PathIcon Data="{StaticResource MonitorSensorsIcon}" Width="14" Height="14" />
+                <TextBlock Text="Hardware sensors" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock Grid.Column="1" x:Name="SensorNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
+            </Grid>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Process Traffic">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <ContentControl Content="{local:MonitorButtonLabel Icon=Network, Text=Process Traffic}" />
+              <TextBlock Grid.Column="1" x:Name="TrafficNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
+            </Grid>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Automatic Captures">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <PathIcon Data="{StaticResource MonitorCaptureIcon}" Width="14" Height="14" />
+              <TextBlock Text="Automatic Captures" VerticalAlignment="Center" />
+            </StackPanel>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Updates"
+                       Content="{local:MonitorButtonLabel Icon=Refresh, Text=Updates}" />
+        </ListBox>
+      </Border>
+      <ScrollViewer x:Name="GeneralPage" Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="General" Classes="preferenceTitle" />
+          <TextBlock Text="Startup and window" Classes="preferenceHeading" />
+          <StackPanel Spacing="6">
+            <CheckBox x:Name="OpenAtLogin" Content="Open LnxMon at login"
+                      AutomationProperties.Name="Open LnxMon at login" IsEnabled="False" />
+            <TextBlock Text="Start LnxMon when you sign in to your desktop. Changes apply immediately."
+                       TextWrapping="Wrap" Opacity="0.8" />
+            <TextBlock x:Name="LoginStatus" IsVisible="False" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="Startup view" VerticalAlignment="Center" />
+            <ComboBox x:Name="StartupViewChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Startup view" />
+          </Grid>
+          <CheckBox x:Name="AlwaysOnTopChoice" Content="Always on top" />
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="AppearancePage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="16">
+          <TextBlock Text="Appearance" Classes="preferenceTitle" />
+          <TabControl x:Name="AppearanceTabs" AutomationProperties.Name="Appearance options">
+            <TabItem Header="Theme and charts">
+              <StackPanel Margin="0,10,0,0" Spacing="10">
+                <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+                  <TextBlock Text="Theme" VerticalAlignment="Center" />
+                  <ComboBox x:Name="ThemeChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Theme" />
+                  <TextBlock Grid.Row="1" Text="Chart palette" VerticalAlignment="Center" />
+                  <ComboBox x:Name="PaletteChoice" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Chart palette" />
+                  <TextBlock Grid.Row="2" Text="Temperature units" VerticalAlignment="Center" />
+                  <ComboBox x:Name="TemperatureUnitChoice" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="Temperature units" />
+                </Grid>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Gauges">
+              <StackPanel Margin="0,12,0,0" Spacing="12">
+                <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="12" ColumnSpacing="12">
+                  <TextBlock Text="Resource gauges" VerticalAlignment="Center" />
+                  <ComboBox x:Name="GaugeChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Resource gauge style" />
+                  <TextBlock Grid.Row="1" Text="Gauge peak window" VerticalAlignment="Center" />
+                  <ComboBox x:Name="PeakChoice" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Gauge peak window" />
+                </Grid>
+                <Border Background="{DynamicResource MonitorSurface}" BorderBrush="{DynamicResource MonitorDivider}"
+                        BorderThickness="1" CornerRadius="6" Padding="12" IsHitTestVisible="False">
+                  <UniformGrid x:Name="PreviewGauges" Columns="3" Rows="2" />
+                </Border>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Custom palettes">
+              <StackPanel Margin="0,10,0,0" Spacing="8">
+                <WrapPanel>
+                  <Button Classes="monitorControl" x:Name="NewPaletteButton" AutomationProperties.Name="New palette…" Content="{local:MonitorButtonLabel Icon=Add, Text=New palette…}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl" x:Name="ImportPalettesButton" AutomationProperties.Name="Import palettes…" Content="{local:MonitorButtonLabel Icon=Open, Text=Import palettes…}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl" x:Name="ExportPalettesButton" AutomationProperties.Name="Export all…" Content="{local:MonitorButtonLabel Icon=Export, Text=Export all…}" Margin="0,0,6,3" />
+                </WrapPanel>
+                <TextBlock x:Name="EmptyPaletteLibrary" Text="No custom palettes. Create or import a palette to get started."
+                           TextWrapping="Wrap" Opacity="0.8" Margin="0,4" />
+                <ListBox x:Name="CustomPaletteList" MinHeight="36" MaxHeight="180" AutomationProperties.Name="Custom palette library" />
+                <WrapPanel>
+                  <Button Classes="monitorControl" x:Name="UsePaletteButton" AutomationProperties.Name="Use" Content="{local:MonitorButtonLabel Icon=Check, Text=Use}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl" x:Name="EditPaletteButton" AutomationProperties.Name="Edit…" Content="{local:MonitorButtonLabel Icon=Edit, Text=Edit…}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl" x:Name="DuplicatePaletteButton" AutomationProperties.Name="Duplicate…" Content="{local:MonitorButtonLabel Icon=Copy, Text=Duplicate…}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl" x:Name="ExportPaletteButton" AutomationProperties.Name="Export selected…" Content="{local:MonitorButtonLabel Icon=Export, Text=Export selected…}" Margin="0,0,6,3" />
+                  <Button Classes="monitorControl monitorDanger" x:Name="DeletePaletteButton" AutomationProperties.Name="Delete" Content="{local:MonitorButtonLabel Icon=Delete, Text=Delete}" Margin="0,0,6,3" />
+                </WrapPanel>
+                <TextBlock x:Name="PaletteStatus" TextWrapping="Wrap" />
+              </StackPanel>
+            </TabItem>
+          </TabControl>
+          <Border x:Name="ChartPreviewCard" SizeChanged="OnChartPreviewSizeChanged" Background="{DynamicResource MonitorSurface}"
+                  BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="1" CornerRadius="6" Padding="12">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Chart preview" Classes="preferenceHeading" />
+              <local:ResourceHistoryChart x:Name="PreviewChart" Height="172" AutomationProperties.Name="Chart palette preview" />
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="DevicesPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="12">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Monitored devices" Classes="preferenceTitle" VerticalAlignment="Center" />
+            <Button Classes="monitorControl" x:Name="RefreshDevicesButton" Grid.Column="1" AutomationProperties.Name="Refresh devices" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh devices}" />
+          </Grid>
+          <TextBlock Text="Disk monitoring" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Primary disk" />
+              <ComboBox x:Name="PrimaryDiskBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Primary disk" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock Text="Second disk" />
+              <ComboBox x:Name="SecondaryDiskBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Second disk" />
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="Select up to two whole disks. Choose None for the second disk to monitor only the primary disk."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock x:Name="DiskReadings" TextWrapping="Wrap" />
+          <TextBlock Text="Graphics processor" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="GPU" VerticalAlignment="Center" />
+            <ComboBox x:Name="GpuChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Graphics processor" />
+          </Grid>
+          <TextBlock x:Name="GpuReadings" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Text="Network" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="Network interface" VerticalAlignment="Center" />
+            <ComboBox x:Name="NetworkInterfaceBox" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Network interface" />
+          </Grid>
+          <TextBlock x:Name="NetworkReadings" TextWrapping="Wrap" />
+          <TextBlock Text="Disconnected selections stay saved and resume when the device returns."
+                     TextWrapping="Wrap" Opacity="0.8" />
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="HistoryPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="History" Classes="preferenceTitle" />
+          <TextBlock Text="Recent history" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="Historical retention" VerticalAlignment="Center" />
+            <ComboBox x:Name="RetentionChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Historical retention" />
+          </Grid>
+          <TextBlock Text="Retention is independent of the displayed chart range. Memory limits may shorten available history."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <CheckBox x:Name="KeepHistoryChoice" Content="Keep history across restarts" />
+          <TextBlock Text="Recent history can be restored during the same Linux boot. Turning this off and saving removes the restart checkpoint."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock Text="Longer trends" Classes="preferenceHeading" />
+          <WrapPanel ItemSpacing="12" LineSpacing="8">
+            <CheckBox x:Name="KeepTrendsChoice" Content="Keep 7-day resource trends" />
+            <Button x:Name="ClearTrendsButton" Classes="monitorControl" AutomationProperties.Name="Clear resource trends"
+                    Content="{local:MonitorButtonLabel Icon=Delete, Text=Clear resource trends…}" />
+          </WrapPanel>
+          <TextBlock x:Name="HistoryPreferencesStatus" IsVisible="False" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Text="Trends retain minute averages and observed peaks. Turning this off and saving clears saved resource trends."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock Text="Chart display" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+            <TextBlock Text="Live chart range" VerticalAlignment="Center" />
+            <ComboBox x:Name="LiveRangeChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Live chart range" />
+            <TextBlock Grid.Row="1" Text="Live chart metric" VerticalAlignment="Center" />
+            <ComboBox x:Name="LiveMetricChoice" HorizontalAlignment="Stretch" Grid.Row="1" Grid.Column="1" AutomationProperties.Name="Live chart metric" />
+            <TextBlock Grid.Row="2" Text="History chart metric" VerticalAlignment="Center" />
+            <ComboBox x:Name="HistoryMetricChoice" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="History chart metric" />
+          </Grid>
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="SensorsPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="Hardware sensors" Classes="preferenceTitle" />
+          <CheckBox x:Name="SensorsEnabled" Content="Enable hardware sensor monitoring" />
+          <TextBlock Text="Read available temperatures, fan speeds, and GPU power. Changes apply on Save."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock x:Name="SensorDetectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <Button x:Name="RetrySensorsButton" Classes="monitorControl" HorizontalAlignment="Left"
+                  Content="{local:MonitorButtonLabel Icon=Refresh, Text=Retry detection}" />
+          <TextBlock Text="Fan channels" Classes="preferenceHeading" />
+          <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+            <TextBlock Text="CPU fan" VerticalAlignment="Center" />
+            <ComboBox x:Name="CpuFanChoice" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="CPU fan" />
+            <TextBlock Grid.Row="1" Text="GPU fan" VerticalAlignment="Center" />
+            <ComboBox x:Name="GpuFanChoice" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="GPU fan" />
+          </Grid>
+          <TextBlock Text="Automatic uses an identified CPU fan or the monitored GPU’s default fan reading. These choices select the displayed channel."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <Border Background="{DynamicResource MonitorSurface}" CornerRadius="8" Padding="12">
+            <StackPanel Spacing="8">
+              <TextBlock Text="Live readings" Classes="preferenceHeading" />
+              <TextBlock x:Name="HardwareReadings" TextWrapping="Wrap" />
+              <TextBlock x:Name="ProcessorReadings" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="TrafficPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="Process Traffic" Classes="preferenceTitle" />
+          <CheckBox x:Name="TrafficEnabled" Content="Observe per-app network traffic" />
+          <TextBlock Text="Show TCP rates and totals by app and process in Connections. No service or administrator access is required."
+                     TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock x:Name="TrafficCoverageStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock Text="Coverage is partial. UDP and QUIC are excluded, and short-lived or unreadable sockets can be missed. Totals start fresh when you re-enable monitoring."
+                     TextWrapping="Wrap" Opacity="0.8" />
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="CapturePage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="Automatic captures" Classes="preferenceTitle" />
+          <TextBlock Text="Save an incident when a rule reaches its threshold for the specified duration." TextWrapping="Wrap" />
+          <CheckBox x:Name="EnableCaptures" Content="Save a capture when a resource stays high" AutomationProperties.Name="Enable automatic captures" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="CaptureStatus" TextWrapping="Wrap" VerticalAlignment="Center"
+                       AutomationProperties.LiveSetting="Polite" />
+            <Button Classes="monitorControl" x:Name="OpenLatest" Grid.Column="1" AutomationProperties.Name="Open latest capture"
+                    Content="{local:MonitorButtonLabel Icon=Open, Text=Open latest capture}" />
+          </Grid>
+          <TabControl x:Name="CaptureTabs" AutomationProperties.Name="Automatic capture options">
+            <TabItem Header="Built-in triggers">
+              <StackPanel Margin="0,12,0,0" Spacing="10">
+                <Border Background="{DynamicResource MonitorSurface}" BorderBrush="{DynamicResource MonitorDivider}"
+                        BorderThickness="1" CornerRadius="6" Padding="10">
+                  <Grid x:Name="CaptureRulesGrid" ColumnDefinitions="*,92,Auto,70,Auto" ColumnSpacing="8" RowSpacing="6" />
+                </Border>
+                <TextBlock Text="Temperature rules use Celsius and require Hardware Sensors. Missing readings or a device change restart the duration."
+                           TextWrapping="Wrap" Opacity="0.8" />
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Apps and jobs">
+              <StackPanel Margin="0,12,0,0" Spacing="10">
+                <TextBlock Text="Use an absolute executable path or a systemd service name. Job rules measure the verified main process. Network rules use observed TCP traffic."
+                           TextWrapping="Wrap" />
+                <StackPanel x:Name="TargetRuleList" Spacing="4" />
+                <Button x:Name="AddCaptureTarget" Classes="monitorControl" HorizontalAlignment="Left"
+                        Content="{local:MonitorButtonLabel Icon=Add, Text=Add rule}" />
+                <Border x:Name="CaptureTargetForm" IsVisible="False" Background="{DynamicResource MonitorSurface}"
+                        BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="1" CornerRadius="6" Padding="10">
+                  <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,2*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+                      <TextBlock Text="Target type" /><TextBlock Grid.Column="1" Text="Executable / service" />
+                      <ComboBox x:Name="CaptureTargetType" Grid.Row="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Target type" />
+                      <TextBox x:Name="CaptureTargetName" Grid.Row="1" Grid.Column="1" MaxLength="512" AutomationProperties.Name="Executable / service" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,90,Auto,70,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6">
+                      <TextBlock Text="Metric" /><TextBlock Grid.Column="1" Text="Above" /><TextBlock Grid.Column="3" Text="For" />
+                      <ComboBox x:Name="CaptureTargetMetric" Grid.Row="1" HorizontalAlignment="Stretch" AutomationProperties.Name="Target metric" />
+                      <NumericUpDown x:Name="CaptureTargetThreshold" Grid.Row="1" Grid.Column="1" ShowButtonSpinner="False" AutomationProperties.Name="Target threshold" />
+                      <TextBlock x:Name="CaptureTargetUnit" Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" />
+                      <NumericUpDown x:Name="CaptureTargetDuration" Grid.Row="1" Grid.Column="3" Minimum="1" Maximum="300" ShowButtonSpinner="False" AutomationProperties.Name="Target duration in seconds" />
+                      <TextBlock Grid.Row="1" Grid.Column="4" Text="s" VerticalAlignment="Center" />
+                    </Grid>
+                    <WrapPanel HorizontalAlignment="Right" ItemSpacing="8">
+                      <Button x:Name="RemoveCaptureTarget" Classes="monitorControl">Remove</Button>
+                      <Button x:Name="DiscardCaptureTarget" Classes="monitorControl">Discard</Button>
+                      <Button x:Name="ApplyCaptureTarget" Classes="monitorControl monitorPrimary">Apply rule</Button>
+                    </WrapPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </TabItem>
+            <TabItem Header="Report options">
+              <StackPanel Margin="0,12,0,0" Spacing="12">
+                <WrapPanel ItemSpacing="8">
+                  <TextBlock Text="Wait" VerticalAlignment="Center" />
+                  <NumericUpDown x:Name="CaptureCooldown" Width="84" Minimum="1" Maximum="3600" ShowButtonSpinner="False"
+                                 AutomationProperties.Name="Capture cooldown in seconds" />
+                  <TextBlock Text="seconds before capturing the same rule again" VerticalAlignment="Center" />
+                </WrapPanel>
+                <Grid ColumnDefinitions="120,*" ColumnSpacing="12">
+                  <TextBlock Text="Save location" VerticalAlignment="Center" />
+                  <TextBox x:Name="CaptureFolder" Grid.Column="1" IsReadOnly="True" AutomationProperties.Name="Capture save location" />
+                </Grid>
+                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                  <Button x:Name="ChangeCaptureFolder" Classes="monitorControl" Content="{local:MonitorButtonLabel Icon=Open, Text=Change…}" />
+                  <Button x:Name="OpenCaptureFolder" Classes="monitorControl" Content="{local:MonitorButtonLabel Icon=Open, Text=Open folder}" />
+                  <Button x:Name="ResetCaptureFolder" Classes="monitorControl" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Default}" />
+                </WrapPanel>
+                <CheckBox x:Name="NotifyCapture" Content="Notify when a report is saved" />
+                <TextBlock Text="Existing captures stay where they were saved. LnxMon saves up to 20 automatic captures per folder."
+                           TextWrapping="Wrap" Opacity="0.8" />
+              </StackPanel>
+            </TabItem>
+          </TabControl>
+
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="UpdatesPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18" Spacing="14">
+          <TextBlock Text="Updates" Classes="preferenceTitle" />
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="Installed version" />
+            <TextBlock x:Name="InstalledVersion" Grid.Column="1" />
+          </Grid>
+          <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
+            <TextBlock Text="Update source" />
+            <TextBlock x:Name="UpdateSource" Grid.Column="1" />
+          </Grid>
+          <TextBlock x:Name="ManagedUpdateStatus" IsVisible="False" TextWrapping="Wrap" Opacity="0.8" />
+          <StackPanel x:Name="GitHubUpdateControls" Spacing="10">
+            <CheckBox x:Name="AutomaticUpdates" Content="Automatically check for updates" />
+            <TextBlock Text="Checks GitHub when LnxMon opens, at most once per day." TextWrapping="Wrap" Opacity="0.8" />
+            <WrapPanel ItemSpacing="8" LineSpacing="6">
+              <Button x:Name="CheckUpdates" Classes="monitorControl" AutomationProperties.Name="Check for updates"
+                      Content="{local:MonitorButtonLabel Icon=Refresh, Text=Check for updates…}" />
+              <Button x:Name="ViewRelease" Classes="monitorControl" Content="View release…" IsVisible="False" />
+            </WrapPanel>
+            <TextBlock x:Name="UpdateStatus" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Opacity="0.8" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+    <Border Grid.Row="1" BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0"
+            Background="{DynamicResource MonitorHeader}" Padding="14,10">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <TextBlock x:Name="SaveStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Button Classes="monitorControl" x:Name="CancelButton" AutomationProperties.Name="Cancel" Content="{local:MonitorButtonLabel Icon=Close, Text=Cancel}" MinWidth="72" HorizontalContentAlignment="Center" IsCancel="True" />
+          <Button x:Name="SaveButton" AutomationProperties.Name="Save" Content="{local:MonitorButtonLabel Icon=Save, Text=Save}" MinWidth="72" HorizontalContentAlignment="Center" IsDefault="True" Classes="monitorControl monitorPrimary" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

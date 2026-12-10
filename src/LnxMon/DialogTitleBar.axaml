@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="LnxMon.DialogTitleBar">
+  <Border Background="{DynamicResource MonitorChrome}"
+          BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1">
+    <Grid ColumnDefinitions="*,Auto" Height="36">
+      <Border Background="Transparent" PointerPressed="OnTitlePressed" Padding="12,0">
+        <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}"
+                   Foreground="{DynamicResource MonitorText}" FontSize="14" FontWeight="SemiBold"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
+      </Border>
+      <Button Grid.Column="1" Width="42" VerticalAlignment="Stretch" CornerRadius="0"
+              Background="Transparent" Foreground="{DynamicResource MonitorText}" Padding="0"
+              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+              AutomationProperties.Name="Close window" ToolTip.Tip="Close" Click="OnClose">
+        <Path Width="10" Height="10" Stretch="Uniform" Stroke="{DynamicResource MonitorText}"
+              StrokeThickness="1.25" Data="M 0,0 L 10,10 M 0,10 L 10,0" />
+      </Button>
+    </Grid>
+  </Border>
+</UserControl>

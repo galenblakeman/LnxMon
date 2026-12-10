@@ -4,14 +4,25 @@ using MonCore.Monitoring;
 namespace MonCore.Linux;
 
 /// <summary>Optional ordinary-user readings from recognized hwmon and DRM drivers.</summary>
-internal sealed class LinuxHardwareReader(string sysRoot)
+internal sealed class LinuxHardwareReader : IDisposable
 {
     private readonly Guid _generation = Guid.NewGuid();
+
+    private readonly string _sysRoot;
+    private readonly LinuxNvidiaReader? _nvidia;
+
+    public LinuxHardwareReader(string sysRoot)
+    {
+        _sysRoot = sysRoot;
+        if (sysRoot == "/sys") _nvidia = new LinuxNvidiaReader(_generation);
+    }
+
+    public void Dispose() => _nvidia?.Dispose();
 
     public CpuTemperatureReading? CpuTemperature()
     {
         CpuTemperatureReading? hottest = null;
-        foreach (var directory in Directories(Path.Combine(sysRoot, "class", "hwmon"), "hwmon*"))
+        foreach (var directory in Directories(Path.Combine(_sysRoot, "class", "hwmon"), "hwmon*"))
         {
             var driver = Text(directory, "name");
             var input = driver switch
@@ -30,41 +41,154 @@ internal sealed class LinuxHardwareReader(string sysRoot)
         return hottest;
     }
 
-    public LinuxGpuReading? Gpu()
+    private FanInput[] _cpuFans = [];
+    private long _nextFanDiscovery;
+    private int _refreshFans;
+
+    internal void RequestFanDiscovery() => Interlocked.Exchange(ref _refreshFans, 1);
+
+    internal (int? Rpm, IReadOnlyList<LinuxFanChannel> Channels) CpuFan(string? selected, bool sample)
     {
-        foreach (var directory in Directories(Path.Combine(sysRoot, "class", "drm"), "card*").Order(StringComparer.Ordinal))
+        var now = Environment.TickCount64;
+        if (Interlocked.Exchange(ref _refreshFans, 0) != 0 || now >= _nextFanDiscovery)
+        {
+            _nextFanDiscovery = now + 5_000;
+            _cpuFans = Directories(Path.Combine(_sysRoot, "class", "hwmon"), "hwmon*")
+                .Where(directory => Text(directory, "name") is not ("amdgpu" or "nouveau" or "nvidia"))
+                .SelectMany(directory => Fans(directory, gpu: false)).DistinctBy(fan => fan.Channel.Id).ToArray();
+        }
+
+        var candidates = selected is null ? _cpuFans.Where(fan => fan.CpuLabel) :
+            _cpuFans.Where(fan => fan.Channel.Id == selected);
+        return (sample ? candidates.Select(ReadFan).Max() : null, _cpuFans.Select(fan => fan.Channel).ToArray());
+    }
+
+    private static IEnumerable<FanInput> Fans(string directory, bool gpu)
+    {
+        var driver = Text(directory, "name") ?? "hwmon";
+        var identity = FanDeviceIdentity(directory);
+        foreach (var file in Files(directory, "fan*_input").Order(StringComparer.Ordinal))
+        {
+            var input = Path.GetFileName(file);
+            var name = input[..^"_input".Length];
+            var label = Text(directory, name + "_label");
+            var fallback = $"Fan {name[3..]}";
+            yield return new FanInput(
+                new LinuxFanChannel($"{identity}/{driver}/{name}", $"{label ?? fallback} ({driver})", gpu),
+                directory, input, label?.Contains("CPU", StringComparison.OrdinalIgnoreCase) == true);
+        }
+    }
+
+    private static string FanDeviceIdentity(string directory)
+    {
+        try
+        {
+            var owner = Directory.ResolveLinkTarget(Path.Combine(directory, "device"), returnFinalTarget: true);
+            if (owner is not null) return owner.FullName;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return directory;
+    }
+
+    private static int? ReadFan(FanInput fan) =>
+        Number(fan.Directory, fan.Input) is >= 0 and var rpm ? rpm : null;
+
+    private sealed record FanInput(LinuxFanChannel Channel, string Directory, string Input, bool CpuLabel);
+
+    private static string[] Files(string parent, string pattern)
+    {
+        try { return Directory.GetFiles(parent, pattern); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    private int _refreshGpu;
+    internal string? ActiveAmdGpuId { get; private set; }
+    public IReadOnlyList<LinuxGpuDevice> GpuDevices { get; private set; } = [];
+    public void RequestDeviceDiscovery() => Interlocked.Exchange(ref _refreshGpu, 1);
+
+    public LinuxGpuReading? Gpu(bool sensors = true, string? selectedFan = null, string? selectedDevice = null)
+    {
+        if (Interlocked.Exchange(ref _refreshGpu, 0) != 0) _nvidia?.RequestDiscovery();
+        var amd = AmdDevices().ToArray();
+        var nvidia = _nvidia?.Devices() ?? [];
+        GpuDevices = [.. amd.Select(adapter => adapter.Device), .. nvidia.Select(adapter => adapter.Device)];
+        ActiveAmdGpuId = null;
+        if (!string.IsNullOrEmpty(selectedDevice))
+        {
+            var amdAdapter = amd.FirstOrDefault(adapter => adapter.Device.Id == selectedDevice);
+            if (amdAdapter is not null)
+            {
+                ActiveAmdGpuId = amdAdapter.Device.Id;
+                return ReadAmdGpu(amdAdapter, sensors, selectedFan);
+            }
+            var nvidiaAdapter = nvidia.FirstOrDefault(adapter => adapter.Device.Id == selectedDevice);
+            return nvidiaAdapter is null ? null : _nvidia?.Read(nvidiaAdapter, sensors, selectedFan);
+        }
+
+        var primary = amd.Length == 0 ? null : ReadAmdGpu(amd[0], sensors, selectedFan);
+        if (primary is { Load: not null } or { Thermal: not null } or { Total: not null } || nvidia.Count == 0)
+        {
+            ActiveAmdGpuId = primary?.Id;
+            return primary;
+        }
+
+        return _nvidia?.Read(nvidia[0], sensors, selectedFan);
+    }
+
+    private IEnumerable<AmdDevice> AmdDevices()
+    {
+        foreach (var directory in Directories(Path.Combine(_sysRoot, "class", "drm"), "card*").Order(StringComparer.Ordinal))
         {
             var card = Path.GetFileName(directory);
             if (card.Length <= 4 || card.AsSpan(4).ContainsAnyExceptInRange('0', '9')) continue;
             var device = Path.Combine(directory, "device");
             if (LinkName(Path.Combine(device, "driver")) != "amdgpu") continue;
             var id = LinkName(device) ?? card;
-            var name = $"AMD GPU ({card})";
-            var status = Text(device, "power/runtime_status");
-            if (status is "suspended" or "suspending" or "resuming")
-                return new LinuxGpuReading(id, name, null, null, null, null);
-            var load = Number(device, "gpu_busy_percent");
-            var used = Bytes(device, "mem_info_vram_used");
-            var total = Bytes(device, "mem_info_vram_total");
-            GpuThermalReading? thermal = null;
-            foreach (var sensor in Directories(Path.Combine(device, "hwmon"), "hwmon*"))
-            {
-                if (Text(sensor, "name") != "amdgpu" || Text(sensor, "temp1_label") != "edge" ||
-                    Temperature(sensor, "temp1_input") is not { } temperature) continue;
-                thermal = new GpuThermalReading(id, name, temperature, null, null, null, null)
-                {
-                    Source = "Linux hwmon",
-                    SensorId = "edge",
-                    SensorGeneration = _generation
-                };
-                break;
-            }
-            return new LinuxGpuReading(id, name, load is >= 0 and <= 100 ? load : null, used, total, thermal);
+            yield return new AmdDevice(new LinuxGpuDevice(id, $"AMD GPU ({id})"), device);
         }
-        return null;
     }
 
-    private static string[] Directories(string parent, string pattern)
+    private sealed record AmdDevice(LinuxGpuDevice Device, string Path);
+
+    private LinuxGpuReading ReadAmdGpu(AmdDevice adapter, bool sensors, string? selectedFan)
+    {
+        var (id, name) = adapter.Device;
+        var device = adapter.Path;
+        var status = Text(device, "power/runtime_status");
+        if (status is "suspended" or "suspending" or "resuming")
+            return new LinuxGpuReading(id, name, null, null, null, null);
+        var load = Number(device, "gpu_busy_percent");
+        var used = Bytes(device, "mem_info_vram_used");
+        var total = Bytes(device, "mem_info_vram_total");
+        GpuThermalReading? thermal = null;
+        double? watts = null;
+        var fans = new List<FanInput>();
+        foreach (var sensor in Directories(Path.Combine(device, "hwmon"), "hwmon*"))
+        {
+            if (Text(sensor, "name") != "amdgpu") continue;
+            fans.AddRange(Fans(sensor, gpu: true));
+            if (!sensors) continue;
+            if ((Bytes(sensor, "power1_average") ?? Bytes(sensor, "power1_input")) is { } microwatts)
+                watts = microwatts / 1_000_000d;
+            if (Text(sensor, "temp1_label") != "edge" ||
+                Temperature(sensor, "temp1_input") is not { } temperature) continue;
+            thermal = new GpuThermalReading(id, name, temperature, null, null, null, null)
+            {
+                Source = "Linux hwmon",
+                SensorId = "edge",
+                SensorGeneration = _generation
+            };
+        }
+        return new LinuxGpuReading(id, name, load is >= 0 and <= 100 ? load : null, used, total, thermal)
+        {
+            FanRpm = sensors ? fans.Where(fan => selectedFan is null || fan.Channel.Id == selectedFan).Select(ReadFan).Max() : null,
+            FanChannels = fans.Select(fan => fan.Channel).DistinctBy(channel => channel.Id).ToArray(),
+            Watts = watts,
+            SharedUsed = Bytes(device, "mem_info_gtt_used")
+        };
+    }
+
+    internal static string[] Directories(string parent, string pattern)
     {
         try { return Directory.GetDirectories(parent, pattern); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
@@ -76,13 +200,13 @@ internal sealed class LinuxHardwareReader(string sysRoot)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? Text(string directory, string name)
+    internal static string? Text(string directory, string name)
     {
         try { return File.ReadAllText(Path.Combine(directory, name)).Trim(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static int? Number(string directory, string name) =>
+    internal static int? Number(string directory, string name) =>
         int.TryParse(Text(directory, name), CultureInfo.InvariantCulture, out var number) ? number : null;
 
     private static ulong? Bytes(string directory, string name) =>
@@ -93,4 +217,11 @@ internal sealed class LinuxHardwareReader(string sysRoot)
 }
 
 internal sealed record LinuxGpuReading(string Id, string Name, double? Load, ulong? Used, ulong? Total,
-    GpuThermalReading? Thermal);
+    GpuThermalReading? Thermal)
+{
+    public int? FanRpm { get; init; }
+    public uint? FanTargetPercent { get; init; }
+    public double? Watts { get; init; }
+    public ulong? SharedUsed { get; init; }
+    public IReadOnlyList<LinuxFanChannel> FanChannels { get; init; } = [];
+}

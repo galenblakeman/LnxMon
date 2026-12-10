@@ -10,21 +10,22 @@ public sealed class LinuxLiveHistoryStore(string? path = null)
     public string Path { get; } = path ?? LinuxUsageArchiveStore.StatePath(
         System.IO.Path.Combine("history", $"live-{LinuxUsageArchiveStore.ReadBootId()}.lnxincident"));
 
-    public Task<MonitorSample[]> LoadAsync() => Task.Run(() =>
+    public Task<MonitorSample[]> LoadAsync(TimeSpan? retention = null) => Task.Run(() =>
     {
         if (!File.Exists(Path)) return [];
-        return Recover(IncidentRecording.Load(Path), DateTimeOffset.UtcNow, Stopwatch.GetTimestamp());
+        return Recover(IncidentRecording.Load(Path), DateTimeOffset.UtcNow, Stopwatch.GetTimestamp(), retention);
     });
 
-    public static MonitorSample[] Recover(IncidentRecording recording, DateTimeOffset now, long clock)
+    public static MonitorSample[] Recover(IncidentRecording recording, DateTimeOffset now, long clock, TimeSpan? retention = null)
     {
+        var window = retention ?? Retention;
         var observations = recording.Observations;
         if (observations.Length == 0) return [];
         var last = observations[^1].Sample;
         var age = now - last.Timestamp;
-        if (age < TimeSpan.Zero || age >= Retention || last.MonotonicTimestamp <= 0) return [];
+        if (age < TimeSpan.Zero || age >= window || last.MonotonicTimestamp <= 0) return [];
 
-        var cutoff = now - Retention;
+        var cutoff = now - window;
         // The collector’s first live observation already marks the restart as a gap.
         var anchor = clock - Math.Max(1, (long)(age.TotalSeconds * Stopwatch.Frequency));
         return observations.Select(frame => frame.Sample)

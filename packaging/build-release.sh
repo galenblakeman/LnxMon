@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+runtime=${1:?Usage: bash packaging/build-release.sh linux-x64|linux-arm64}
+case "$runtime" in
+    linux-x64) architecture=amd64 ;;
+    linux-arm64) architecture=arm64 ;;
+    *) echo "Unsupported runtime: $runtime" >&2; exit 1 ;;
+esac
+
+project=src/LnxMon/LnxMon.csproj
+version=$(dotnet msbuild "$project" -getProperty:Version -nologo)
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Expected a stable MAJOR.MINOR.PATCH version, got: $version" >&2
+    exit 1
+fi
+if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; then
+    echo "Release tag must match v$version." >&2
+    exit 1
+fi
+
+output="$PWD/artifacts/releases/$runtime"
+mkdir -p "$output"
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+
+release_properties=(-p:LnxMonReleaseBuild=true -p:SelfContained=true)
+dotnet restore "$project" --locked-mode "${release_properties[@]}"
+bundle="LnxMon-$version-$runtime"
+dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" -o "$stage/$bundle"
+tar -C "$stage" -czf "$output/$bundle.tar.gz" "$bundle"
+
+package="$stage/deb"
+desktop_id=io.github.galenblakeman.LnxMon
+install -d "$package/DEBIAN" "$package/usr/lib/lnxmon" "$package/usr/bin"
+dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
+    -p:LnxMonPackageManager=APT -o "$package/usr/lib/lnxmon"
+ln -s ../lib/lnxmon/LnxMon "$package/usr/bin/lnxmon"
+install -Dm644 "packaging/$desktop_id.desktop" "$package/usr/share/applications/$desktop_id.desktop"
+install -Dm644 src/LnxMon/Assets/LnxMon.png "$package/usr/share/icons/hicolor/256x256/apps/$desktop_id.png"
+cat > "$package/DEBIAN/control" <<CONTROL
+Package: lnxmon
+Version: $version
+Architecture: $architecture
+Maintainer: Galen Blakeman
+Section: utils
+Priority: optional
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libice6, libsm6, libxext6
+Homepage: https://github.com/galenblakeman/LnxMon
+Description: Linux resource monitor
+ Monitor CPU, memory, disks, networking and GPU activity in a desktop dashboard.
+CONTROL
+deb="LnxMon-${version}_${architecture}.deb"
+dpkg-deb --root-owner-group --build "$package" "$output/$deb"
+(
+    cd "$output"
+    sha256sum "$bundle.tar.gz" "$deb" > "SHA256SUMS-$runtime.txt"
+    sha256sum -c "SHA256SUMS-$runtime.txt"
+)

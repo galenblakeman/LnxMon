@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using MonCore.Linux;
 using MonCore.Monitoring;
@@ -19,9 +20,11 @@ public partial class MainWindow
         ("Disk 2 read B/s", ResourceTrendMetric.SecondaryDiskRead),
         ("Disk 2 write B/s", ResourceTrendMetric.SecondaryDiskWrite),
         ("Receive B/s", ResourceTrendMetric.Receive), ("Send B/s", ResourceTrendMetric.Send),
-        ("CPU temperature °C", ResourceTrendMetric.CpuTemperature),
+        ("CPU temperature", ResourceTrendMetric.CpuTemperature),
         ("GPU %", ResourceTrendMetric.Gpu),
-        ("GPU temperature °C", ResourceTrendMetric.GpuTemperature),
+        ("GPU temperature", ResourceTrendMetric.GpuTemperature),
+        ("Disk 1 temperature", ResourceTrendMetric.PrimaryDiskTemperature),
+        ("Disk 2 temperature", ResourceTrendMetric.SecondaryDiskTemperature),
         ("ICMP latency ms", null)
     ];
 
@@ -40,29 +43,55 @@ public partial class MainWindow
 
     private void InitializeTrends()
     {
-        TrendMetricBox.ItemsSource = TrendMetrics.Select(metric => metric.Label).ToArray();
-        TrendMetricBox.SelectedIndex = 0;
+        UpdateTrendMetricLabels();
         TrendRangeBox.ItemsSource = new[] { "Last hour", "Last 24 hours", "Last 7 days" };
         TrendRangeBox.SelectedIndex = 0;
         TrendMetricBox.SelectionChanged += (_, _) => ShowTrends();
         TrendRangeBox.SelectionChanged += (_, _) => ShowTrends();
-        MainTabs.SelectionChanged += (_, e) =>
+        HistoryTabs.SelectionChanged += (_, e) =>
         {
-            if (e.Source == MainTabs && MainTabs.SelectedItem == TrendsTab) ShowTrends();
+            if (e.Source != HistoryTabs || _historyWindow is null) return;
+            if (TrendsVisible) ShowTrends();
+            else if (HistoryTabs.SelectedItem == RecentTab) ShowHistory();
         };
         ProbeButton.Click += async (_, _) => await ToggleProbeAsync();
         ExportTrendButton.Click += async (_, _) => await ExportTrendsAsync();
     }
 
+    private static bool IsTemperatureMetric(ResourceTrendMetric? metric) =>
+        metric is ResourceTrendMetric.CpuTemperature or ResourceTrendMetric.GpuTemperature or
+            ResourceTrendMetric.PrimaryDiskTemperature or ResourceTrendMetric.SecondaryDiskTemperature;
+
+    private string TrendMetricLabel((string Label, ResourceTrendMetric? Metric) metric) =>
+        IsTemperatureMetric(metric.Metric) ? $"{metric.Label} {TemperatureDisplay.Symbol(_appearance.Temperature)}" : metric.Label;
+
+    private void UpdateTrendMetricLabels()
+    {
+        var selected = Math.Max(0, TrendMetricBox.SelectedIndex);
+        TrendMetricBox.ItemsSource = TrendMetrics.Select(TrendMetricLabel).ToArray();
+        TrendMetricBox.SelectedIndex = selected;
+    }
+
+    private bool TrendsVisible => _historyWindow is not null && HistoryTabs.SelectedItem == TrendsTab;
+
     private async Task LoadTrendsAsync()
     {
+        RefreshTrendControls();
+        if (!_historyPreferences.KeepTrends)
+        {
+            await ClearTrendArchiveAsync();
+            return;
+        }
+        var generation = _trendArchiveGeneration;
         try
         {
-            _trends = await ResourceTrendArchive.LoadAsync(_trendPath, _stopping.Token);
+            var loaded = await ResourceTrendArchive.LoadAsync(_trendPath, _stopping.Token);
+            if (generation == _trendArchiveGeneration) _trends = loaded;
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
+            if (generation != _trendArchiveGeneration) return;
             _trends = new ResourceTrendArchive();
             _trendError = $"Trend load failed: {ex.Message}";
         }
@@ -78,7 +107,7 @@ public partial class MainWindow
         }
         _trends.Add(sample);
         var now = Environment.TickCount64;
-        if (MainTabs.SelectedItem == TrendsTab && now - _lastTrendRefresh >= 5_000) ShowTrends();
+        if (TrendsVisible && now - _lastTrendRefresh >= 5_000) ShowTrends();
         if (now - _lastTrendSave < 60_000 || !_trendSaveTask.IsCompleted) return;
         _lastTrendSave = now;
         _ = SaveTrendsAsync();
@@ -86,71 +115,119 @@ public partial class MainWindow
 
     private async Task SaveTrendsAsync()
     {
-        if (_trends is null || _session?.HasLiveSample != true) return;
-        var state = _trends.Snapshot();
-        await _trendSaveTask;
-        _trendSaveTask = WriteTrendsAsync(state);
+        if (_trends is not null && _session?.HasLiveSample == true)
+        {
+            var state = _trends.Snapshot();
+            if (state.Buckets.Length > 0)
+                _trendSaveTask = WriteTrendsAsync(_trendSaveTask, state, _trendArchiveGeneration);
+        }
         await _trendSaveTask;
     }
 
-    private async Task WriteTrendsAsync(ResourceTrendArchiveState state)
+    private async Task WriteTrendsAsync(Task previous, ResourceTrendArchiveState state, int generation)
     {
         try
         {
+            await previous;
+            if (generation != _trendArchiveGeneration) return;
             await Task.Run(() => ResourceTrendArchive.SaveAsync(_trendPath, state));
-            _trendError = null;
+            if (generation == _trendArchiveGeneration) _trendError = null;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
+            if (generation != _trendArchiveGeneration) return;
             _trendError = $"Trend save failed: {ex.Message}";
-            if (MainTabs.SelectedItem == TrendsTab) ShowTrends();
+            if (TrendsVisible) ShowTrends();
         }
     }
 
+    private sealed record TrendRow(string Time, string Average, string Minimum, string Maximum, string Observed, string Detail);
+
     private void ShowTrends()
     {
-        if (_trends is null || TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return;
+        if (TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return;
         _lastTrendRefresh = Environment.TickCount64;
         var end = DateTimeOffset.UtcNow;
         var duration = TrendRanges[TrendRangeBox.SelectedIndex];
-        var buckets = _trends.GetBuckets(end, duration);
+        var buckets = _trends?.GetBuckets(end, duration) ?? [];
         var metric = TrendMetrics[TrendMetricBox.SelectedIndex].Metric;
-        var rows = new List<string>();
+        var unit = metric switch
+        {
+            ResourceTrendMetric.Cpu or ResourceTrendMetric.MemoryPercent or ResourceTrendMetric.PrimaryDiskActive or
+                ResourceTrendMetric.SecondaryDiskActive or ResourceTrendMetric.Gpu => ChartUnit.Percent,
+            ResourceTrendMetric.CpuTemperature or ResourceTrendMetric.GpuTemperature or
+                ResourceTrendMetric.PrimaryDiskTemperature or ResourceTrendMetric.SecondaryDiskTemperature => ChartUnit.Temperature,
+            ResourceTrendMetric.PrimaryDiskLatency or ResourceTrendMetric.SecondaryDiskLatency or null => ChartUnit.Latency,
+            _ => ChartUnit.Throughput
+        };
+        var rows = new List<TrendRow>();
         var points = new List<TrendPoint>();
+        var sends = metric == ResourceTrendMetric.Receive ? new List<TrendPoint>() : null;
         var start = end - duration;
         foreach (var bucket in buckets)
         {
             var offset = (bucket.StartUtc - start).TotalSeconds / duration.TotalSeconds;
-            var time = bucket.StartUtc.ToLocalTime();
+            var time = bucket.StartUtc.ToLocalTime().ToString("g");
+            if (sends is not null && bucket.Values.TryGetValue(ResourceTrendMetric.Send, out var send))
+                sends.Add(ToTrendPoint(offset, send));
             if (metric is { } key && bucket.Values.TryGetValue(key, out var value))
             {
-                points.Add(new TrendPoint(offset, value.IsBreak ? null : value.Average, value.DeviceId));
+                points.Add(ToTrendPoint(offset, value));
                 if (value.Average is { } average && !value.IsBreak)
-                    rows.Add($"{time:g}   Avg {average:0.##}   Min {value.Minimum:0.##}   Max {value.Maximum:0.##}   {value.ObservedSeconds:0.#} s   {value.DeviceLabel}");
-                else if (value.IsBreak) rows.Add($"{time:g}   {value.Break}");
+                    rows.Add(new TrendRow(time, ChartAxes.Format(unit, average, _appearance.Temperature),
+                        ChartAxes.Format(unit, value.Minimum, _appearance.Temperature),
+                        ChartAxes.Format(unit, value.Maximum, _appearance.Temperature), $"{value.ObservedSeconds:0.#} s", value.DeviceLabel ?? ""));
+                else if (value.IsBreak) rows.Add(new TrendRow(time, "—", "—", "—", "—", value.Break.ToString()));
             }
             else if (metric is null && bucket.NetworkProbes is { } probes)
             {
                 foreach (var probe in probes)
-                    rows.Add($"{time:g}   {probe.Target}   avg {probe.AverageRoundTripMilliseconds:0.##} ms   " +
-                             $"{probe.Replies} replies · {probe.Timeouts} timeouts · {probe.Unavailable} unavailable");
+                    rows.Add(new TrendRow(time,
+                        probe.AverageRoundTripMilliseconds is { } latency ? $"{latency:0.##} ms" : "—",
+                        "—", probe.PeakRoundTripMilliseconds is { } peak ? $"{peak} ms" : "—", $"{probe.Replies} replies",
+                        $"{probe.Target} · {probe.Timeouts} timeouts · {probe.Unavailable} unavailable"));
                 if (probes.Length == 1)
                     points.Add(new TrendPoint(offset, probes[0].AverageRoundTripMilliseconds, probes[0].Target));
             }
         }
-        TrendPlot.Update(points, 60 / duration.TotalSeconds);
+        var brush = metric switch
+        {
+            ResourceTrendMetric.Cpu => "MonitorCpu",
+            ResourceTrendMetric.MemoryPercent => "MonitorMemory",
+            ResourceTrendMetric.PrimaryDiskActive or ResourceTrendMetric.PrimaryDiskLatency or
+                ResourceTrendMetric.PrimaryDiskRead or ResourceTrendMetric.PrimaryDiskWrite or
+                ResourceTrendMetric.PrimaryDiskTemperature => "MonitorDisk",
+            ResourceTrendMetric.SecondaryDiskActive or ResourceTrendMetric.SecondaryDiskLatency or
+                ResourceTrendMetric.SecondaryDiskRead or ResourceTrendMetric.SecondaryDiskWrite or
+                ResourceTrendMetric.SecondaryDiskTemperature => "MonitorSecondDisk",
+            ResourceTrendMetric.Gpu => "MonitorGpu",
+            ResourceTrendMetric.CpuTemperature or ResourceTrendMetric.GpuTemperature => "MonitorTemperature",
+            _ => "MonitorNetwork"
+        };
+        var primary = new TrendSeries(sends is null ? TrendMetricLabel(TrendMetrics[TrendMetricBox.SelectedIndex]) : "Receive", brush, points);
+        IReadOnlyList<TrendSeries> series = sends is null ? [primary] :
+            [primary, new TrendSeries("Send", "MonitorMemory", sends, DashStyle.Dash)];
+        TrendPlot.Update(series, start, end, unit, _appearance.Temperature);
+        TrendLegend.Text = metric is null
+            ? "Lines show minute averages for a single probe target."
+            : "Lines show minute averages. Shading shows each minute’s minimum and maximum.";
         rows.Reverse();
         TrendList.ItemsSource = rows;
         TrendStatusText.Text = Environment.TickCount64 < _trendExportResultUntil ? _trendExportResult :
-            _trendError ?? (rows.Count == 0 ? "No observed minutes" : "One-minute observations");
+            _trendError ?? (!_historyPreferences.KeepTrends ? "Resource trends are off in Preferences." :
+                rows.Count == 0 ? "No observed minutes" : "One-minute observations");
     }
+
+    private static TrendPoint ToTrendPoint(double offset, ResourceTrendValue value) => value.IsBreak
+        ? new TrendPoint(offset, null, value.DeviceId)
+        : new TrendPoint(offset, value.Average, value.DeviceId, value.Minimum, value.Maximum, value.ObservedSeconds >= 59.5);
 
     private async Task ExportTrendsAsync()
     {
         if (_trends is null || TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return;
         var metric = TrendMetrics[TrendMetricBox.SelectedIndex].Metric;
         var buckets = _trends.GetBuckets(DateTimeOffset.UtcNow, TrendRanges[TrendRangeBox.SelectedIndex]);
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await (_historyWindow ?? this).StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Export trend minutes",
             SuggestedFileName = $"LnxMon-Trend-{metric?.ToString() ?? "ICMP"}-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
@@ -189,7 +266,7 @@ public partial class MainWindow
             active.Cancel();
             return;
         }
-        if (!OperatingSystem.IsLinux() || _stopping.IsCancellationRequested) return;
+        if (!OperatingSystem.IsLinux() || _stopping.IsCancellationRequested || !_historyPreferences.KeepTrends) return;
         var target = ProbeTargetBox.Text?.Trim() ?? "";
         if (!NetworkProbeReading.IsValidTarget(target))
         {
@@ -199,7 +276,7 @@ public partial class MainWindow
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token);
         _probe = cancellation;
-        ProbeButton.Content = "Stop probe";
+        MonitorButton.SetLabel(ProbeButton, MonitorIcon.Stop, "Stop probe");
         ProbeTargetBox.IsEnabled = false;
         try
         {
@@ -219,7 +296,7 @@ public partial class MainWindow
         finally
         {
             _probe = null;
-            ProbeButton.Content = "Start probe";
+            MonitorButton.SetLabel(ProbeButton, MonitorIcon.Play, "Start probe");
             ProbeTargetBox.IsEnabled = true;
         }
     }

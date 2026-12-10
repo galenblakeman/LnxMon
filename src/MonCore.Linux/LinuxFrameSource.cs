@@ -10,26 +10,43 @@ public sealed class LinuxFrameSource : IFrameSource
 {
     private const int ClockTicksPerSecondSelector = 2; // Linux _SC_CLK_TCK.
     private readonly LinuxProcReader _reader;
+    private readonly Func<LinuxMonitoringOptions> _monitoring;
+    private bool _sensorsOn = true;
+    private readonly string _procRoot;
+    private readonly string _sysRoot;
     private readonly LinuxDiskCapacity _diskCapacity;
     private readonly LinuxHardwareReader _hardware;
+    private readonly LinuxProcessGpu _processGpu;
+    private readonly LinuxDiskTemperatures _diskTemperatures;
     private RawFrame? _previous;
+    private LinuxMeterReadings? _meterReadings;
+    private ulong _networkSessionStart;
+
+    public LinuxMeterReadings? MeterReadings => Volatile.Read(ref _meterReadings);
     private bool _disposed;
 
-    public LinuxFrameSource() : this("/proc", "/sys", ReadClockTicksPerSecond())
+    public LinuxFrameSource() : this(() => new LinuxMonitoringOptions()) { }
+
+    public LinuxFrameSource(Func<LinuxMonitoringOptions> monitoring) : this("/proc", "/sys", ReadClockTicksPerSecond(), monitoring)
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("The Linux collector requires procfs and sysfs.");
     }
 
     /// <summary>Allows a procfs fixture to exercise parsing without a running Linux machine.</summary>
-    public LinuxFrameSource(string procRoot, string sysRoot, long clockTicksPerSecond)
+    public LinuxFrameSource(string procRoot, string sysRoot, long clockTicksPerSecond, Func<LinuxMonitoringOptions>? monitoring = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(procRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(sysRoot);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(clockTicksPerSecond);
+        _monitoring = monitoring ?? (() => new LinuxMonitoringOptions());
+        _procRoot = procRoot;
+        _sysRoot = sysRoot;
         _reader = new LinuxProcReader(procRoot, sysRoot, clockTicksPerSecond);
         _diskCapacity = new LinuxDiskCapacity(procRoot, sysRoot);
         _hardware = new LinuxHardwareReader(sysRoot);
+        _processGpu = new LinuxProcessGpu(procRoot, clockTicksPerSecond);
+        _diskTemperatures = new LinuxDiskTemperatures(sysRoot);
     }
 
     public CollectorCapabilities Capabilities { get; } = new(
@@ -38,13 +55,14 @@ public sealed class LinuxFrameSource : IFrameSource
         SystemMetricCapabilities.Gpu | SystemMetricCapabilities.Temperature,
         ProcessMetricCapabilities.Cpu | ProcessMetricCapabilities.ResidentMemory |
         ProcessMetricCapabilities.Io | ProcessMetricCapabilities.Threads |
-        ProcessMetricCapabilities.ExecutablePath,
+        ProcessMetricCapabilities.ExecutablePath | ProcessMetricCapabilities.Gpu,
         ProcessActionCapabilities.None);
 
     public CapturedFrame Capture(SamplingOptions options)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var current = _reader.Read(options);
+        var monitoring = _monitoring();
+        var current = _reader.Read(options, monitoring);
         var previous = _previous;
         _previous = current;
 
@@ -67,6 +85,9 @@ public sealed class LinuxFrameSource : IFrameSource
             }
         }
 
+        var gpu = _hardware.Gpu(monitoring.HardwareSensors, monitoring.GpuFan, options.GpuDeviceId);
+        var amdDevice = _hardware.ActiveAmdGpuId;
+        var processGpu = _processGpu.Read(amdDevice, current.Processes.Values, elapsed);
         var processes = new List<ProcessUsage>(current.Processes.Count);
         foreach (var process in current.Processes.Values)
         {
@@ -77,6 +98,7 @@ public sealed class LinuxFrameSource : IFrameSource
             var io = same && elapsed is > 0 and <= 10 && process.IoBytes is { } bytes &&
                      old!.IoBytes is { } oldBytes ? Difference(bytes, oldBytes) / elapsed : null;
             var cpuAvailable = intervalValid && ticks is not null;
+            var gpuAvailable = processGpu.TryGetValue(process.Pid, out var gpuPercent);
             processes.Add(new ProcessUsage(process.Pid, process.StartMicroseconds, process.Name,
                 cpuAvailable ? Math.Clamp(100d * ticks!.Value / cpuDelta!.Value, 0, 100) : 0,
                 process.ResidentBytes, io)
@@ -85,6 +107,8 @@ public sealed class LinuxFrameSource : IFrameSource
                 CpuAvailable = cpuAvailable,
                 ParentProcessId = process.ParentPid,
                 ThreadCount = process.ThreadCount,
+                GpuPercent = gpuAvailable ? gpuPercent : null,
+                GpuId = gpuAvailable ? amdDevice! : "",
                 ImagePath = process.ExecutablePath
             });
         }
@@ -93,14 +117,29 @@ public sealed class LinuxFrameSource : IFrameSource
         var secondaryDisk = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
         var network = Rate(current.Network, previous?.Network, elapsed);
         var capacity = _diskCapacity.Read(current.Disk?.Id, current.SecondaryDisk?.Id);
-        var gpu = _hardware.Gpu();
+        if (_sensorsOn != monitoring.HardwareSensors) _diskTemperatures.Clear();
+        _sensorsOn = monitoring.HardwareSensors;
+        var diskTemperatures = _sensorsOn ? _diskTemperatures.Read(current.Disk?.Id, current.SecondaryDisk?.Id) : default;
+        var cpuFan = _hardware.CpuFan(monitoring.CpuFan, _sensorsOn);
+        if (current.Network is not { } currentNetwork || previous?.Network is not { } previousNetwork ||
+            currentNetwork.Id != previousNetwork.Id || currentNetwork.Read < previousNetwork.Read)
+            _networkSessionStart = current.Network?.Read ?? 0;
+        double? CpuShare(ulong value, ulong? old) => intervalValid && old is { } baseline &&
+            Difference(value, baseline) is { } delta ? Math.Clamp(100d * delta / cpuDelta!.Value, 0, 100) : null;
+        var kernel = CpuShare(current.Cpu.Kernel, previous?.Cpu.Kernel);
+        Volatile.Write(ref _meterReadings, new LinuxMeterReadings(current.Timestamp,
+            CpuShare(current.Cpu.User, previous?.Cpu.User), cpuFan.Rpm, current.MemoryPressure,
+            gpu?.FanRpm, gpu?.FanTargetPercent, gpu?.Watts, LinuxCpuFrequency.Read(_sysRoot, _procRoot),
+            [.. cpuFan.Channels, .. gpu?.FanChannels ?? []], _hardware.GpuDevices));
         var resources = new ResourceSample
         {
-            CpuTemperature = _hardware.CpuTemperature(),
+            CpuKernelPercent = kernel,
+            CpuTemperature = _sensorsOn ? _hardware.CpuTemperature() : null,
             GpuId = gpu?.Id ?? "",
             GpuName = gpu?.Name ?? "",
             GpuPercent = gpu?.Load,
             GpuMemoryUsedBytes = gpu?.Used,
+            GpuSharedMemoryUsedBytes = gpu?.SharedUsed,
             GpuMemoryTotalBytes = gpu?.Total,
             GpuThermals = gpu?.Thermal is { } thermal ? [thermal] : [],
             TotalMemoryBytes = current.MemoryTotalBytes,
@@ -108,8 +147,10 @@ public sealed class LinuxFrameSource : IFrameSource
             UsedMemoryBytes = current.MemoryTotalBytes is { } total && current.MemoryAvailableBytes is { } available && available <= total
                 ? total - available : null,
             CachedBytes = current.MemoryCachedBytes,
+            CompressionStoreBytes = current.CompressedBytes,
             ProcessCount = (uint)current.Processes.Count,
             DiskName = current.Disk?.Id ?? "",
+            DiskTemperatureCelsius = diskTemperatures.Primary,
             DiskReadBytesPerSecond = disk?.Read,
             DiskWriteBytesPerSecond = disk?.Write,
             DiskBytesPerSecond = disk is null ? null : disk.Value.Read + disk.Value.Write,
@@ -119,6 +160,7 @@ public sealed class LinuxFrameSource : IFrameSource
             DiskFreeBytes = capacity.Primary?.Available,
             DiskTotalBytes = capacity.Primary?.Total,
             SecondaryDiskName = current.SecondaryDisk?.Id ?? "",
+            SecondaryDiskTemperatureCelsius = diskTemperatures.Secondary,
             SecondaryDiskReadBytesPerSecond = secondaryDisk?.Read,
             SecondaryDiskWriteBytesPerSecond = secondaryDisk?.Write,
             SecondaryDiskBytesPerSecond = secondaryDisk is null ? null : secondaryDisk.Value.Read + secondaryDisk.Value.Write,
@@ -131,6 +173,7 @@ public sealed class LinuxFrameSource : IFrameSource
             NetworkId = current.Network?.Id ?? "",
             LinkBitsPerSecond = current.Network?.LinkBitsPerSecond,
             ReceiveBytesPerSecond = network?.Read,
+            ReceivedBytesSinceStart = current.Network is { } received ? received.Read - _networkSessionStart : null,
             SendBytesPerSecond = network?.Write
         };
         var sample = new MonitorSample(current.Timestamp, systemCpu, processes,
@@ -147,8 +190,21 @@ public sealed class LinuxFrameSource : IFrameSource
         { Connections = current.Connections };
     }
 
-    public void Reset() => _previous = null;
-    public void Dispose() { _disposed = true; _previous = null; }
+    public void Reset()
+    {
+        _previous = null;
+        _processGpu.Reset();
+    }
+
+    public void RequestDeviceDiscovery() => _hardware.RequestDeviceDiscovery();
+
+    public void RequestFanDiscovery() => _hardware.RequestFanDiscovery();
+    public void Dispose()
+    {
+        _disposed = true;
+        Reset();
+        _hardware.Dispose();
+    }
 
     private static ulong? Difference(ulong current, ulong previous) => current >= previous ? current - previous : null;
 
@@ -172,7 +228,7 @@ public sealed class LinuxFrameSource : IFrameSource
     private static ulong? CounterDelta(ulong? current, ulong? previous) =>
         current is { } now && previous is { } before ? Difference(now, before) : null;
 
-    private static long ReadClockTicksPerSecond()
+    internal static long ReadClockTicksPerSecond()
     {
         if (!OperatingSystem.IsLinux()) return 100;
         var value = Sysconf(ClockTicksPerSecondSelector);
@@ -186,7 +242,10 @@ public sealed class LinuxFrameSource : IFrameSource
     private readonly record struct Rates(double Read, double Write, double? Utilization, double? ResponseSeconds, double? QueueLength);
 }
 
-internal sealed record RawCpu(ulong Total, ulong Idle);
+public sealed record LinuxMeterReadings(DateTimeOffset Timestamp, double? UserCpuPercent, int? CpuFanRpm,
+    double? MemoryPressure, int? GpuFanRpm, uint? GpuFanTargetPercent, double? GpuWatts, CpuFrequencyReading? CpuFrequency, IReadOnlyList<LinuxFanChannel> FanChannels, IReadOnlyList<LinuxGpuDevice> GpuDevices);
+
+internal sealed record RawCpu(ulong Total, ulong Idle, ulong User = 0, ulong Kernel = 0);
 internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? ActiveMilliseconds = null)
 {
     public ulong? Operations { get; init; }
@@ -200,14 +259,29 @@ internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestam
     IReadOnlyList<RawCpu> LogicalCpu, ulong? MemoryTotalBytes, ulong? MemoryAvailableBytes,
     ulong? MemoryCachedBytes, RawCounter? Disk, RawCounter? SecondaryDisk, RawCounter? Network,
     IReadOnlyDictionary<int, RawProcess> Processes, int UnavailableProcesses,
-    NetworkConnectionsFrame Connections);
+    NetworkConnectionsFrame Connections, double? MemoryPressure, ulong? CompressedBytes);
 
 internal sealed class LinuxProcReader(string procRoot, string sysRoot, long clockTicksPerSecond)
 {
     private readonly LinuxConnectionsReader _connections = new(procRoot, clockTicksPerSecond);
+    internal static long? ReadStartMicroseconds(string procRoot, int pid, long ticksPerSecond)
+    {
+        try
+        {
+            var stat = File.ReadAllText(Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "stat"));
+            var close = stat.LastIndexOf(')');
+            if (close < 0) return null;
+            var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return fields.Length > 19 && long.TryParse(fields[19], CultureInfo.InvariantCulture, out var ticks)
+                ? ticks * 1_000_000 / ticksPerSecond : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     public long ClockTicksPerSecond => clockTicksPerSecond;
 
-    public RawFrame Read(SamplingOptions options)
+    public RawFrame Read(SamplingOptions options, LinuxMonitoringOptions monitoring)
     {
         var timestamp = DateTimeOffset.UtcNow;
         var clock = Stopwatch.GetTimestamp();
@@ -252,7 +326,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         }
 
         var primaryDisk = ReadDisk(options.PrimaryDrive);
-        var secondaryDisk = options.SecondaryDrive == primaryDisk?.Id ? null :
+        var secondaryDisk = options.SecondaryDrive is "" || options.SecondaryDrive == primaryDisk?.Id ? null :
             ReadDisk(options.SecondaryDrive, primaryDisk?.Id);
         return new RawFrame(timestamp, clock, cpu, cores,
             memory.TryGetValue("MemTotal", out var memoryTotal) ? memoryTotal : null,
@@ -260,7 +334,30 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
             primaryDisk, secondaryDisk,
             ReadNetwork(options.NetworkInterfaceId), processes, unavailable,
-            _connections.Read(processes, unavailable));
+            _connections.Read(processes, unavailable, monitoring), MemoryPressure(),
+            CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
+    }
+
+    private double? MemoryPressure()
+    {
+        var text = LinuxHardwareReader.Text(procRoot, "pressure/memory");
+        var some = text?.Split('\n').FirstOrDefault(line => line.StartsWith("some ", StringComparison.Ordinal));
+        var field = some?.Split(' ').FirstOrDefault(word => word.StartsWith("avg10=", StringComparison.Ordinal));
+        return field is not null && double.TryParse(field.AsSpan(6), CultureInfo.InvariantCulture, out var value) &&
+            value is >= 0 and <= 100 ? value : null;
+    }
+
+    private ulong? CompressedMemory(ulong zswap, bool hasZswap)
+    {
+        var total = zswap;
+        foreach (var disk in LinuxHardwareReader.Directories(Path.Combine(sysRoot, "block"), "zram*"))
+        {
+            var stat = LinuxHardwareReader.Text(disk, "mm_stat")?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (stat is not { Length: >= 3 } || Counter(stat[2]) is not { } allocated) continue;
+            hasZswap = true;
+            total += allocated;
+        }
+        return hasZswap ? total : null;
     }
 
     private RawProcess? ParseProcess(string path, int pid)
@@ -373,15 +470,17 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
     private static RawCpu ParseCpu(string line)
     {
         var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        ulong total = 0, idle = 0;
+        ulong total = 0, idle = 0, user = 0, kernel = 0;
         // guest and guest_nice are already included in user and nice.
         for (var i = 1; i < fields.Length && i <= 8; i++)
         {
             if (!ulong.TryParse(fields[i], CultureInfo.InvariantCulture, out var value)) return new RawCpu(0, 0);
             total += value;
             if (i is 4 or 5) idle += value;
+            if (i is 1 or 2) user += value;
+            if (i is 3 or 6 or 7) kernel += value;
         }
-        return new RawCpu(total, idle);
+        return new RawCpu(total, idle, user, kernel);
     }
 
     private static ulong? ParseCounter(string line) => ulong.TryParse(line[(line.IndexOf(':') + 1)..].Trim(),

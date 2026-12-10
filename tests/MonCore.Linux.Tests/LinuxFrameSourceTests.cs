@@ -55,6 +55,60 @@ public sealed class LinuxFrameSourceTests
         finally { listener.Stop(); }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void NativeTcpTrafficUsesSocketBaselinesAndVerifiedProcessOwners(bool ipv6)
+    {
+        if (!OperatingSystem.IsLinux() || ipv6 && !Socket.OSSupportsIPv6)
+            Assert.Ignore("Requires Linux sockets in the requested address family.");
+        var loopback = ipv6 ? IPAddress.IPv6Loopback : IPAddress.Loopback;
+        var listener = new TcpListener(loopback, 0);
+        listener.Start();
+        try
+        {
+            using var client = new TcpClient(loopback.AddressFamily) { NoDelay = true };
+            client.Connect(loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+            using var accepted = listener.AcceptTcpClient();
+            accepted.NoDelay = true;
+            client.ReceiveTimeout = accepted.ReceiveTimeout = 2000;
+            var monitoring = new LinuxMonitoringOptions();
+            using var source = new LinuxFrameSource(() => monitoring);
+            var options = new SamplingOptions();
+            var first = source.Capture(options);
+            var key = first.Full.Processes.Single(process => process.ProcessId == Environment.ProcessId).Identity;
+            var firstTraffic = TcpTrafficSnapshot.For(first.Connections);
+            Assert.That(firstTraffic?.Available, Is.True);
+            var firstReading = firstTraffic!.ByProcess[key];
+            Assert.That(firstReading.SentRate, Is.Null);
+            Assert.That(firstReading.ReceivedBytes, Is.Zero);
+
+            var sent = new byte[32_768];
+            client.GetStream().Write(sent);
+            accepted.GetStream().ReadExactly(new byte[sent.Length]);
+            accepted.GetStream().Write(sent.AsSpan(0, 8192));
+            client.GetStream().ReadExactly(new byte[8192]);
+            Thread.Sleep(120);
+            var next = source.Capture(options);
+            var traffic = TcpTrafficSnapshot.For(next.Connections);
+            Assert.That(traffic?.ByProcess[key].SentBytes, Is.GreaterThanOrEqualTo(40_960UL));
+            Assert.That(traffic?.ByProcess[key].ReceivedBytes, Is.GreaterThanOrEqualTo(40_960UL));
+            Assert.That(traffic?.ByProcess[key].ReceivedRate, Is.GreaterThan(0));
+            var path = next.Full.Processes.Single(process => process.ProcessId == Environment.ProcessId).ImagePath;
+            Assert.That(traffic?.ByApp[path].ReceivedBytes, Is.GreaterThanOrEqualTo(40_960UL));
+
+            monitoring = monitoring with { ProcessTraffic = false, TrafficEpoch = 1 };
+            var disabled = source.Capture(options);
+            Assert.That(TcpTrafficSnapshot.For(disabled.Connections), Is.Null);
+            Assert.That(disabled.Connections!.Connections.Any(connection => connection.ProcessId == Environment.ProcessId), Is.True);
+            monitoring = monitoring with { ProcessTraffic = true, TrafficEpoch = 2 };
+            var restarted = TcpTrafficSnapshot.For(source.Capture(options).Connections)!;
+            Assert.That(restarted.Epoch, Is.EqualTo(2));
+            Assert.That(restarted.ByProcess[key].ReceivedBytes, Is.Zero);
+            Assert.That(restarted.ByProcess[key].ReceivedRate, Is.Null);
+        }
+        finally { listener.Stop(); }
+    }
+
     [Test]
     public void UnownedSocketIsReportedAsPartialCoverage()
     {
@@ -106,6 +160,8 @@ public sealed class LinuxFrameSourceTests
             Assert.That(first.Resources.UsedMemoryBytes, Is.EqualTo(512UL * 1024));
             Assert.That(first.Resources.DiskReadBytesPerSecond, Is.Null);
             Assert.That(first.Resources.DiskResponseSeconds, Is.Null);
+            Assert.That(first.Resources.CpuKernelPercent, Is.Null);
+            Assert.That(first.Resources.ReceivedBytesSinceStart, Is.Zero);
             Assert.That(first.Resources.LinkBitsPerSecond, Is.EqualTo(1_000_000_000));
         });
 
@@ -126,6 +182,9 @@ public sealed class LinuxFrameSourceTests
             Assert.That(second.Resources.DiskResponseSeconds, Is.EqualTo(0.003).Within(0.000001));
             Assert.That(second.Resources.DiskQueueLength, Is.GreaterThan(0));
             Assert.That(second.Resources.ReceiveBytesPerSecond, Is.GreaterThan(0));
+            Assert.That(second.Resources.ReceivedBytesSinceStart, Is.EqualTo(600));
+            Assert.That(second.Resources.CpuKernelPercent, Is.Zero);
+            Assert.That(source.MeterReadings?.UserCpuPercent, Is.EqualTo(30).Within(0.01));
         });
     }
 
@@ -205,6 +264,10 @@ public sealed class LinuxFrameSourceTests
         });
         var duplicated = source.Capture(new SamplingOptions(PrimaryDrive: "sdb", SecondaryDrive: "sdb")).Full.Resources;
         Assert.That(duplicated.SecondaryDiskName, Is.Empty);
+
+        var noSecondary = source.Capture(new SamplingOptions(PrimaryDrive: "sda", SecondaryDrive: "")).Full.Resources;
+        Assert.That(noSecondary.DiskName, Is.EqualTo("sda"));
+        Assert.That(noSecondary.SecondaryDiskName, Is.Empty);
     }
 
     [Test]
@@ -217,6 +280,44 @@ public sealed class LinuxFrameSourceTests
             Assert.That(volume?.Path, Is.EqualTo("/data disk"));
             Assert.That(LinuxDiskCapacity.ParseMount("11 10 8:1 /nested /data rw - ext4 /dev/sda1 rw"), Is.Null);
         });
+    }
+
+    [Test]
+    public async Task AmdGpuEngineTimeIsDeduplicatedAndSurvivesUsageArchiveReload()
+    {
+        using var fixture = new ProcFixture();
+        fixture.AddAmdGpu();
+        using var source = fixture.CreateSource();
+        var options = new SamplingOptions();
+        fixture.Write(100, 100, 10, 200, 100, 100);
+        fixture.WriteGpuClient(100_000_000);
+        var first = source.Capture(options).Full;
+        Assert.That(first.Processes.Single().GpuPercent, Is.Null);
+
+        fixture.Write(110, 110, 15, 200, 100, 100);
+        fixture.WriteGpuClient(120_000_000);
+        var next = source.Capture(options).Full;
+        Assert.That(next.Processes.Single().GpuPercent * next.IntervalSeconds / 100,
+            Is.EqualTo(0.04).Within(0.000001));
+
+        var session = new MonitorSession(() => throw new InvalidOperationException(), () => options,
+            action => action(), identityPolicy: ProcessIdentityPolicy.ExactPaths);
+        session.Record(first, first);
+        session.Record(next, next);
+        Assert.That(session.Usage.Apps.Single().GpuSeconds, Is.EqualTo(0.04).Within(0.000001));
+
+        var archive = new UsageArchive(TimeZoneInfo.Utc, ProcessIdentityPolicy.ExactPaths, "boot");
+        archive.Add(first);
+        archive.Add(next);
+        var store = new LinuxUsageArchiveStore(fixture.UsagePath, "boot");
+        await store.SaveAsync(archive.Export());
+        var restored = await store.LoadAsync();
+        var day = DateOnly.FromDateTime(next.Timestamp.UtcDateTime);
+        Assert.That(restored.Query(day, day).Period.Apps.Single().GpuSeconds, Is.EqualTo(0.04).Within(0.000001));
+
+        fixture.Write(120, 120, 1, 201, 100, 100);
+        fixture.WriteGpuClient(130_000_000);
+        Assert.That(source.Capture(options).Full.Processes.Single().GpuPercent, Is.Null);
     }
 
     private sealed class ProcFixture : IDisposable
@@ -235,6 +336,26 @@ public sealed class LinuxFrameSourceTests
         }
 
         public LinuxFrameSource CreateSource() => new(Proc, Sys, 100);
+
+        public string UsagePath => Path.Combine(_root, "usage.json");
+
+        public void AddAmdGpu()
+        {
+            var card = Directory.CreateDirectory(Path.Combine(Sys, "class", "drm", "card0"));
+            var device = Directory.CreateDirectory(Path.Combine(Sys, "devices", "0000:01:00.0"));
+            Directory.CreateSymbolicLink(Path.Combine(card.FullName, "device"), device.FullName);
+            Directory.CreateSymbolicLink(Path.Combine(device.FullName, "driver"), "amdgpu");
+        }
+
+        public void WriteGpuClient(ulong nanoseconds)
+        {
+            var info = Directory.CreateDirectory(Path.Combine(Proc, "42", "fdinfo")).FullName;
+            var text = $"drm-driver:\tamdgpu\ndrm-pdev:\t0000:01:00.0\ndrm-client-id:\t9\n" +
+                $"drm-engine-gfx:\t{nanoseconds} ns\ndrm-engine-compute:\t{nanoseconds} ns\n";
+            File.WriteAllText(Path.Combine(info, "3"), text);
+            File.WriteAllText(Path.Combine(info, "4"), text);
+        }
+
 
         public void WriteSocketTables()
         {

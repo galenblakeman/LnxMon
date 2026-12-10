@@ -81,6 +81,22 @@ public sealed class LinuxIncidentRecordingTests
         }
     }
 
+    [Test]
+    public void RestartRecoveryUsesTheSelectedRetentionWindow()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var clock = 3600 * Stopwatch.Frequency;
+        var session = new MonitorSession(() => throw new InvalidOperationException(),
+            () => new SamplingOptions(), action => action());
+        session.Record(Sample(1, 42, 100) with { Timestamp = now.AddMinutes(-20) });
+        session.Record(Sample(2, 42, 100) with { Timestamp = now.AddMinutes(-5) });
+        var history = LinuxIncidentRecording.Capture(session, null, CaptureMetric.Cpu);
+
+        Assert.That(LinuxLiveHistoryStore.Recover(history, now, clock, TimeSpan.FromMinutes(30)), Has.Length.EqualTo(2));
+        Assert.That(LinuxLiveHistoryStore.Recover(history, now, clock, TimeSpan.FromMinutes(10)), Has.Length.EqualTo(1));
+        Assert.That(LinuxLiveHistoryStore.Recover(history, now, clock, TimeSpan.FromMinutes(2)), Is.Empty);
+    }
+
     private static MonitorSample Sample(int seconds, int pid, long start) =>
         new(new DateTimeOffset(2026, 12, 7, 12, 0, seconds, TimeSpan.Zero), 50,
             [new ProcessUsage(pid, start, "worker", 50)

@@ -7,6 +7,37 @@ namespace MonCore.Linux.Tests;
 public sealed class LinuxStartupInventoryTests
 {
     [Test]
+    public void LoginStartupWritesAQuotedCommandAndPreservesUnmanagedEntries()
+    {
+        using var folder = new TempLoginDirectory(Directory.CreateTempSubdirectory("lnxmon-login-"));
+        var entry = Path.Combine(folder.Directory.FullName, "autostart", "lnxmon.desktop");
+        var launcher = Path.Combine(folder.Directory.FullName, "dotnet launcher");
+        var assembly = Path.Combine(folder.Directory.FullName, "LnxMon 100%.dll");
+        File.WriteAllText(launcher, "");
+        File.WriteAllText(assembly, "");
+        var startup = new LinuxLoginStartup(entry, launcher, assembly);
+        Assert.That(startup.IsEnabled(), Is.False);
+
+        startup.SetEnabled(true);
+        Assert.That(startup.IsEnabled(), Is.True);
+        Assert.That(File.ReadAllText(entry), Does.Contain($"Exec=\"{launcher}\" \"{assembly.Replace("%", "%%")}\""));
+        startup.SetEnabled(false);
+        Assert.That(File.Exists(entry), Is.False);
+
+        const string unmanaged = "[Desktop Entry]\nName=External\n";
+        File.WriteAllText(entry, unmanaged);
+        Assert.Throws<IOException>(() => startup.SetEnabled(true));
+        Assert.Throws<IOException>(() => startup.SetEnabled(false));
+        Assert.That(File.ReadAllText(entry), Is.EqualTo(unmanaged));
+    }
+
+    private sealed class TempLoginDirectory(DirectoryInfo directory) : IDisposable
+    {
+        public DirectoryInfo Directory => directory;
+        public void Dispose() => directory.Delete(recursive: true);
+    }
+
+    [Test]
     public void UserHiddenEntrySuppressesSystemEntryWithSameFileName()
     {
         using var files = new StartupFixture();
