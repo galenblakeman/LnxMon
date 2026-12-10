@@ -107,6 +107,7 @@ public sealed class LinuxFrameSource : IFrameSource
                 CpuAvailable = cpuAvailable,
                 ParentProcessId = process.ParentPid,
                 ThreadCount = process.ThreadCount,
+                HandleCount = process.FileDescriptorCount,
                 GpuPercent = gpuAvailable ? gpuPercent : null,
                 GpuId = gpuAvailable ? amdDevice! : "",
                 ImagePath = process.ExecutablePath
@@ -254,7 +255,7 @@ internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? Act
     public long? LinkBitsPerSecond { get; init; }
 }
 internal sealed record RawProcess(int Pid, int ParentPid, string Name, long StartMicroseconds,
-    ulong CpuTicks, ulong? ResidentBytes, long? ThreadCount, ulong? IoBytes, string ExecutablePath);
+    ulong CpuTicks, ulong? ResidentBytes, long? ThreadCount, ulong? IoBytes, string ExecutablePath, long? FileDescriptorCount);
 internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestamp, RawCpu Cpu,
     IReadOnlyList<RawCpu> LogicalCpu, ulong? MemoryTotalBytes, ulong? MemoryAvailableBytes,
     ulong? MemoryCachedBytes, RawCounter? Disk, RawCounter? SecondaryDisk, RawCounter? Network,
@@ -317,7 +318,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             if (!int.TryParse(Path.GetFileName(path), CultureInfo.InvariantCulture, out var pid)) continue;
             try
             {
-                var process = ParseProcess(path, pid);
+                var process = ParseProcess(path, pid, monitoring.CollectFileDescriptorCounts);
                 if (process is not null) processes.Add(pid, process);
                 else unavailable++;
             }
@@ -360,7 +361,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         return hasZswap ? total : null;
     }
 
-    private RawProcess? ParseProcess(string path, int pid)
+    private RawProcess? ParseProcess(string path, int pid, bool collectFileDescriptors)
     {
         var stat = File.ReadAllText(Path.Combine(path, "stat"));
         var open = stat.IndexOf('(');
@@ -391,10 +392,23 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         try { executable = new FileInfo(Path.Combine(path, "exe")).LinkTarget ?? ""; }
         catch (IOException) { executable = ""; }
         catch (UnauthorizedAccessException) { executable = ""; }
+        var startMicroseconds = start * 1_000_000 / clockTicksPerSecond;
+        long? descriptors = null;
+        if (collectFileDescriptors)
+        {
+            try
+            {
+                var total = Directory.EnumerateFileSystemEntries(Path.Combine(path, "fd")).LongCount();
+                if (ReadStartMicroseconds(procRoot, pid, clockTicksPerSecond) == startMicroseconds)
+                    descriptors = total;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
         return new RawProcess(pid, parent, stat[(open + 1)..close],
-            start * 1_000_000 / clockTicksPerSecond, user + system,
+            startMicroseconds, user + system,
             residentPages >= 0 ? (ulong)residentPages * (ulong)Environment.SystemPageSize : null,
-            threads, ioBytes, executable);
+            threads, ioBytes, executable, descriptors);
     }
 
     private RawCounter? ReadDisk(string? selected, string? excluded = null)

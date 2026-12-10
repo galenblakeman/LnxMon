@@ -92,6 +92,12 @@ with subprocess.Popen([mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text
     assert {"sample_performance", "get_process_network_traffic"} <= {tool["name"] for tool in tools}
     live = request(3, "tools/call", {"name": "sample_performance", "arguments": {"durationSeconds": 1}})
     assert len(live["structuredContent"]["samples"]) == 1
+    bucketed = request(5, "tools/call", {"name": "sample_performance",
+        "arguments": {"durationSeconds": 2, "outputIntervalSeconds": 2}})["structuredContent"]
+    assert len(bucketed["samples"]) == 1
+    bucket_cpu = bucketed["samples"][0]["metrics"]["cpuPercent"]
+    assert bucket_cpu["validCount"] == 2
+    assert bucket_cpu["minimum"] <= bucket_cpu["average"] <= bucket_cpu["maximum"]
     saved = request(4, "tools/call", {"name": "read_incident_bundle", "arguments": {"filePath": incident}})
     assert saved["structuredContent"]["summary"]["observations"] == 2
     server.stdin.close()

@@ -17,8 +17,13 @@ public static class LinuxDiagnosis
     ];
 
     public static async Task<object> SlowdownAsync(DateTimeOffset? incidentUtc, string? incidentPath,
-        bool includeNames, CancellationToken cancellationToken)
+        bool includeNames, CancellationToken cancellationToken, string? captureFolder = null,
+        IReadOnlyList<MonitorSample>? sessionSamples = null)
     {
+        if (captureFolder is not null && (incidentUtc is null || incidentPath is not null ||
+            !Path.IsPathFullyQualified(captureFolder) || !Directory.Exists(captureFolder)))
+            throw new ArgumentException("captureFolder requires an existing absolute folder and incidentUtc, without incidentPath.");
+
         if (incidentPath is not null)
         {
             var recording = IncidentRecording.Load(LinuxSavedReports.IncidentPath(incidentPath));
@@ -40,7 +45,7 @@ public static class LinuxDiagnosis
 
         var pointsNearTime = (LinuxSavedReports.ReadCheckpoint()?.Observations ?? [])
             .Select(row => row.Sample).Where(sample => (sample.Timestamp - time).Duration() <= TimeSpan.FromSeconds(15)).ToArray();
-        var automaticCapture = FindCapture(time, cancellationToken);
+        var automaticCapture = FindCapture(time, cancellationToken, captureFolder);
         var minute = new DateTimeOffset(time.UtcTicks - time.UtcTicks % TimeSpan.TicksPerMinute, TimeSpan.Zero);
         var context = await LinuxSavedReports.TrendAsync(minute, minute.AddMinutes(1),
             [ResourceTrendMetric.Cpu, ResourceTrendMetric.MemoryPercent, ResourceTrendMetric.PrimaryDiskLatency,
@@ -48,15 +53,62 @@ public static class LinuxDiagnosis
         return new
         {
             Source = "desktopHistory", IncidentUtc = time, Detail = Summarize(pointsNearTime, includeNames),
+            SessionContext = sessionSamples is { Count: > 0 } ? Summarize(sessionSamples, includeNames) : null,
             CaptureContext = automaticCapture.Length == 0 ? null : Summarize(automaticCapture, includeNames),
             MinuteContext = context,
             Note = "Minute peaks can occur outside the detailed sample window."
         };
     }
 
-    private static MonitorSample[] FindCapture(DateTimeOffset time, CancellationToken token)
+    public static async Task<object> FailureAsync(string symptom, DateTimeOffset? incidentUtc, string? incidentPath,
+        string? application, bool includeNames, CancellationToken token, string? captureFolder = null,
+        Func<DateTimeOffset, IReadOnlyList<MonitorSample>>? sessionSamples = null)
     {
-        foreach (var file in LinuxSavedReports.RecentIncidentFiles()
+        if (captureFolder is not null && (incidentUtc is null || incidentPath is not null ||
+            !Path.IsPathFullyQualified(captureFolder) || !Directory.Exists(captureFolder)))
+            throw new ArgumentException("captureFolder requires an existing absolute folder and incidentUtc, without incidentPath.");
+
+        if (incidentPath is not null)
+        {
+            // A portable bundle may originate on another host or boot.
+            var resourceContext = await SlowdownAsync(incidentUtc, incidentPath, includeNames, token);
+            return new
+            {
+                Status = "unavailable", Symptom = symptom, Finding = "undetermined",
+                JournalCoverage = new { Complete = false, Reason = "incidentHasNoJournalEvidence" },
+                ResourceContext = resourceContext
+            };
+        }
+
+        var evidence = await LinuxFailureJournal.DiagnoseAsync(symptom, incidentUtc, application, token);
+        var time = incidentUtc ?? evidence.Groups.FirstOrDefault()?.LastUtc;
+        object? context = null;
+        string? contextError = null;
+        if (time is { } center)
+        {
+            try
+            {
+                context = await SlowdownAsync(center, null, includeNames, token, captureFolder, sessionSamples?.Invoke(center));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                or System.Text.Json.JsonException)
+            {
+                contextError = "savedResourceEvidenceUnavailable";
+            }
+        }
+        return new
+        {
+            evidence.Status, Symptom = symptom, IncidentUtc = time,
+            Finding = evidence.Groups.Length == 0 ? "undetermined" :
+                symptom == "freeze" ? "watchdogTimeoutObserved" : "coredumpRecorded",
+            Journal = LinuxFailureJournal.Project(evidence, includeNames),
+            ResourceContext = context, ResourceContextError = contextError
+        };
+    }
+
+    private static MonitorSample[] FindCapture(DateTimeOffset time, CancellationToken token, string? folder)
+    {
+        foreach (var file in LinuxSavedReports.RecentIncidentFiles(folder)
             .Where(file => (new DateTimeOffset(file.LastWriteTimeUtc) - time).Duration() <= TimeSpan.FromMinutes(15))
             .OrderBy(file => (new DateTimeOffset(file.LastWriteTimeUtc) - time).Duration()).Take(4))
         {

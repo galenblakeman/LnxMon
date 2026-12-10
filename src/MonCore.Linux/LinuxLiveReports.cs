@@ -4,7 +4,10 @@ using MonCore.Monitoring;
 namespace MonCore.Linux;
 
 public sealed record LinuxProcessReading(int Pid, string Name, long StartToken, string Domain,
-    double? CpuPercent, ulong? ResidentBytes, double? IoBytesPerSecond, double? GpuPercent, long? ThreadCount);
+    double? CpuPercent, ulong? ResidentBytes, double? IoBytesPerSecond, double? GpuPercent, long? ThreadCount)
+{
+    public long? HandleCount { get; init; }
+}
 
 public sealed record LinuxLiveWindow(IReadOnlyList<MonitorSample> Samples, NetworkConnectionsFrame? Connections,
     UsageLedger Usage, SamplingError? Error, LinuxMeterReadings? Meters)
@@ -15,16 +18,21 @@ public sealed record LinuxLiveWindow(IReadOnlyList<MonitorSample> Samples, Netwo
 public static class LinuxLiveReports
 {
     public static async Task<LinuxLiveWindow> SampleAsync(int durationSeconds, CancellationToken cancellationToken,
-        bool connections = false, SamplingOptions? devices = null, bool processTraffic = false)
+        bool connections = false, SamplingOptions? devices = null, bool processTraffic = false,
+        bool collectFileDescriptors = false)
     {
-        if (durationSeconds is < 0 or > 60)
+        if (durationSeconds is < 0 or > 300)
             throw new ArgumentOutOfRangeException(nameof(durationSeconds));
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("Live monitoring requires Linux procfs and sysfs.");
 
         LinuxFrameSource? collector = null;
         var session = LinuxMonitorSession.Create(
-            () => new LinuxMonitoringOptions(ProcessTraffic: processTraffic) { CollectConnections = connections || processTraffic },
+            () => new LinuxMonitoringOptions(ProcessTraffic: processTraffic)
+            {
+                CollectConnections = connections || processTraffic,
+                CollectFileDescriptorCounts = collectFileDescriptors
+            },
             () => (devices ?? new SamplingOptions()) with { RetainAll = true }, action => action(), source => collector = source);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         stop.CancelAfter(TimeSpan.FromSeconds(durationSeconds + 10));
@@ -63,7 +71,7 @@ public static class LinuxLiveReports
     public static LinuxProcessReading Process(ProcessUsage process) =>
         new(process.ProcessId, process.Name, process.Identity.StartToken, process.Identity.Domain.ToString(),
             process.ObservedCpuPercent, process.WorkingSetBytes, process.IoBytesPerSecond, process.GpuPercent,
-            process.ThreadCount);
+            process.ThreadCount) { HandleCount = process.HandleCount };
 
     public static LinuxProcessReading[] Processes(MonitorSample sample, string sort, int limit, string? filter = null) =>
         sample.Processes
@@ -77,6 +85,7 @@ public static class LinuxLiveReports
                 "io" => process.IoBytesPerSecond,
                 "gpu" => process.GpuPercent,
                 "threads" => process.ThreadCount,
+                "handles" => process.HandleCount,
                 _ => throw new ArgumentException($"Unknown process sort '{sort}'.")
             })
             .ThenBy(process => process.ProcessId)
@@ -111,7 +120,7 @@ public static class LinuxLiveReports
         };
     }
 
-    public static object Hardware(MonitorSample sample) => new
+    public static object Hardware(MonitorSample sample, bool includeIdentifiers = false) => new
     {
         OperatingSystem = RuntimeInformation.OSDescription,
         Architecture = RuntimeInformation.OSArchitecture.ToString(),
@@ -123,7 +132,8 @@ public static class LinuxLiveReports
         PrimaryDisk = AvailableName(sample.Resources.DiskName),
         SecondaryDisk = AvailableName(sample.Resources.SecondaryDiskName),
         NetworkInterface = AvailableName(sample.Resources.NetworkName),
-        sample.Resources.LinkBitsPerSecond
+        sample.Resources.LinkBitsPerSecond,
+        Identifiers = includeIdentifiers ? new { BoardSerial = LinuxHardwareInventory.BoardSerial() } : null
     };
 
     public static object Devices(LinuxLiveWindow window)
@@ -140,17 +150,32 @@ public static class LinuxLiveReports
         };
     }
 
-    public static object Usage(LinuxLiveWindow window, int limit, string? filter = null)
+    public static object Usage(LinuxLiveWindow window, int limit, string? filter = null, string sort = "cpu-time") =>
+        Usage(window.Usage, limit, filter, sort, window.Samples[0].Timestamp, window.Latest.Timestamp,
+            window.Samples.Sum(point => point.IntervalSeconds));
+
+    public static object Usage(UsageLedger usage, int limit, string? filter, string sort,
+        DateTimeOffset since, DateTimeOffset? until, double observedSeconds, string? source = null)
     {
-        var apps = window.Usage.Apps.Where(app => string.IsNullOrEmpty(filter) ||
+        var apps = usage.Apps.Where(app => string.IsNullOrEmpty(filter) ||
             app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var ranked = sort switch
+        {
+            "io" => apps.OrderByDescending(app => app.IoBytes),
+            "gpu-time" => apps.OrderByDescending(app => app.GpuSeconds),
+            "processes" => apps.OrderByDescending(app => app.Lifetimes),
+            "last-active" => apps.OrderByDescending(app => app.LastActive?.Timestamp),
+            _ => apps.OrderByDescending(app => app.CpuTicks)
+        };
         return new
         {
-            Since = window.Samples[0].Timestamp, Until = window.Latest.Timestamp,
-            ObservedSeconds = window.Samples.Sum(point => point.IntervalSeconds),
-            window.Usage.MachineBusyTicks, window.Usage.NotAttributedCpuTicks, Matched = apps.Length,
-            Apps = apps.OrderByDescending(app => app.CpuTicks).Take(limit)
-                .Select(app => new { app.Name, app.CpuTicks, app.IoBytes, app.GpuSeconds, app.Lifetimes, app.Running }).ToArray()
+            Source = source ?? "freshWindow", Since = since, Until = until, ObservedSeconds = observedSeconds,
+            usage.MachineBusyTicks, usage.NotAttributedCpuTicks, Matched = apps.Length,
+            Apps = ranked.Take(limit).Select(app => new
+            {
+                app.Name, app.CpuTicks, app.IoBytes, app.GpuSeconds, app.Lifetimes, app.Running,
+                LastActiveUtc = app.LastActive?.Timestamp
+            }).ToArray()
         };
     }
 

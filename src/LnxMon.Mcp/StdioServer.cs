@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 internal sealed class StdioServer
 {
@@ -12,7 +14,8 @@ internal sealed class StdioServer
     public StdioServer(string version)
     {
         _version = version;
-        _tools = [.. LiveTools.Catalog(new RecentSamples()), .. SavedTools.Catalog, .. _watch.Catalog];
+        var recent = new RecentSamples();
+        _tools = [.. LiveTools.Catalog(recent), .. SavedTools.Catalog(recent), .. _watch.Catalog];
     }
 
     private readonly object _gate = new();
@@ -145,7 +148,7 @@ internal sealed class StdioServer
                 {
                     var arguments = new ToolArguments(Field(parameters, "arguments"), tool.Parameters);
                     var report = await tool.Invoke(arguments, stop.Token);
-                    if (!stop.IsCancellationRequested) ToolResult(id, report, null);
+                    if (!stop.IsCancellationRequested) ToolResult(id, report, null, tool.Name);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                 catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or TimeoutException or InvalidDataException or JsonException)
@@ -173,11 +176,56 @@ internal sealed class StdioServer
     private static JsonElement Field(JsonElement value, string name) =>
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(name, out var field) ? field : default;
 
-    private static void ToolResult(JsonElement id, object? report, string? error)
+    private const int MaximumToolResponseBytes = 256 * 1024;
+
+    private static void ToolResult(JsonElement id, object? report, string? error, string? tool = null)
     {
-        var content = new[] { new { Type = "text", Text = error ?? JsonSerializer.Serialize(report, Json) } };
-        if (error is null) Result(id, new { Content = content, StructuredContent = report, IsError = false });
-        else Result(id, new { Content = content, IsError = true });
+        if (error is not null)
+        {
+            Result(id, new { Content = new[] { new { Type = "text", Text = error } }, IsError = true });
+            return;
+        }
+
+        var data = JsonSerializer.SerializeToNode(report, Json)!.AsObject();
+        data["schemaVersion"] = 1;
+        if (!data.ContainsKey("status"))
+            data["status"] = data["available"]?.GetValue<bool>() == false ? "unavailable" :
+                data["partial"]?.GetValue<bool>() == true ? "partial" : "ok";
+        var rows = new[] { "samples", "processes", "services", "connections", "apps", "incidents", "groups" }
+            .Select(name => data[name]).OfType<JsonArray>().FirstOrDefault();
+        while (true)
+        {
+            var content = new[] { new { Type = "text", Text = data.ToJsonString(Json) } };
+            var message = JsonSerializer.Serialize(new
+            {
+                Jsonrpc = "2.0", Id = id,
+                Result = new { Content = content, StructuredContent = data, IsError = false }
+            }, Json);
+            if (Encoding.UTF8.GetByteCount(message) <= MaximumToolResponseBytes)
+            {
+                Console.WriteLine(message);
+                return;
+            }
+
+            if (rows is null || rows.Count <= 1)
+            {
+                ToolResult(id, null, "The tool result exceeds the response size limit. Request fewer rows.");
+                return;
+            }
+
+            var remove = Math.Max(1, rows.Count / 4);
+            var keepNewest = tool == "get_performance_history";
+            for (var index = 0; index < remove; index++)
+                rows.RemoveAt(keepNewest ? 0 : rows.Count - 1);
+            data["truncated"] = true;
+            if (data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
+            if (data["offset"] is JsonValue offset)
+            {
+                var next = offset.GetValue<int>() + rows.Count;
+                data["hasMore"] = true;
+                data[tool == "read_incident_bundle" ? "nextStartIndex" : "nextOffset"] = next;
+            }
+        }
     }
 
     private static void Result(JsonElement id, object result) =>

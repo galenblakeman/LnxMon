@@ -26,6 +26,12 @@ public sealed record LinuxWatchOptions(string Folder, CaptureMetric Metric, doub
             "secondary-disk" or "secondarydisk" => CaptureMetric.SecondaryDisk,
             "network" => CaptureMetric.Network,
             "gpu" => CaptureMetric.Gpu,
+            "cputemperature" => CaptureMetric.CpuTemperature,
+            "gputemperature" => CaptureMetric.GpuTemperature,
+            "primarydisktemperature" => CaptureMetric.PrimaryDiskTemperature,
+            "secondarydisktemperature" => CaptureMetric.SecondaryDiskTemperature,
+            "primarydisklatency" => CaptureMetric.PrimaryDiskLatency,
+            "secondarydisklatency" => CaptureMetric.SecondaryDiskLatency,
             _ => throw new ArgumentException("Unknown watch metric.")
         };
 }
@@ -55,10 +61,10 @@ public static class LinuxIncidentWatch
             if (stop.IsCancellationRequested) return;
             var sampleDevice = options.Metric switch
             {
-                CaptureMetric.PrimaryDisk => sample.Resources.DiskName,
-                CaptureMetric.SecondaryDisk => sample.Resources.SecondaryDiskName,
+                CaptureMetric.PrimaryDisk or CaptureMetric.PrimaryDiskTemperature or CaptureMetric.PrimaryDiskLatency => sample.Resources.DiskName,
+                CaptureMetric.SecondaryDisk or CaptureMetric.SecondaryDiskTemperature or CaptureMetric.SecondaryDiskLatency => sample.Resources.SecondaryDiskName,
                 CaptureMetric.Network => sample.Resources.NetworkId,
-                CaptureMetric.Gpu => sample.Resources.GpuId,
+                CaptureMetric.Gpu or CaptureMetric.GpuTemperature => sample.Resources.GpuId,
                 _ => null
             };
             if (sampleDevice != device)

@@ -1,12 +1,16 @@
 using System.Text.Json;
 using MonCore.Linux;
+using MonCore.Monitoring;
 
 internal static class LiveTools
 {
     private static readonly ToolParameter Pid = Integer("pid", 1, int.MaxValue);
-    private static readonly ToolParameter Token = Integer("expectedStartToken", 0, long.MaxValue);
+    private static readonly ToolParameter Token = new("expectedStartToken", "integer", 0, long.MaxValue, DecimalString: true);
     private static readonly ToolParameter Domain = new("expectedDomain", "string", Choices: ["UnixMicroseconds"]);
     private static readonly ToolParameter Limit = Integer("limit", 1, 200);
+
+    internal static readonly ToolParameter UsageSort =
+        new("sort", "string", Choices: ["cpu-time", "io", "gpu-time", "processes", "last-active"]);
 
     public static Tool[] Catalog(RecentSamples recent) =>
     [
@@ -14,14 +18,22 @@ internal static class LiveTools
             async (_, ct) =>
             {
                 var window = await recent.SampleAsync(1, ct);
-                return new { System = LinuxLiveReports.Resources(window.Latest), Error = window.Error?.ToString() };
+                var sample = window.Latest;
+                return new
+                {
+                    TimestampUtc = sample.Timestamp, sample.IntervalSeconds, sample.IsGap,
+                    Status = sample.IsGap ? "unavailable" : "ok",
+                    System = LinuxLiveReports.Resources(sample), Error = window.Error?.ToString()
+                };
             }),
-        new("get_hardware_info", "Inspect the processor, memory and monitored devices.", [],
-            async (_, ct) => LinuxLiveReports.Hardware((await LinuxLiveReports.SampleAsync(0, ct)).Latest)),
+        new("get_hardware_info", "Inspect the processor, memory and monitored devices. Include hardware identifiers only on request.",
+            [new("includeIdentifiers", "boolean")],
+            async (a, ct) => LinuxLiveReports.Hardware((await LinuxLiveReports.SampleAsync(0, ct)).Latest,
+                a.Bool("includeIdentifiers"))),
         new("get_monitored_devices", "List available disk, network interface and GPU identifiers.", [],
             async (_, ct) => LinuxLiveReports.Devices(await LinuxLiveReports.SampleAsync(0, ct))),
         new("list_processes", "Rank observed Linux processes. CPU is percent of the whole machine.",
-            [new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads"]),
+            [new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
                 new("filter", "string", MaxLength: 256), Limit],
             async (a, ct) =>
             {
@@ -42,7 +54,9 @@ internal static class LiveTools
                 var window = await recent.SampleAsync(1, ct);
                 var sample = window.Latest;
                 var process = LinuxLiveReports.FindProcess(sample, pid!.Value, token, domain);
-                return new { sample.Timestamp, sample.UnavailableProcesses, Found = process is not null, Process = process };
+                var status = process is not null ? "available" :
+                    token is not null && sample.Processes.Any(item => item.ProcessId == pid) ? "identityMismatch" : "notObserved";
+                return new { sample.Timestamp, sample.UnavailableProcesses, Status = status, Found = process is not null, Process = process };
             }),
         new("sample_performance", "Collect a bounded 1–60 second performance window with optional exact process identity.",
             [Integer("durationSeconds", 1, 60), Integer("outputIntervalSeconds", 1, 10), Pid, Token, Domain],
@@ -54,26 +68,11 @@ internal static class LiveTools
                 if (duration % interval != 0) throw new ArgumentException("outputIntervalSeconds must divide durationSeconds.");
 
                 var window = await recent.SampleAsync(duration, ct);
-                var first = window.Samples[0];
-                var baseline = pid is { } id ? LinuxLiveReports.FindProcess(first, id, token, domain) : null;
-                return new
-                {
-                    StartedAt = first.Timestamp, EndedAt = window.Latest.Timestamp,
-                    RequestedSeconds = duration, OutputIntervalSeconds = interval,
-                    ObservedSeconds = window.Samples.Sum(sample => sample.IntervalSeconds),
-                    Error = window.Error?.ToString(),
-                    Samples = window.Samples.Skip(1).Where((_, index) => (index + 1) % interval == 0)
-                        .Select(sample => new
-                        {
-                            System = LinuxLiveReports.Resources(sample),
-                            Process = baseline is null ? null :
-                                LinuxLiveReports.FindProcess(sample, baseline.Pid, baseline.StartToken, baseline.Domain)
-                        }).ToArray()
-                };
+                return PerformanceBuckets.Report(window, duration, interval, pid, token, domain);
             }),
         new("get_performance_history", "Read up to 120 seconds of retained samples from this MCP connection.",
             [Integer("seconds", 1, 120), Integer("top", 1, 20),
-                new("endUtc", "string", MaxLength: 40), new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads"]),
+                new("endUtc", "string", MaxLength: 40), new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
                 Pid, Token, Domain],
             (a, _) =>
             {
@@ -85,31 +84,93 @@ internal static class LiveTools
                     a.Int("top") ?? 5, pid, token, domain));
             }),
         new("list_services", "List observed systemd services from the system or current-user manager.",
-            [new("user", "boolean"), new("filter", "string", MaxLength: 256), Limit],
+            [new("user", "boolean"), new("filter", "string", MaxLength: 256), Limit,
+                new("sort", "string", Choices: ["cpu", "memory", "io", "name"]), new("includeWorkers", "boolean")],
             async (a, ct) =>
             {
                 var user = a.Bool("user");
                 var result = await LinuxServiceInventory.ReadAsync(user, ct);
                 var filter = a.String("filter") ?? "";
+                var sort = a.String("sort");
                 var matches = result.Services.Where(service => service.Unit.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                     service.Description.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var workers = a.OptionalBool("includeWorkers");
+                var sample = sort is "cpu" or "memory" or "io" || workers is not null;
+                var window = sample && matches.Any(service => service.MainProcess is not null)
+                    ? await recent.SampleAsync(sort is "cpu" or "io" ? 5 : 1, ct) : null;
+                var latest = window?.Latest.Processes.ToDictionary(process => process.Identity);
+                var groups = workers != false && latest is not null
+                    ? latest.Keys.Select(identity => (Identity: identity, Group: LinuxServiceInventory.ReadUnifiedProcessGroup(identity)))
+                        .Where(row => row.Group is not null).ToArray() : [];
+                var rows = matches.Select(service =>
+                {
+                    var main = service.MainProcess is { } identity ? latest?.GetValueOrDefault(identity) : null;
+                    var root = main is not null ? groups.FirstOrDefault(row => row.Identity == main.Identity).Group : null;
+                    // Match the manager's verified main-process cgroup and all descendants of this unit.
+                    var unitRoot = root is null ? null : ServiceGroupRoot(root, service.Unit);
+                    var members = unitRoot is not null ? groups.Where(row => row.Group == unitRoot ||
+                        row.Group!.StartsWith(unitRoot + "/", StringComparison.Ordinal)).Select(row => row.Identity).ToHashSet() :
+                        main is null ? [] : new HashSet<ProcessLifetimeIdentity> { main.Identity };
+                    var samples = window?.Samples.Skip(1).Where(reading => !reading.IsGap && reading.IntervalSeconds > 0);
+                    var observations = samples?.Select(reading => (reading.IntervalSeconds,
+                        Processes: reading.Processes.Where(process => members.Contains(process.Identity)).ToArray())).ToArray() ?? [];
+                    var current = latest?.Values.Where(process => members.Contains(process.Identity)).ToArray() ?? [];
+                    return new
+                    {
+                        service.Unit, service.Load, service.Active, service.Sub, service.Description,
+                        service.Enablement, service.MainProcess,
+                        MetricsScope = unitRoot is null ? "mainProcess" : "observedCgroupProcesses",
+                        WorkersAvailable = unitRoot is not null,
+                        MetadataTruncated = current.Length > 200,
+                        Workers = unitRoot is null ? null : current.Where(process => process.Identity != main!.Identity)
+                            .Take(200).Select(LinuxLiveReports.Process).ToArray(),
+                        Metrics = current.Length == 0 ? null : new
+                        {
+                            Cpu = ObservedAverage(observations, process => process.ObservedCpuPercent),
+                            ResidentBytes = current.All(process => process.WorkingSetBytes is not null)
+                                ? current.Sum(process => (double)process.WorkingSetBytes!.Value) : (double?)null,
+                            Io = ObservedAverage(observations, process => process.IoBytesPerSecond)
+                        }
+                    };
+                }).ToArray();
+                var ordered = sort switch
+                {
+                    "cpu" => rows.OrderByDescending(row => row.Metrics?.Cpu),
+                    "memory" => rows.OrderByDescending(row => row.Metrics?.ResidentBytes),
+                    "io" => rows.OrderByDescending(row => row.Metrics?.Io),
+                    "name" => rows.OrderBy(row => row.Unit, StringComparer.OrdinalIgnoreCase),
+                    _ => rows.AsEnumerable()
+                };
                 return new
                 {
                     Scope = user ? "user" : "system", result.Available, result.Error, result.Warning,
-                    Matched = matches.Length, Services = matches.Take(a.Int("limit") ?? 50).ToArray()
+                    IncludeWorkers = workers ?? true, WorkersAvailable = rows.Any(row => row.WorkersAvailable),
+                    Matched = matches.Length, Services = ordered.Take(a.Int("limit") ?? 50).ToArray()
                 };
             }),
-        new("get_usage", "Collect app CPU, I/O and GPU usage over a fresh 1–60 second window.",
-            [Integer("durationSeconds", 1, 60), Limit, new("filter", "string", MaxLength: 256)],
-            async (a, ct) => LinuxLiveReports.Usage(await recent.SampleAsync(a.Int("durationSeconds") ?? 5, ct),
-                a.Int("limit") ?? 20, a.String("filter"))),
+        new("get_usage", "Collect app usage over a fresh 1–60 second window or read observed MCP session totals.",
+            [Integer("durationSeconds", 1, 60), Limit, new("filter", "string", MaxLength: 256),
+                UsageSort, new("scope", "string", Choices: ["window", "session"])],
+            async (a, ct) =>
+            {
+                var limit = a.Int("limit") ?? 20;
+                var filter = a.String("filter");
+                var sort = a.String("sort") ?? "cpu-time";
+                var duration = a.Int("durationSeconds");
+                if (a.String("scope") == "session")
+                {
+                    if (duration is not null) throw new ArgumentException("durationSeconds requires window scope.");
+                    return recent.Usage(limit, filter, sort);
+                }
+                return LinuxLiveReports.Usage(await recent.SampleAsync(duration ?? 5, ct), limit, filter, sort);
+            }),
         new("get_process_network_traffic", "Sample attributable Linux TCP bytes and rates. Coverage and rates can be unavailable.",
             [Pid, Token, Domain, Limit, new("sort", "string", Choices: ["receive", "send", "received", "sent"]),
                 Integer("durationSeconds", 1, 60)],
             async (a, ct) =>
             {
                 var (pid, token, domain) = Identity(a);
-                var window = await LinuxLiveReports.SampleAsync(a.Int("durationSeconds") ?? 5, ct, processTraffic: true);
+                var window = await recent.SampleAsync(a.Int("durationSeconds") ?? 5, ct, processTraffic: true);
                 return LinuxLiveReports.Traffic(window, a.String("sort") ?? "receive", a.Int("limit") ?? 20,
                     pid, token, domain);
             }),
@@ -123,6 +184,30 @@ internal static class LiveTools
                     pid, token, domain);
             })
     ];
+
+    private static string? ServiceGroupRoot(string path, string unit)
+    {
+        var parts = path.Split('/');
+        var unitIndex = Array.LastIndexOf(parts, unit);
+        return unitIndex > 0 ? string.Join('/', parts, 0, unitIndex + 1) : null;
+    }
+
+    private static double? ObservedAverage(
+        IEnumerable<(double IntervalSeconds, ProcessUsage[] Processes)> observations,
+        Func<ProcessUsage, double?> read)
+    {
+        var seconds = 0d;
+        var total = 0d;
+        foreach (var (interval, processes) in observations)
+        {
+            if (processes.Length == 0) continue;
+            var values = processes.Select(read).ToArray();
+            if (values.Any(value => value is null)) continue;
+            seconds += interval;
+            total += values.Sum()!.Value * interval;
+        }
+        return seconds > 0 ? total / seconds : null;
+    }
 
     private static (int? Pid, long? Token, string? Domain) Identity(ToolArguments a)
     {
@@ -155,7 +240,7 @@ internal sealed record Tool(string Name, string Description, ToolParameter[] Par
 }
 
 internal sealed record ToolParameter(string Name, string Type, long? Minimum = null, long? Maximum = null,
-    int? MaxLength = null, string[]? Choices = null, bool Required = false, int? MaxItems = null)
+    int? MaxLength = null, string[]? Choices = null, bool Required = false, int? MaxItems = null, bool DecimalString = false)
 {
     public Dictionary<string, object> Schema()
     {
@@ -171,12 +256,23 @@ internal sealed record ToolParameter(string Name, string Type, long? Minimum = n
             schema["items"] = new { type = "string", @enum = Choices };
         }
         else if (Choices is not null) schema["enum"] = Choices;
-        return schema;
+        return DecimalString
+            ? new() { ["anyOf"] = new object[] { schema, new { type = "string", pattern = "^[0-9]{1,19}$" } } }
+            : schema;
+    }
+
+    internal static bool TryInteger(JsonElement value, bool decimalString, out long number)
+    {
+        number = 0;
+        return value.ValueKind == JsonValueKind.Number ? value.TryGetInt64(out number) :
+            decimalString && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 1 and <= 19 } text &&
+            long.TryParse(text, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out number);
     }
 
     public bool Accepts(JsonElement value) => Type switch
     {
-        "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) &&
+        "integer" => TryInteger(value, DecimalString, out var number) &&
             number >= Minimum && number <= Maximum,
         "string" => value.ValueKind == JsonValueKind.String && value.GetString() is { } text &&
             (MaxLength is null || text.Length <= MaxLength) && (Choices is null || Choices.Contains(text)),
@@ -217,7 +313,8 @@ internal sealed class ToolArguments
     public double Double(string name) => _values[name].GetDouble();
     public double? OptionalDouble(string name) => _values.TryGetValue(name, out var value) ? value.GetDouble() : null;
     public int? Int(string name) => (int?)Long(name);
-    public long? Long(string name) => _values.TryGetValue(name, out var value) ? value.GetInt64() : null;
+    public long? Long(string name) => _values.TryGetValue(name, out var value) &&
+        ToolParameter.TryInteger(value, decimalString: true, out var number) ? number : null;
     public string? String(string name) => _values.TryGetValue(name, out var value) ? value.GetString() : null;
     public bool Bool(string name) => OptionalBool(name) ?? false;
     public bool? OptionalBool(string name) => _values.TryGetValue(name, out var value) ? value.GetBoolean() : null;

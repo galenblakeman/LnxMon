@@ -7,13 +7,14 @@ internal sealed class WatchTools : IAsyncDisposable
     private Task? _worker;
     private LinuxWatchResult _status = new(0, null, "idle");
     private string? _error;
+    private DateTimeOffset? _startedUtc;
 
     public Tool[] Catalog =>
     [
         new("start_incident_watch", "Watch a threshold and save new incidents to an existing folder. Confirm the recording with the user first. " +
-            "Network thresholds are in Mbps. Other thresholds are percentages. Saves after 15 follow-up samples.",
+            "Network uses Mbps, temperature uses Celsius, disk latency uses milliseconds, and utilization uses percent. Saves after 15 follow-up samples.",
             [new("folder", "string", MaxLength: 4096, Required: true),
-                new("metric", "string", Choices: ["cpu", "memory", "primary-disk", "secondary-disk", "network", "gpu"], Required: true),
+                new("metric", "string", MaxLength: 32, Required: true),
                 new("threshold", "number", Required: true), new("holdSeconds", "integer", 1, 300),
                 new("maximumSeconds", "integer", 1, 3600), new("maxCaptures", "integer", 1, 20)],
             (a, ct) => Task.FromResult(Start(LinuxWatchOptions.Create(a.String("folder")!, a.String("metric")!,
@@ -36,6 +37,7 @@ internal sealed class WatchTools : IAsyncDisposable
             var stop = _stop.Token;
             _status = new(0, null, "watching");
             _error = null;
+            _startedUtc = DateTimeOffset.UtcNow;
             _worker = Task.Run(async () =>
             {
                 try { Update(await LinuxIncidentWatch.RunAsync(options, Update, stop)); }
@@ -61,7 +63,9 @@ internal sealed class WatchTools : IAsyncDisposable
     {
         lock (_gate)
             return new { Active = _worker is { IsCompleted: false } && _status.Reason == "watching",
-                _status.SavedCount, _status.LastFileName, _status.Reason, Error = _error };
+                _status.SavedCount, _status.LastFileName, _status.Reason,
+                Status = _status.Reason == "watching" ? "running" : _status.Reason,
+                StartedUtc = _startedUtc, Error = _error };
     }
 
     private async Task<object> StopAsync()

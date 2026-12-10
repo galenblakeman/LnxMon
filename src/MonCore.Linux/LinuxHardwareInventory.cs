@@ -19,6 +19,17 @@ public static class LinuxHardwareInventory
         return null;
     }
 
+    internal static string? BoardSerial()
+    {
+        try
+        {
+            var serial = File.ReadAllText("/sys/class/dmi/id/board_serial").Trim();
+            return serial.Length > 0 ? serial : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     public static string[] Disks() => DiscoverNames("/sys/block", name => !name.StartsWith("loop", StringComparison.Ordinal) &&
         !name.StartsWith("ram", StringComparison.Ordinal) && !name.StartsWith("zram", StringComparison.Ordinal));
 

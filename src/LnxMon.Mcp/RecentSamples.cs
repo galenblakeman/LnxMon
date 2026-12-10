@@ -7,11 +7,33 @@ internal sealed class RecentSamples
     private readonly object _gate = new();
     private readonly Queue<MonitorSample> _samples = new();
 
-    public async Task<LinuxLiveWindow> SampleAsync(int seconds, CancellationToken token, bool connections = false)
+    private readonly UsageLedger _usage = new(DateTimeOffset.UtcNow, ProcessIdentityPolicy.ExactPaths);
+    private long _usageThrough;
+    private DateTimeOffset? _usageUntil;
+    private double _usageSeconds;
+
+    public object Usage(int limit, string? filter, string sort)
     {
-        var window = await LinuxLiveReports.SampleAsync(seconds, token, connections);
+        lock (_gate)
+            return LinuxLiveReports.Usage(_usage, limit, filter, sort, _usage.Since, _usageUntil, _usageSeconds, "mcpSession");
+    }
+
+    public async Task<LinuxLiveWindow> SampleAsync(int seconds, CancellationToken token, bool connections = false, bool processTraffic = false)
+    {
+        var window = await LinuxLiveReports.SampleAsync(seconds, token, connections, processTraffic: processTraffic,
+            collectFileDescriptors: true);
         lock (_gate)
         {
+            foreach (var (previous, sample) in window.Samples.Zip(window.Samples.Skip(1)))
+            {
+                // Independent concurrent collectors can overlap. Count only complete, new intervals.
+                if (previous.MonotonicTimestamp < _usageThrough) continue;
+                _usage.Add(sample);
+                _usageThrough = sample.MonotonicTimestamp;
+                _usageUntil = sample.Timestamp;
+                if (!sample.IsGap) _usageSeconds += sample.IntervalSeconds;
+            }
+
             var last = _samples.LastOrDefault();
             foreach (var sample in window.Samples)
             {
@@ -30,6 +52,12 @@ internal sealed class RecentSamples
         return window;
     }
 
+    public MonitorSample[] Near(DateTimeOffset center)
+    {
+        lock (_gate)
+            return _samples.Where(sample => (sample.Timestamp - center).Duration() <= TimeSpan.FromSeconds(15)).ToArray();
+    }
+
     public object Report(int seconds, DateTimeOffset end, string sort, int top, int? pid, long? token, string? domain)
     {
         MonitorSample[] retained;
@@ -46,7 +74,10 @@ internal sealed class RecentSamples
         }).ToArray();
         return new
         {
-            Source = "mcpSession", StartUtc = start, EndUtc = end, Observations = rows.Length,
+            Source = "mcpSession",
+            Status = rows.Length == 0 || (pid is not null && rows.All(row => row.Processes.Length == 0))
+                ? "notObserved" : "available",
+            StartUtc = start, EndUtc = end, Observations = rows.Length,
             RetainedFromUtc = retained.FirstOrDefault()?.Timestamp, RetainedToUtc = retained.LastOrDefault()?.Timestamp,
             Samples = rows
         };

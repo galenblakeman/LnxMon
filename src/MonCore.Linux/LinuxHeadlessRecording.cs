@@ -11,7 +11,7 @@ public static class LinuxHeadlessRecording
         if (!Directory.Exists(Path.GetDirectoryName(path)))
             throw new DirectoryNotFoundException("The incident's output directory must exist.");
         if (File.Exists(path)) throw new IOException("The incident output file already exists.");
-        if (durationSeconds is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
+        if (durationSeconds is < 1 or > 300) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
 
         var captureMetric = LinuxWatchOptions.ParseMetric(metric);
         var window = await LinuxLiveReports.SampleAsync(durationSeconds, cancellationToken);

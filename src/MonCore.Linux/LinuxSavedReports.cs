@@ -6,25 +6,41 @@ namespace MonCore.Linux;
 public static class LinuxSavedReports
 {
     public static async Task<object> UsageAsync(DateOnly? start, DateOnly? end, int limit, CancellationToken token,
-        string? path = null)
+        string? path = null, string? filter = null, string sort = "cpu-time")
     {
         var store = new LinuxUsageArchiveStore(path);
-        var archive = await store.LoadAsync(token);
+        var (archive, failed) = await ReadArchive(() => store.LoadAsync(token));
+        archive ??= new UsageArchive();
         var last = end ?? archive.CalendarDate(DateTimeOffset.UtcNow);
         var first = start ?? last;
-        if (last < first || last.DayNumber - first.DayNumber >= 35)
+        if (last == DateOnly.MaxValue || last < first || last.DayNumber - first.DayNumber >= 35)
             throw new ArgumentException("Usage dates must be ordered and span at most 35 calendar days.");
 
         var (period, observedSeconds) = archive.Query(first, last);
+        var apps = period.Apps.Where(app => string.IsNullOrEmpty(filter) ||
+            app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var ranked = sort switch
+        {
+            "io" => apps.OrderByDescending(app => app.IoBytes),
+            "gpu-time" => apps.OrderByDescending(app => app.GpuSeconds),
+            "processes" => apps.OrderByDescending(app => app.Lifetimes),
+            "last-active" => apps.OrderByDescending(app => app.LastActive?.Timestamp),
+            _ => apps.OrderByDescending(app => app.CpuTicks)
+        };
         return new
         {
             Source = "desktopUsage", Available = archive.RetainedDates.Item1 is not null,
-            StartDate = first, EndDate = last, archive.TimeZoneId, ObservedSeconds = observedSeconds,
+            Status = failed ? "unavailable" : observedSeconds > 0 ? "ok" : "notObserved",
+            RetainedStartDate = archive.RetainedDates.Item1, RetainedEndDate = archive.RetainedDates.Item2,
+            StartDate = first, EndDate = last, archive.TimeZoneId,
+            SinceUtc = period.Since.ToUniversalTime(), UntilUtc = period.Latest.ToUniversalTime(),
+            ObservedSeconds = observedSeconds,
             period.Complete, period.MachineBusyTicks, period.NotAttributedTicks,
-            Matched = period.Apps.Count,
-            Apps = period.Apps.OrderByDescending(app => app.CpuTicks).Take(limit).Select(app => new
+            Matched = apps.Length,
+            Apps = ranked.Take(limit).Select(app => new
             {
-                app.Name, app.CpuTicks, app.IoBytes, app.GpuSeconds, app.Lifetimes
+                app.Name, app.CpuTicks, app.IoBytes, app.GpuSeconds, app.Lifetimes,
+                LastActiveUtc = app.LastActive?.Timestamp
             }).ToArray()
         };
     }
@@ -35,13 +51,16 @@ public static class LinuxSavedReports
         ValidateWindow(start, end, TimeSpan.FromDays(7));
         if (start.UtcTicks % TimeSpan.TicksPerMinute != 0 || end.UtcTicks % TimeSpan.TicksPerMinute != 0)
             throw new ArgumentException("Trend bounds must align to UTC minutes.");
-        var (archive, _) = await ReadTrendsAsync(path, token);
+        var (archive, _, failed) = await ReadTrendsAsync(path, token);
         var buckets = archive?.GetBuckets(end, end - start)
             .Where(bucket => bucket.StartUtc >= start && bucket.StartUtc < end).ToArray() ?? [];
 
         return new
         {
             Source = "desktopTrends", StartUtc = start, EndUtc = end, ObservedMinutes = buckets.Length,
+            Status = failed ? "unavailable" : buckets.Any(bucket => metrics.Any(metric =>
+                bucket.Values.TryGetValue(metric, out var value) && !value.IsBreak && value.ObservedSeconds > 0))
+                ? "ok" : "notObserved",
             Metrics = metrics.Select(metric =>
             {
                 var values = buckets.Select(bucket => bucket.Values.GetValueOrDefault(metric))
@@ -52,7 +71,7 @@ public static class LinuxSavedReports
                 var mixedTargets = values.Select(value => value.DeviceId).Distinct(StringComparer.Ordinal).Skip(1).Any();
                 return new
                 {
-                    Metric = metric.ToString(), ObservedSeconds = observed,
+                    Metric = metric.ToString(), ObservedSeconds = observed, Coverage = Math.Min(1, observed / (end - start).TotalSeconds),
                     Average = observed > 0 && !mixedTargets ? values.Sum(value => value.WeightedSum) / observed : (double?)null,
                     Peak = values.Select(value => (double?)value.Maximum).Max(),
                     MixedTargets = mixedTargets, Devices = includeNames ? labels : []
@@ -63,53 +82,76 @@ public static class LinuxSavedReports
 
     public static async Task<object> RecorderStatusAsync(string? path, CancellationToken token)
     {
-        var (archive, written) = await ReadTrendsAsync(path, token);
+        var (archive, written, failed) = await ReadTrendsAsync(path, token);
         var now = DateTimeOffset.UtcNow;
         var buckets = archive?.Snapshot().Buckets ?? [];
         var observed = buckets.Where(bucket => bucket.Values.TryGetValue(ResourceTrendMetric.Cpu, out var value) &&
             !value.IsBreak && value.ObservedSeconds > 0).ToArray();
         var last = observed.LastOrDefault()?.StartUtc;
+        var hourEnd = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerMinute, TimeSpan.Zero);
+        var hourStart = hourEnd.AddHours(-1);
+        var coveredSeconds = observed.Where(bucket => bucket.StartUtc >= hourStart && bucket.StartUtc < hourEnd)
+            .Sum(bucket => bucket.Values[ResourceTrendMetric.Cpu].ObservedSeconds);
         return new
         {
             Source = "desktopTrends", Available = written is not null,
+            Status = failed ? "unavailable" : last is null ? "notObserved" : "ok",
+            RetainedStartUtc = buckets.FirstOrDefault()?.StartUtc, RetainedEndUtc = buckets.LastOrDefault()?.StartUtc.AddMinutes(1),
             ArchiveWrittenUtc = written, FirstObservedUtc = observed.FirstOrDefault()?.StartUtc,
             LastObservedUtc = last, HasRecentObservations = last >= now.AddMinutes(-2),
+            CoverageStartUtc = hourStart, CoverageEndUtc = hourEnd,
+            CpuCoverage = Math.Clamp(coveredSeconds / 3600, 0, 1),
             RecentCpuObservedSeconds = observed.Where(bucket => bucket.StartUtc >= now.AddHours(-1))
                 .Sum(bucket => bucket.Values[ResourceTrendMetric.Cpu].ObservedSeconds)
         };
     }
 
-    private static async Task<(ResourceTrendArchive? Archive, DateTimeOffset? Written)> ReadTrendsAsync(string? path,
-        CancellationToken token)
+    private static async Task<(ResourceTrendArchive? Archive, DateTimeOffset? Written, bool Failed)> ReadTrendsAsync(
+        string? path, CancellationToken token)
     {
         path ??= LinuxUsageArchiveStore.StatePath("trends.json.gz");
-        try
-        {
-            var archive = await ResourceTrendArchive.LoadAsync(path, token);
-            return (archive, File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null);
-        }
-        catch (FileNotFoundException) { return (null, null); }
-        catch (DirectoryNotFoundException) { return (null, null); }
+        async Task<ResourceTrendArchive> Load() => await ResourceTrendArchive.LoadAsync(path, token);
+        var (archive, failed) = await ReadArchive(Load);
+        return (archive, archive is not null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null, failed);
     }
 
+    private static async Task<(T? Archive, bool Failed)> ReadArchive<T>(Func<Task<T>> load) where T : class
+    {
+        try { return (await load(), false); }
+        catch (FileNotFoundException) { return (null, false); }
+        catch (DirectoryNotFoundException) { return (null, false); }
+        catch (Exception ex) when (IsArchiveReadError(ex)) { return (null, true); }
+    }
+
+    private static bool IsArchiveReadError(Exception ex) =>
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or ArgumentException or TimeZoneNotFoundException or InvalidTimeZoneException or OverflowException;
+
     public static object DetailedHistory(DateTimeOffset start, DateTimeOffset end, string sort, int offset, int limit,
-        int top, string? path = null)
+        int top, string? path = null, CaptureMetric? metric = null)
     {
         ValidateWindow(start, end, TimeSpan.FromHours(1));
-        var recording = ReadCheckpoint(path);
+        IncidentRecording? recording = null;
+        var failed = false;
+        try { recording = ReadCheckpoint(path); }
+        catch (Exception ex) when (IsArchiveReadError(ex)) { failed = true; }
         var observations = recording?.Observations ?? [];
         var samples = observations.Select(observation => observation.Sample)
             .Where(sample => sample.Timestamp >= start && sample.Timestamp < end).ToArray();
         return new
         {
             Source = "desktopHistory", StartUtc = start, EndUtc = end,
+            Status = failed ? "unavailable" : samples.Length == 0 ? "notObserved" : "ok",
+            Metric = metric?.ToString(), ProcessSort = sort,
             RetainedStartUtc = observations.Length == 0 ? (DateTimeOffset?)null : observations.Min(row => row.Sample.Timestamp),
             RetainedEndUtc = observations.Length == 0 ? (DateTimeOffset?)null : observations.Max(row => row.Sample.Timestamp),
             ObservedSeconds = samples.Sum(sample => sample.IntervalSeconds), Matched = samples.Length,
             Offset = offset, HasMore = samples.Length > offset + limit,
+            NextOffset = samples.Length > offset + limit ? (int?)offset + limit : null,
             Samples = samples.Skip(offset).Take(limit).Select(sample => new
             {
                 System = LinuxLiveReports.Resources(sample), sample.CompactedProcesses,
+                MetricValue = metric is { } resource && !sample.IsGap ? CaptureRules.Value(resource, sample) : null,
                 Processes = LinuxLiveReports.Processes(sample, sort, top)
             }).ToArray()
         };
@@ -123,29 +165,52 @@ public static class LinuxSavedReports
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    public static object Incident(string path, int offset, int limit, int top)
+    public static object Incident(string path, int offset, int limit, int top, bool centerOnSelection = false)
     {
         var incident = IncidentRecording.Load(IncidentPath(path));
+        if (centerOnSelection)
+            offset = Math.Clamp(incident.SelectedIndex - limit / 2, 0, Math.Max(0, incident.Observations.Length - limit));
         return new
         {
+            incident.SelectedIndex,
+            SelectedUtc = incident.Observations.ElementAtOrDefault(incident.SelectedIndex)?.Sample.Timestamp,
+            EventsAvailable = false,
+            NextEventOffset = (int?)null,
             Summary = IncidentSummary(incident), Offset = offset, HasMore = incident.Observations.Length > offset + limit,
+            NextStartIndex = incident.Observations.Length > offset + limit ? (int?)offset + limit : null,
             Samples = incident.Observations.Skip(offset).Take(limit).Select(row => new
             {
                 System = LinuxLiveReports.Resources(row.Sample), row.Sample.CompactedProcesses,
-                Processes = LinuxLiveReports.Processes(row.Sample, "cpu", top)
+                Processes = LinuxLiveReports.Processes(row.Sample, "cpu", top),
+                Traffic = row.Network?.Processes.OrderByDescending(process => process.ReceiveBytesPerSecond)
+                    .Take(top).Select(process => new
+                    {
+                        Pid = process.ProcessId, StartToken = process.Identity.StartToken,
+                        Domain = process.Identity.Domain.ToString(), process.ReceivedBytes, process.SentBytes,
+                        process.ReceiveBytesPerSecond, process.SendBytesPerSecond
+                    }).ToArray(),
+                TrafficQuality = row.Network?.Quality.ToString(),
+                Started = row.Started?.Take(top).Select(LinuxLiveReports.Process).ToArray(),
+                Stopped = row.Stopped?.Take(top).Select(LinuxLiveReports.Process).ToArray()
             }).ToArray()
         };
     }
 
-    public static object CompareIncidents(string first, string second)
+    public static object CompareIncidents(string first, string second, CaptureMetric? metric = null)
     {
         var a = IncidentRecording.Load(IncidentPath(first));
         var b = IncidentRecording.Load(IncidentPath(second));
         double? Peak(IncidentRecording incident, Func<MonitorSample, double?> metric) =>
             incident.Observations.Select(row => metric(row.Sample)).Max();
+        var selected = metric ?? (a.Metric == b.Metric ? a.Metric : (CaptureMetric?)null);
+        var left = selected is { } leftMetric ? CompareSide(a, leftMetric) : null;
+        var right = selected is { } rightMetric ? CompareSide(b, rightMetric) : null;
         return new
         {
             First = IncidentSummary(a), Second = IncidentSummary(b),
+            Metric = selected?.ToString(),
+            FirstMetric = left, SecondMetric = right,
+            AverageChange = right?.Average - left?.Average, PeakChange = right?.Peak - left?.Peak,
             Delta = new
             {
                 PeakCpuPercentagePoints = Peak(b, sample => sample.TotalCpuPercent) - Peak(a, sample => sample.TotalCpuPercent),
@@ -155,11 +220,30 @@ public static class LinuxSavedReports
         };
     }
 
+    private static IncidentMetricSide? CompareSide(IncidentRecording incident, CaptureMetric metric)
+    {
+        var samples = incident.Observations.Select(row => row.Sample).ToArray();
+        var selected = samples.ElementAtOrDefault(incident.SelectedIndex);
+        if (selected is null) return null;
+        var readings = samples.Where(sample => !sample.IsGap)
+            .Select(sample => (sample.Timestamp, Value: CaptureRules.Value(metric, sample)))
+            .Where(reading => reading.Value is { } value && double.IsFinite(value)).ToArray();
+        var maximum = readings.Length == 0 ? default : readings.MaxBy(reading => reading.Value);
+        var windows = IncidentTimeline.Compare(samples, selected, metric);
+        return new(selected.Timestamp, readings.Length, readings.Average(reading => reading.Value), maximum.Value,
+            maximum.Value is null ? null : maximum.Timestamp, windows.Before, windows.During, windows.After);
+    }
+
+    private sealed record IncidentMetricSide(DateTimeOffset SelectedUtc, int ObservedCount, double? Average,
+        double? Peak, DateTimeOffset? PeakUtc, IncidentTimeline.Reading Before, IncidentTimeline.Reading During,
+        IncidentTimeline.Reading After);
+
     public static object ListIncidents(string? folder, int limit)
     {
         var candidates = RecentIncidentFiles(folder).ToArray();
         return new
         {
+            Status = folder is not null && !Directory.Exists(folder) ? "unavailable" : "ok",
             Candidates = candidates.Length, Truncated = candidates.Length > limit || candidates.Length == 256,
             Incidents = candidates.Take(limit).Select(file => new { FileName = file.Name, ModifiedUtc = file.LastWriteTimeUtc }).ToArray()
         };
@@ -172,7 +256,7 @@ public static class LinuxSavedReports
         if (!Directory.Exists(folder)) return [];
         return new DirectoryInfo(folder).EnumerateFiles("*.lnxincident",
             new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = FileAttributes.ReparsePoint })
-            .Take(256).OrderByDescending(file => file.LastWriteTimeUtc);
+            .OrderByDescending(file => file.LastWriteTimeUtc).Take(256);
     }
 
     private static object IncidentSummary(IncidentRecording incident)

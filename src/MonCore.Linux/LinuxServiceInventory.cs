@@ -110,6 +110,22 @@ public static class LinuxServiceInventory
         return null;
     }
 
+    public static string? ReadUnifiedProcessGroup(ProcessLifetimeIdentity identity)
+    {
+        var ticks = LinuxFrameSource.ReadClockTicksPerSecond();
+        var pid = identity.ProcessId;
+        if (LinuxProcReader.ReadStartMicroseconds("/proc", pid, ticks) != identity.StartToken) return null;
+        try
+        {
+            var path = Path.Combine("/proc", pid.ToString(CultureInfo.InvariantCulture), "cgroup");
+            var group = File.ReadLines(path).FirstOrDefault(line => line.StartsWith("0::/", StringComparison.Ordinal));
+            return group is not null && LinuxProcReader.ReadStartMicroseconds("/proc", pid, ticks) == identity.StartToken
+                ? group[3..] : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     public static async Task<LinuxStartupUnitsResult> ReadStartupUnitsAsync(bool user,
         CancellationToken cancellationToken = default)
     {
