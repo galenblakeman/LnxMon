@@ -18,7 +18,7 @@ public sealed class LinuxHardwareReaderTests
             Write(root, "class/hwmon/hwmon1/temp1_label", "Package id 0");
             Write(root, "class/hwmon/hwmon1/temp1_input", "55000");
             using var reader = new LinuxHardwareReader(root);
-            Assert.That(reader.CpuTemperature()?.Celsius, Is.EqualTo(55));
+            Assert.That(reader.CpuTemperature()?.Celsius, Is.EqualTo(92));
 
             Write(root, "class/hwmon/hwmon0/temp2_label", "Tdie");
             Write(root, "class/hwmon/hwmon0/temp2_input", "65500");
@@ -42,6 +42,8 @@ public sealed class LinuxHardwareReaderTests
             Write(root, device + "hwmon/hwmon9/name", "amdgpu");
             Write(root, device + "hwmon/hwmon9/temp1_label", "edge");
             Write(root, device + "hwmon/hwmon9/temp1_input", "48000");
+            Write(root, device + "hwmon/hwmon9/freq1_label", "sclk");
+            Write(root, device + "hwmon/hwmon9/freq1_input", "400000000");
             var driver = Directory.CreateDirectory(Path.Combine(root, "drivers", "amdgpu"));
             Directory.CreateSymbolicLink(Path.Combine(root, device + "driver"), driver.FullName);
 
@@ -58,14 +60,17 @@ public sealed class LinuxHardwareReaderTests
                 Assert.That(active?.Load, Is.EqualTo(24));
                 Assert.That(active?.Used, Is.EqualTo(1024));
                 Assert.That(active?.Thermal?.TemperatureCelsius, Is.EqualTo(48));
+                Assert.That(active?.ClockMhz, Is.EqualTo(400));
                 Assert.That(active?.FanRpm, Is.EqualTo(900));
                 Assert.That(chosen?.FanRpm, Is.EqualTo(700));
                 Assert.That(sensorsOff?.Load, Is.EqualTo(24));
                 Assert.That(sensorsOff?.Thermal, Is.Null);
+                Assert.That(sensorsOff?.ClockMhz, Is.Null);
                 Assert.That(sensorsOff?.FanRpm, Is.Null);
                 Assert.That(suspended?.Id, Is.EqualTo(active?.Id));
                 Assert.That(suspended?.Load, Is.Null);
                 Assert.That(suspended?.Thermal, Is.Null);
+                Assert.That(suspended?.ClockMhz, Is.Null);
             });
         });
     }

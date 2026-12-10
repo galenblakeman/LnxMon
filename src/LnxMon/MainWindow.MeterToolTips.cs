@@ -51,6 +51,7 @@ public partial class MainWindow
             return new MeterDetails(sample.Timestamp,
             [
                 ("Adapter", DeviceName(r.GpuName)), ("Temperature", Temperature(r.GpuThermals.FirstOrDefault()?.TemperatureCelsius)),
+                ("Graphics clock", sensors?.GpuClockMhz is { } clockMhz ? GpuClock(clockMhz) : "—"),
                 ("VRAM used", Size(r.GpuMemoryUsedBytes)), ("VRAM total", Size(r.GpuMemoryTotalBytes)),
                 ("Shared memory", Size(r.GpuSharedMemoryUsedBytes)), ("Power", sensors?.GpuWatts is { } watts ? $"{watts:0.#} W" : "—"),
                 (sensors?.GpuFanTargetPercent is not null ? "Fan target" : "Fan",

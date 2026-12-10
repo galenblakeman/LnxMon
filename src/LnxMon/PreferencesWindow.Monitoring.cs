@@ -59,7 +59,7 @@ public partial class PreferencesWindow
         var anySensors = sample.Resources.CpuTemperature is not null ||
             sample.Resources.DiskTemperatureCelsius is not null || sample.Resources.SecondaryDiskTemperatureCelsius is not null ||
             sample.Resources.GpuThermals.Count > 0 || readings is { CpuFanRpm: not null } or { GpuFanRpm: not null } or
-                { GpuFanTargetPercent: not null } or { GpuWatts: not null };
+                { GpuFanTargetPercent: not null } or { GpuWatts: not null } or { GpuClockMhz: not null };
         _sensorStatus = anySensors ? "Live hardware readings available." : "No live hardware readings available on this system.";
         if (readings?.CpuFanRpm is { } cpu) _sensorStatus += $" CPU fan: {cpu:N0} RPM.";
         if (readings?.GpuFanRpm is { } gpu) _sensorStatus += $" GPU fan: {gpu:N0} RPM.";

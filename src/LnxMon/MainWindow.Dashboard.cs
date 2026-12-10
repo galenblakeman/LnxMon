@@ -313,7 +313,8 @@ public partial class MainWindow
             DiskGauge.Title = second ? "Disk 1" : "Disk";
         }
 
-        var frequency = LiveMeterReadings(sample)?.CpuFrequency;
+        var liveReadings = LiveMeterReadings(sample);
+        var frequency = liveReadings?.CpuFrequency;
         var cpuDetail = frequency is not null ? CpuSpeed(frequency) :
             $"{sample.LogicalProcessorPercents?.Count ?? Environment.ProcessorCount} logical CPUs";
         if (resources.CpuTemperature is { } cpu)
@@ -346,9 +347,13 @@ public partial class MainWindow
             rx is null ? null : new MeterPeak(_appearance.Peak, Rate(networkPeak), null,
                 networkPeak is null ? null : networkPeakSample.Timestamp, $"0–{Rate(scale)}"), sample);
 
+        var gpuTemperature = resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius;
+        var gpuDetail = gpuTemperature is { } gpu ? Temperature(gpu) :
+            resources.GpuName.Length == 0 ? "Unavailable" : resources.GpuName;
+        if (liveReadings?.GpuClockMhz is { } clockMhz)
+            gpuDetail = gpuTemperature is null ? GpuClock(clockMhz) : $"{GpuClock(clockMhz)} · {gpuDetail}";
         ShowPercent(GpuGauge, observation => observation.Resources.GpuId == resources.GpuId ? observation.Resources.GpuPercent : null,
-            resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius is { } gpu
-                ? Temperature(gpu) : resources.GpuName.Length == 0 ? "Unavailable" : resources.GpuName,
+            gpuDetail,
             observation => observation.Resources.GpuMemoryUsedBytes is { } bytes ? Size(bytes) : null);
         if (MeterDetails.DetailsHeight > 0) UpdateMeterReadouts(sample);
         UpdatePreferenceReadings(sample);

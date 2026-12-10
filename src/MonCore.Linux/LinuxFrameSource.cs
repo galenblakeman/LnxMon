@@ -131,7 +131,10 @@ public sealed class LinuxFrameSource : IFrameSource
         Volatile.Write(ref _meterReadings, new LinuxMeterReadings(current.Timestamp,
             CpuShare(current.Cpu.User, previous?.Cpu.User), cpuFan.Rpm, current.MemoryPressure,
             gpu?.FanRpm, gpu?.FanTargetPercent, gpu?.Watts, LinuxCpuFrequency.Read(_sysRoot, _procRoot),
-            [.. cpuFan.Channels, .. gpu?.FanChannels ?? []], _hardware.GpuDevices));
+            [.. cpuFan.Channels, .. gpu?.FanChannels ?? []], _hardware.GpuDevices)
+        {
+            GpuClockMhz = gpu?.ClockMhz
+        });
         var resources = new ResourceSample
         {
             CpuKernelPercent = kernel,
@@ -244,7 +247,10 @@ public sealed class LinuxFrameSource : IFrameSource
 }
 
 public sealed record LinuxMeterReadings(DateTimeOffset Timestamp, double? UserCpuPercent, int? CpuFanRpm,
-    double? MemoryPressure, int? GpuFanRpm, uint? GpuFanTargetPercent, double? GpuWatts, CpuFrequencyReading? CpuFrequency, IReadOnlyList<LinuxFanChannel> FanChannels, IReadOnlyList<LinuxGpuDevice> GpuDevices);
+    double? MemoryPressure, int? GpuFanRpm, uint? GpuFanTargetPercent, double? GpuWatts, CpuFrequencyReading? CpuFrequency, IReadOnlyList<LinuxFanChannel> FanChannels, IReadOnlyList<LinuxGpuDevice> GpuDevices)
+{
+    public double? GpuClockMhz { get; init; }
+}
 
 internal sealed record RawCpu(ulong Total, ulong Idle, ulong User = 0, ulong Kernel = 0);
 internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? ActiveMilliseconds = null)

@@ -30,6 +30,7 @@ internal sealed class LinuxHardwareReader : IDisposable
                 "coretemp" when Text(directory, "temp1_label")?.StartsWith("Package id ", StringComparison.Ordinal) == true
                     => "temp1",
                 "k10temp" when Text(directory, "temp2_label") == "Tdie" => "temp2",
+                "k10temp" when Text(directory, "temp1_label") == "Tctl" => "temp1",
                 _ => null
             };
             if (input is null || Temperature(directory, input + "_input") is not { } celsius ||
@@ -162,12 +163,15 @@ internal sealed class LinuxHardwareReader : IDisposable
         var total = Bytes(device, "mem_info_vram_total");
         GpuThermalReading? thermal = null;
         double? watts = null;
+        double? clockMhz = null;
         var fans = new List<FanInput>();
         foreach (var sensor in Directories(Path.Combine(device, "hwmon"), "hwmon*"))
         {
             if (Text(sensor, "name") != "amdgpu") continue;
             fans.AddRange(Fans(sensor, gpu: true));
             if (!sensors) continue;
+            if (Text(sensor, "freq1_label") == "sclk" && Bytes(sensor, "freq1_input") is > 0 and var hertz)
+                clockMhz = hertz / 1_000_000d;
             if ((Bytes(sensor, "power1_average") ?? Bytes(sensor, "power1_input")) is { } microwatts)
                 watts = microwatts / 1_000_000d;
             if (Text(sensor, "temp1_label") != "edge" ||
@@ -184,6 +188,7 @@ internal sealed class LinuxHardwareReader : IDisposable
             FanRpm = sensors ? fans.Where(fan => selectedFan is null || fan.Channel.Id == selectedFan).Select(ReadFan).Max() : null,
             FanChannels = fans.Select(fan => fan.Channel).DistinctBy(channel => channel.Id).ToArray(),
             Watts = watts,
+            ClockMhz = clockMhz,
             SharedUsed = Bytes(device, "mem_info_gtt_used")
         };
     }
@@ -222,6 +227,7 @@ internal sealed record LinuxGpuReading(string Id, string Name, double? Load, ulo
     public int? FanRpm { get; init; }
     public uint? FanTargetPercent { get; init; }
     public double? Watts { get; init; }
+    public double? ClockMhz { get; init; }
     public ulong? SharedUsed { get; init; }
     public IReadOnlyList<LinuxFanChannel> FanChannels { get; init; } = [];
 }

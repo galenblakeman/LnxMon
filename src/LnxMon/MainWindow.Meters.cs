@@ -51,6 +51,7 @@ public partial class MainWindow
     }
 
     private static string CpuSpeed(CpuFrequencyReading? frequency) => frequency is null ? "—" : $"{frequency.Gigahertz:0.00} GHz";
+    private static string GpuClock(double clockMhz) => $"{clockMhz:0.#} MHz";
     private string Temperature(double? celsius) => TemperatureDisplay.Format(celsius, _appearance.Temperature);
 
     private static string MeterLink(long? bits) => bits switch

@@ -232,7 +232,7 @@
         <StackPanel Margin="22,18" Spacing="14">
           <TextBlock Text="Hardware sensors" Classes="preferenceTitle" />
           <CheckBox x:Name="SensorsEnabled" Content="Enable hardware sensor monitoring" />
-          <TextBlock Text="Read available temperatures, fan speeds, and GPU power. Changes apply on Save."
+          <TextBlock Text="Read available temperatures, fan speeds, GPU clock, and GPU power. Changes apply on Save."
                      TextWrapping="Wrap" Opacity="0.8" />
           <TextBlock x:Name="SensorDetectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
           <Button x:Name="RetrySensorsButton" Classes="monitorControl" HorizontalAlignment="Left"
