@@ -85,7 +85,7 @@ In an interactive terminal, start on Connections with endpoint details enabled.
 lnxmon-cli watch --no-settings --tab connections --include-endpoints
 ```
 
-Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting and F6 to sort Connections by receive rate. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
+Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting, F6 to sort Connections by receive rate, and R to choose the period for byte totals. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
 
 ## Record, inspect and export an incident
 
@@ -124,5 +124,5 @@ The gallery shows LnxMon 6.0.0 on Linux x64 in an isolated X11 display. The acti
    ```
 
 3. In **Process**, filter for `example-load`. Let readings accumulate, then capture the application window. Enable **Observe per-app network traffic** in **Process Traffic**. Switch to **Connections**, keep or re-enter the same filter, and capture the window with the coverage line visible.
-4. Open **History**, click near a visible change on the chart to show a snapshot, and capture that window. For the layout examples, capture Small multiples and then Compact view. For the terminal example, run `lnxmon-cli watch --no-settings --tab traffic --filter example-load` in a color-capable terminal at least 120 columns by 24 rows and let the resource graphs accumulate. Leave `NO_COLOR` unset for this capture.
+4. Open **History**, click near a visible change on the chart to show a snapshot, and capture that window. For the layout examples, capture Small multiples and then Compact view. For the terminal example, run `lnxmon-cli watch --no-settings --tab traffic --filter example-load` in a color-capable terminal at least 120 columns by 24 rows. Let the resource graphs accumulate and press R to show the 1-minute totals. Leave `NO_COLOR` unset for this capture.
 5. Save window-only PNGs using the filenames above. Inspect them before sharing and keep unrelated desktop content and private paths out of the screenshots.

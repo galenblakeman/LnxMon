@@ -28,6 +28,7 @@ The resource palette follows WinMon: orange CPU, blue memory, yellow disks, viol
 | --- | --- |
 | Tab, Shift+Tab or F1–F5 | Switch among Processes, Services, Connections, Usage, and Hardware |
 | F6 | Open Connections sorted by TCP receive rate |
+| R in Connections | Cycle TCP byte totals through Accounting run, 1 min, 5 min, and 30 min |
 | 1–6 | Select a sort on the current view. The active header has an arrow (an asterisk in ASCII). Processes uses CPU, resident memory, GPU, I/O, threads, and open file descriptors (FDs). Other views show their available numbered sorts. |
 | S / T | Cycle sort or Top. In Services, S cycles status instead. Top All includes every matching row. |
 | A | Toggle App Only for the current Processes, Connections, or Usage tab |
@@ -60,13 +61,15 @@ Use Space to hold the current observation and `[` or `]` to move through retaine
 
 ### Watch preferences
 
-Watch saves the selected tab, sorts, search and App Only filters, service status and worker settings, Top, grouping, and pins under `$XDG_STATE_HOME/lnxmon/cli/preferences.json` (default `~/.local/state`). Use `--settings PATH` for a separate profile, `--no-save` to load without saving, or `--no-settings` to run with defaults. Group pins follow executable identity. Individual pins require the same boot and process lifetime.
+Watch saves the selected tab, sorts, search and App Only filters, service status and worker settings, TCP traffic period, Top, grouping, and pins under `$XDG_STATE_HOME/lnxmon/cli/preferences.json` (default `~/.local/state`). Use `--settings PATH` for a separate profile, `--no-save` to load without saving, or `--no-settings` to run with defaults. Group pins follow executable identity. Individual pins require the same boot and process lifetime.
 
 ### Monitor connections and TCP traffic
 
 **Connections** groups observed socket owners by exact executable path. Each app row shows TCP and UDP endpoint counts alongside observed TCP receive and send rates and byte totals. Owners with unreadable paths stay separate by process lifetime. Enter opens the selected app’s endpoint list with owner PIDs, protocols, and TCP states. Launch with `--include-endpoints` to display and search addresses and ports.
 
-F6 opens the same table sorted by TCP receive rate. Use B or `--traffic` to enable accounting. The existing `--tab traffic` option opens Connections sorted by receive rate with accounting enabled. Watch shows counts when accounting is off and keeps byte totals for the current accounting run. Check endpoint and traffic coverage before comparing apps. Short-lived or unreadable sockets can be missed. UDP and QUIC are outside TCP byte accounting. For a scriptable report, run `lnxmon-cli traffic --duration 5 --sort sent --format json`. [Linux TCP measurement details](APP.md#enable-per-app-tcp-accounting)
+F6 opens the same table sorted by TCP receive rate. Use B or `--traffic` to enable accounting. The existing `--tab traffic` option opens Connections sorted by receive rate with accounting enabled. Watch shows endpoint counts when accounting is off. Check endpoint and traffic coverage before comparing apps. Short-lived or unreadable sockets can be missed. UDP and QUIC are outside TCP byte accounting. For a scriptable report, run `lnxmon-cli traffic --duration 5 --sort sent --format json`. [Linux TCP measurement details](APP.md#enable-per-app-tcp-accounting)
+
+Press **R** to change the period for **Received** and **Sent**. **Accounting run** shows observed totals since TCP accounting was enabled. The minute periods sum attributable byte deltas from retained intervals ending at the displayed observation. **RX/s** and **TX/s** still show that observation’s rates. Intervals that cross the window start, a collection gap, or an accounting reset contribute no bytes. The period label shows observed seconds and flags partial coverage. A dash means the app had no usable delta in the period. Retention limits can shorten coverage, especially for the 30-minute window.
 
 ## Query live activity
 

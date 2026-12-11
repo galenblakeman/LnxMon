@@ -13,7 +13,7 @@ internal sealed class TerminalDashboard
 
     private sealed record Row(string Line, string[] Details, ProcessUsage? Process = null, object? Identity = null);
     private readonly record struct ConnectionOwner(object Key, string Name, string? Path, int Pid, ProcessLifetimeIdentity? Lifetime);
-    private sealed record ConnectionApp(ConnectionOwner[] Owners, NetworkConnection[] Endpoints, int Tcp, TcpTrafficReading? Traffic)
+    private sealed record ConnectionApp(ConnectionOwner[] Owners, NetworkConnection[] Endpoints, int Tcp, TcpTrafficReading? Traffic, TcpTrafficBytes? Totals)
     {
         public ConnectionOwner Owner => Owners[0];
         public int Udp => Endpoints.Length - Tcp;
@@ -55,7 +55,7 @@ internal sealed class TerminalDashboard
     private static readonly string[] HelpLines =
     [
         "F1–F5 / Tab: views   1–6: select sort",
-        "F6: Connections sorted by receive rate",
+        "F6: Connections sorted by receive rate · R traffic period",
         "S: cycle sort (Services: cycle status filter)",
         "Up/Down / PgUp/PgDn: select  Enter: details",
         "In details: arrows / PgUp/PgDn / Home/End scroll",
@@ -101,6 +101,8 @@ internal sealed class TerminalDashboard
     private int _detailOffset;
     private int _detailHorizontal;
     private int _usagePeriod = 1;
+    private int _trafficSeconds;
+    private (Frame Anchor, Frame First, int Seconds, TcpTrafficPeriod Totals)? _trafficPeriod;
     private bool _group;
     private bool _pinnedOnly;
     private bool _editing;
@@ -129,6 +131,7 @@ internal sealed class TerminalDashboard
         _appsOnly = saved.AppsOnly ?? new bool[Tabs.Length];
         _serviceWorkers = saved.ServiceWorkers;
         _serviceStatus = saved.ServiceStatus;
+        _trafficSeconds = saved.TrafficSeconds;
         for (var i = 1; i < Tabs.Length; i++)
             if (saved.TabSorts is { } sorts && i < sorts.Length && OtherSorts[i].Length > 0)
                 _tabSorts[i] = Math.Clamp(sorts[i], 0, OtherSorts[i].Length - 1);
@@ -196,7 +199,7 @@ internal sealed class TerminalDashboard
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             if (writer is not null) await writer.CheckpointAsync(force: true);
             _options.Save(new(_tab, _sort, _top, _group, _pinnedOnly, _bootId, _pins.Snapshot(), _filters, _tabSorts,
-                _appsOnly, _serviceWorkers, _serviceStatus));
+                _appsOnly, _serviceWorkers, _serviceStatus, _trafficSeconds));
         }
     }
 
@@ -295,6 +298,10 @@ internal sealed class TerminalDashboard
             case ConsoleKey.B:
                 Volatile.Write(ref _monitoring, _monitoring with
                 { ProcessTraffic = !_monitoring.ProcessTraffic, TrafficEpoch = _monitoring.TrafficEpoch + 1 });
+                break;
+            case ConsoleKey.R when _tab == WatchOptions.ConnectionsTab:
+                var periods = WatchOptions.TrafficPeriods;
+                _trafficSeconds = periods[(Array.IndexOf(periods, _trafficSeconds) + 1) % periods.Length];
                 break;
             case ConsoleKey.R when _tab == 1:
                 StartServiceQuery(token);
@@ -662,9 +669,14 @@ internal sealed class TerminalDashboard
         var network = frame.Connections;
         var traffic = TcpTrafficSnapshot.For(network);
         // Live toggles take effect immediately. Held views use only their own recorded counters.
-        if (_selected is null && (!_monitoring.ProcessTraffic || traffic?.Epoch != _monitoring.TrafficEpoch))
+        if (frame.Sample.IsGap || (_selected is null && (!_monitoring.ProcessTraffic || traffic?.Epoch != _monitoring.TrafficEpoch)))
             traffic = null;
         var liveTrafficOff = _selected is null && !_monitoring.ProcessTraffic;
+        var period = _trafficSeconds > 0 && traffic is { Available: true } ? TrafficPeriod(frame, traffic) : null;
+        var periodLabel = _trafficSeconds == 0 ? "Accounting run" : $"{_trafficSeconds / 60} min";
+        var periodStatus = _trafficSeconds == 0 ? periodLabel : period is null ? $"{periodLabel} · unavailable" :
+            $"{periodLabel} · {period.ObservedSeconds:0.0}/{_trafficSeconds}s observed" + (period.Incomplete ? " · partial" : "");
+        lines.Add($"[R] {periodStatus}");
         if (network is null || (!network.Available && !network.PartiallyAvailable && traffic?.Available != true))
         {
             if (liveTrafficOff) lines.Add("TCP traffic is off · B enables");
@@ -701,7 +713,12 @@ internal sealed class TerminalDashboard
             // The collector's app-level counters include bytes from earlier lifetimes in this accounting epoch.
             var reading = !string.IsNullOrEmpty(owner.Path) ? traffic?.ByApp.GetValueOrDefault(owner.Path) :
                 owner.Lifetime is { } lifetime ? traffic?.ByProcess.GetValueOrDefault(lifetime) : null;
-            return new ConnectionApp(owners, sockets, sockets.Count(socket => socket.Protocol == TransportProtocol.Tcp), reading);
+            var totals = _trafficSeconds == 0
+                ? reading is not null ? new TcpTrafficBytes(reading.SentBytes, reading.ReceivedBytes) : (TcpTrafficBytes?)null
+                : !string.IsNullOrEmpty(owner.Path) ? period?.ForApp(owner.Path)
+                    : owner.Lifetime is { } identity ? period?.ForProcess(identity) : null;
+            return new ConnectionApp(owners, sockets, sockets.Count(socket => socket.Protocol == TransportProtocol.Tcp),
+                reading, totals);
         }).Where(app => MatchesApp(app.Owner.Path) &&
             (app.Owners.Any(owner => Matches(owner.Name, owner.Pid)) ||
              (_options.IncludeEndpoints && app.Endpoints.Any(endpoint =>
@@ -713,21 +730,34 @@ internal sealed class TerminalDashboard
             2 => apps.OrderByDescending(app => app.Tcp),
             WatchOptions.ReceiveRateSort => apps.OrderByDescending(app => app.Traffic?.ReceivedRate),
             4 => apps.OrderByDescending(app => app.Traffic?.SentRate),
-            5 => apps.OrderByDescending(app => app.Traffic?.ReceivedBytes),
-            6 => apps.OrderByDescending(app => app.Traffic?.SentBytes),
+            5 => apps.OrderByDescending(app => app.Totals?.Received),
+            6 => apps.OrderByDescending(app => app.Totals?.Sent),
             7 => apps.OrderByDescending(app => app.Udp),
             _ => apps.OrderByDescending(app => app.Endpoints.Length)
         };
         return Limit(sorted.ThenBy(app => app.Owner.Name, StringComparer.OrdinalIgnoreCase).ThenBy(app => app.Owner.Pid))
-            .Select(app => ConnectionRow(app, socketState, socketsAvailable)).ToArray();
+            .Select(app => ConnectionRow(app, socketState, socketsAvailable, periodStatus)).ToArray();
     }
 
-    private Row ConnectionRow(ConnectionApp app, string socketState, bool socketsAvailable)
+    private TcpTrafficPeriod TrafficPeriod(Frame frame, TcpTrafficSnapshot traffic)
+    {
+        var first = _frames.Peek();
+        if (_trafficPeriod is { } cached && ReferenceEquals(cached.Anchor, frame) &&
+            cached.Seconds == _trafficSeconds && ReferenceEquals(cached.First, first))
+            return cached.Totals;
+
+        var observations = _frames.Select(item => item.Sample.IsGap ? null : TcpTrafficSnapshot.For(item.Connections));
+        var period = TcpTrafficPeriod.Query(observations, traffic, _trafficSeconds);
+        _trafficPeriod = (frame, first, _trafficSeconds, period);
+        return period;
+    }
+
+    private Row ConnectionRow(ConnectionApp app, string socketState, bool socketsAvailable, string periodStatus)
     {
         var receive = ByteRate(app.Traffic?.ReceivedRate);
         var send = ByteRate(app.Traffic?.SentRate);
-        var received = Bytes(app.Traffic?.ReceivedBytes);
-        var sent = Bytes(app.Traffic?.SentBytes);
+        var received = Bytes(app.Totals?.Received);
+        var sent = Bytes(app.Totals?.Sent);
         var count = Count(socketsAvailable ? app.Endpoints.Length : null);
         var tcp = Count(socketsAvailable ? app.Tcp : null);
         var udp = Count(socketsAvailable ? app.Udp : null);
@@ -735,7 +765,8 @@ internal sealed class TerminalDashboard
         {
             app.Owner.Name,
             $"Observed endpoints: {count} · TCP {tcp} · UDP {udp} · {socketState}",
-            $"Receive {receive} · Send {send} · Received {received} · Sent {sent}"
+            $"Receive {receive} · Send {send}",
+            $"{periodStatus} · Received {received} · Sent {sent}"
         };
         if (!_options.IncludeEndpoints)
             details.Add("Addresses hidden · start with --include-endpoints to display them");

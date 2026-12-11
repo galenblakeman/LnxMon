@@ -5,7 +5,7 @@ using MonCore.Monitoring;
 
 internal sealed record WatchPreferences(int Tab = 0, int Sort = 0, int Top = 0, bool Group = false,
     bool PinnedOnly = false, string? BootId = null, SavedProcessPin[]? Pins = null, string[]? Filters = null, int[]? TabSorts = null,
-    bool[]? AppsOnly = null, bool ServiceWorkers = false, LinuxServiceStatus ServiceStatus = LinuxServiceStatus.All);
+    bool[]? AppsOnly = null, bool ServiceWorkers = false, LinuxServiceStatus ServiceStatus = LinuxServiceStatus.All, int TrafficSeconds = 0);
 
 internal sealed record WatchOptions(bool Color, bool Ascii, bool IncludeEndpoints, bool Traffic, bool Sensors,
     SamplingOptions Devices, string? SettingsPath, bool SaveSettings, WatchPreferences Preferences,
@@ -14,6 +14,7 @@ internal sealed record WatchOptions(bool Color, bool Ascii, bool IncludeEndpoint
     public const string DefaultSettings = "cli/preferences.json";
     internal const int ConnectionsTab = 2;
     internal const int ReceiveRateSort = 3;
+    internal static readonly int[] TrafficPeriods = [0, 60, 300, 1800];
     private const int LegacyTrafficTab = 5;
     public static readonly string[] Views = ["Processes", "Services", "Connections", "Usage", "Hardware"];
     public static readonly string[] Sorts = ["cpu", "memory", "io", "gpu", "threads", "handles"];
@@ -90,7 +91,8 @@ internal sealed record WatchOptions(bool Color, bool Ascii, bool IncludeEndpoint
                 Group = preferences.Group || values.ContainsKey("--group") || values.ContainsKey("--grouped"),
                 PinnedOnly = preferences.PinnedOnly || values.ContainsKey("--pinned-only"),
                 Filters = filters, AppsOnly = appsOnly, TabSorts = tabSorts,
-                ServiceStatus = Enum.IsDefined(preferences.ServiceStatus) ? preferences.ServiceStatus : LinuxServiceStatus.All
+                ServiceStatus = Enum.IsDefined(preferences.ServiceStatus) ? preferences.ServiceStatus : LinuxServiceStatus.All,
+                TrafficSeconds = TrafficPeriods.Contains(preferences.TrafficSeconds) ? preferences.TrafficSeconds : 0
             }, recording, Number("--record-retention", 1800, 60, 3600), Number("--checkpoint-interval", 30, 5, 300));
 
         int Index(string key, string[] choices, int existing)

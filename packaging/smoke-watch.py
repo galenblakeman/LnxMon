@@ -172,7 +172,10 @@ def main(command):
             terminal.send("sw")
             terminal.expect("[S] Failed", "Workers on")
             terminal.send("\x1b[17~")
-            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic is off")
+            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic is off", "[R] Accounting run")
+            for period in ("1 min", "5 min", "30 min", "Accounting run", "1 min"):
+                terminal.send("r")
+                terminal.expect(f"[R] {period}", "TCP traffic is off")
             terminal.resize(40, 12)
             terminal.expect("Resize terminal")
             terminal.resize(92, 24)
@@ -185,7 +188,10 @@ def main(command):
         assert settings["filters"][0] == "__no_such_process__"
         assert settings["appsOnly"] == [False, False, False, True, False], settings
         assert settings["serviceStatus"] == 3 and settings["serviceWorkers"], settings
-        assert settings["tabSorts"][2] == 3, settings
+        assert settings["tabSorts"][2] == 3 and settings["trafficSeconds"] == 60, settings
+        with Terminal(watch, env) as terminal:
+            terminal.expect("[F3 Connections]", "[R] 1 min", "TCP traffic is off")
+            terminal.quit()
         legacy = state / "legacy.json"
         legacy.write_text(json.dumps({"tab": 5, "filters": ["", "", "", "", "", "retained"],
                                       "appsOnly": [False, False, False, False, False, True],
