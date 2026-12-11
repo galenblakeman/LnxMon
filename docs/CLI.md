@@ -14,37 +14,59 @@ Use `--help` for command syntax and `--version` to identify the executable. Exam
 
 ## Interactive monitor
 
-Run `lnxmon-cli` or `lnxmon-cli watch` in an ANSI terminal. The minimum terminal size is 48 × 13. At 120 × 24 or larger, the top panels show color-coded gauges and the last 60 seconds of observations. Medium terminals show compact gauges. Short or narrow terminals show numeric summaries. The secondary disk gets its own panel when selected. Network graphs show receive and send separately. Blank graph cells represent gaps, unavailable readings or a previous device.
+Run `lnxmon-cli` or `lnxmon-cli watch` in an ANSI terminal. The minimum terminal size is 48 × 13. At 120 × 24 or larger, the top panels show color-coded gauges, secondary readings, and chart ranges for the last 60 seconds. Where available, the secondary readings show CPU frequency, used/total RAM, disk throughput, network upload, and GPU memory. Memory zooms to the observed range. Network RX and TX share an automatically scaled rate axis. Medium terminals show compact gauges with inline readings, including disk read/write rates and the network interface. Short or narrow terminals show numeric summaries. The secondary disk gets its own panel when selected. Network graphs show receive and send separately. Blank graph cells represent gaps, unavailable readings or a previous device.
 
 ```sh
 lnxmon-cli watch --group --sort memory --top 20
-lnxmon-cli watch --tab traffic
+lnxmon-cli watch --tab connections --traffic
 lnxmon-cli watch --no-color --ascii
 ```
 
-Use `--no-color` or `NO_COLOR=1` for monochrome. Use `--ascii` for ASCII gauges and graphs. Watch retains up to 1,800 observations or 30 minutes and drops the oldest observations earlier on systems with more than 500,000 retained process, socket and traffic rows.
+The resource palette follows WinMon: orange CPU, blue memory, yellow disks, violet network and teal GPU. The monitor uses RGB colors when the terminal advertises `COLORTERM=truecolor` or `24bit`, and indexed colors otherwise. Use `--no-color` or `NO_COLOR=1` for monochrome. Use `--ascii` for ASCII gauges and graphs. Watch retains up to 1,800 observations or 30 minutes and drops the oldest observations earlier on systems with more than 500,000 retained process, socket and traffic rows.
 
 | Key | Action |
 | --- | --- |
-| Tab, Shift+Tab or F1–F6 | Switch among Processes, Services, Connections, Usage, Hardware and Traffic |
-| 1–6 | Select a sort on the current view. Processes uses CPU, memory, GPU, I/O, threads and handles. Other views show their available numbered sorts. |
-| S / T | Cycle the active table's sort or Top limit. Top All includes every matching row. |
+| Tab, Shift+Tab or F1–F5 | Switch among Processes, Services, Connections, Usage, and Hardware |
+| F6 | Open Connections sorted by TCP receive rate |
+| 1–6 | Select a sort on the current view. The active header has an arrow (an asterisk in ASCII). Processes uses CPU, resident memory, GPU, I/O, threads, and open file descriptors (FDs). Other views show their available numbered sorts. |
+| S / T | Cycle sort or Top. In Services, S cycles status instead. Top All includes every matching row. |
+| A | Toggle App Only for the current Processes, Connections, or Usage tab |
 | `/` | Search the active view. Enter applies the filter and Esc cancels editing. |
 | G / P / N | In Processes, group by executable, pin the displayed row or show only pinned entries. |
-| Up / Down, Page Up / Down, Home / End | Move the row selection |
-| Enter / Left / Right | Open frozen details or pan table columns. H and L also pan. |
-| U / R in Services | Change systemd manager or refresh its inventory |
+| Up / Down, Page Up / Down, Home / End | Move the row selection or scroll an open details pane |
+| Enter / Left / Right | Open frozen details or pan tables and details horizontally. H and L also pan. |
+| S / W / U / R in Services | Cycle status, toggle worker totals, change systemd manager, or refresh inventory |
 | U in Usage | Cycle the historical Usage window |
 | B | Turn this watch session's TCP accounting on or off |
 | `[` / `]` | Browse earlier or later observations. Alt+Left or Alt+Right moves 60 observations. |
 | Space | Pause the displayed sample or return to Live |
 | ? / Q / Esc | Open keyboard help, quit, or close an open panel / clear the current filter |
 
-Historical Services shows a recent retained systemd inventory from the selected time. A service's resource readings require a verified main-process lifetime. Usage shows live session totals or the observed coverage of the selected historical window. Connections includes socket addresses and ports when launched with `--include-endpoints`. TCP accounting starts with `--traffic`, an explicit `--tab traffic` or B. Start with `--sensors` to include supported hardware sensor readings. [Terminal example](example/README.md#watch-from-a-terminal)
+Each tab remembers its selected row and scroll position while Watch is open. A marker at the left of a table header shows when there are more columns to either side. Numbered sorts bring their column into view.
+
+### Filter apps and services
+
+**App Only** matches executable paths against installed freedesktop desktop launchers using the same rules as the desktop app. The filter is independent on each supported tab and combines with text search. Use `--apps-only` to enable it on the starting tab. Socket and traffic rows require an observed owner with an executable match.
+
+In **Services**, S cycles All states, Running, Not running, and Failed. W includes the verified main process and its observed descendant processes in the CPU, resident memory, and I/O totals. A unit marked `(+N)` includes N observed workers. Enter lists their PIDs and readings. These are observed process totals and can be partial. Summed resident memory can include shared pages more than once. Use numbered column shortcuts to sort Services.
+
+### Read Usage totals
+
+**Usage** shows CPU time, share of observed machine busy time, disk I/O, GPU time, share of observed app GPU time, process lifetimes, and last activity in local time. Session lifetimes show the running count in parentheses. Historical windows show the number observed in the selected period. Shares use the full observation before search, App Only, or Top filters are applied. A dash marks an unavailable share or reading.
+
+### Browse retained observations
+
+Use Space to hold the current observation and `[` or `]` to move through retained samples. Read the selected time before comparing rows across views. Press Space again to return to Live. Historical Services shows a recent retained systemd inventory from the selected time. A service's resource readings require a verified main-process lifetime. Usage shows live session totals or the observed coverage of the selected historical window. Start with `--sensors` to include supported hardware sensor readings. [Terminal example](example/README.md#watch-from-a-terminal)
 
 ### Watch preferences
 
-Watch saves the selected tab, sorts, search filters, Top setting, grouping and pins under `$XDG_STATE_HOME/lnxmon/cli/preferences.json` (default `~/.local/state`). Use `--settings PATH` for a separate profile, `--no-save` to load without saving, or `--no-settings` to run with defaults. Group pins follow executable identity. Individual pins require the same boot and process lifetime.
+Watch saves the selected tab, sorts, search and App Only filters, service status and worker settings, Top, grouping, and pins under `$XDG_STATE_HOME/lnxmon/cli/preferences.json` (default `~/.local/state`). Use `--settings PATH` for a separate profile, `--no-save` to load without saving, or `--no-settings` to run with defaults. Group pins follow executable identity. Individual pins require the same boot and process lifetime.
+
+### Monitor connections and TCP traffic
+
+**Connections** groups observed socket owners by exact executable path. Each app row shows TCP and UDP endpoint counts alongside observed TCP receive and send rates and byte totals. Owners with unreadable paths stay separate by process lifetime. Enter opens the selected app’s endpoint list with owner PIDs, protocols, and TCP states. Launch with `--include-endpoints` to display and search addresses and ports.
+
+F6 opens the same table sorted by TCP receive rate. Use B or `--traffic` to enable accounting. The existing `--tab traffic` option opens Connections sorted by receive rate with accounting enabled. Watch shows counts when accounting is off and keeps byte totals for the current accounting run. Check endpoint and traffic coverage before comparing apps. Short-lived or unreadable sockets can be missed. UDP and QUIC are outside TCP byte accounting. For a scriptable report, run `lnxmon-cli traffic --duration 5 --sort sent --format json`. [Linux TCP measurement details](APP.md#enable-per-app-tcp-accounting)
 
 ## Query live activity
 

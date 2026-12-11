@@ -63,6 +63,15 @@ public static class LinuxServiceInventory
         };
     }
 
+    internal static async Task<ProcessLifetimeIdentity?> ReadMainProcessAsync(string unit, bool user, CancellationToken token)
+    {
+        var response = await RunAsync(Executable, user,
+            ["show", "--property=Id,MainPID,ControlGroup", "--", unit], token);
+        if (response.Output is not { } output) return null;
+        var processes = ParseMainProcesses(output, "/proc", LinuxFrameSource.ReadClockTicksPerSecond());
+        return processes.TryGetValue(unit, out var identity) ? identity : null;
+    }
+
     internal static IReadOnlyDictionary<string, ProcessLifetimeIdentity> ParseMainProcesses(string output, string procRoot,
         long ticksPerSecond)
     {

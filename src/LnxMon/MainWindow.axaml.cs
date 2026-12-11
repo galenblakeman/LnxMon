@@ -81,9 +81,11 @@ public partial class MainWindow : Window
         AboutMenu.Click += async (_, _) => await ShowAboutAsync();
         AddHandler(KeyDownEvent, OnDashboardKeyDown, RoutingStrategies.Tunnel);
         LiveChart.SampleRequested += SelectLiveChartSample;
+        LiveChart.SnapshotRequested += OpenLiveChartSnapshot;
         LiveChart.LiveRequested += ResumeLiveChart;
         LiveChart.MarkerRequested += previous => StepChartMarker(LiveChart, previous, SelectLiveChartSample);
         HistoryChart.SampleRequested += SelectHistoryChartSample;
+        HistoryChart.SnapshotRequested += SelectHistoryChartSample;
         HistoryChart.LiveRequested += ReturnToLive;
         HistoryChart.MarkerRequested += previous => StepChartMarker(HistoryChart, previous, SelectHistoryChartSample);
         PropertyChanged += (_, change) =>
@@ -498,6 +500,11 @@ public partial class MainWindow : Window
 
     private void ReturnToLive()
     {
+        if (_liveChartSnapshot)
+        {
+            _liveChartSnapshot = false;
+            if (_pausedChartSamples is not null) SetChartPaused(false);
+        }
         _openedIncident = null;
         _openedActivity = IncidentActivity.Empty;
         _openedConnections = [];
@@ -703,15 +710,16 @@ public partial class MainWindow : Window
             6 or 7 => filtered.OrderByDescending(app => app.GpuSeconds),
             _ => filtered.OrderByDescending(app => app.CpuTicks)
         };
-        var rows = sorted.Take(ActivityLimit).Select(app => new UsageRow(app.Key, app.Name, app.ImagePath,
+        UsageRow BuildRow(AppUsage app) => new UsageRow(app.Key, app.Name, app.ImagePath,
             $"{TimeSpan.FromTicks(app.CpuTicks):g}", Share(app.CpuTicks, busy),
             Size((ulong)Math.Max(0, app.IoBytes)), live ? $"{app.Lifetimes} ({app.Running})" : $"{app.Lifetimes}",
             app.LastActive?.Timestamp.ToLocalTime().ToString(live ? "T" : "g") ?? "—",
             app.GpuSeconds is { } seconds ? $"{seconds:0.##} s" : "—",
-            Percent(observedGpuSeconds > 0 ? 100 * app.GpuSeconds / observedGpuSeconds : null))).ToArray();
+            Percent(observedGpuSeconds > 0 ? 100 * app.GpuSeconds / observedGpuSeconds : null));
+        var rows = sorted.Take(ActivityLimit).Select(BuildRow).ToArray();
         UsageUnattributedCpu.Text = busy > 0 ? $"{TimeSpan.FromTicks(unattributed):g}" : "—";
         UsageUnattributedShare.Text = Share(unattributed, busy);
-        ReplaceActivityRows(UsageList, rows, row => row.Key);
+        ReplaceActivityRows(UsageList, rows, row => row.Key, apps.Select(BuildRow));
     }
 
     private static bool IsDesktopApplication(string executable) => DesktopApplications.Contains(executable);
@@ -726,7 +734,7 @@ public partial class MainWindow : Window
         if (_startupLoading) return;
         if (!OperatingSystem.IsLinux())
         {
-            StartupStatusText.Text = "Linux desktop startup inventory requires Linux";
+            ToolTip.SetTip(StartupStatusLabel, "Linux desktop startup inventory requires Linux");
             return;
         }
         if (_stopping.IsCancellationRequested) return;
@@ -734,7 +742,7 @@ public partial class MainWindow : Window
         StartupRefreshButton.IsEnabled = false;
         StartupSourceBox.IsEnabled = false;
         var source = _startupSource;
-        StartupStatusText.Text = source == 0 ? "Reading XDG autostart entries…" : "Reading systemd enablement…";
+        ToolTip.SetTip(StartupStatusLabel, source == 0 ? "Reading XDG autostart entries…" : "Reading systemd enablement…");
         try
         {
             if (source == 0)
@@ -759,8 +767,8 @@ public partial class MainWindow : Window
         if (_startupSource > 0)
         {
             if (_startupUnits is not { } units) return;
-            StartupStatusText.Text = units.Error ?? $"{units.Units.Count} installed units · " +
-                $"{units.Units.Count(unit => unit.Enablement is "enabled" or "enabled-runtime")} enabled";
+            ToolTip.SetTip(StartupStatusLabel, units.Error ?? $"{units.Units.Count} installed units · " +
+                $"{units.Units.Count(unit => unit.Enablement is "enabled" or "enabled-runtime")} enabled");
             rows = units.Units.Select(unit => new StartupRow(unit.Unit, unit.Unit, unit.Enablement,
                 _startupSource == 1 ? "System" : "User", "", "", unit.Enablement is "enabled" or "enabled-runtime")).ToArray();
         }
@@ -769,9 +777,9 @@ public partial class MainWindow : Window
             if (_startupInventory is not { } inventory) return;
             rows = inventory.Entries.Select(entry => new StartupRow(entry.FileName, entry.Name, entry.State.ToString(),
                 entry.Scope, entry.Reason, entry.Path, entry.State == StartupState.Enabled, entry.Command)).ToArray();
-            StartupStatusText.Text = $"{inventory.Entries.Count} effective XDG entries · " +
+            ToolTip.SetTip(StartupStatusLabel, $"{inventory.Entries.Count} effective XDG entries · " +
                 $"{inventory.Entries.Count(entry => entry.State == StartupState.Enabled)} enabled" +
-                (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)");
+                (inventory.Complete ? "" : $" · partial ({inventory.UnreadableFiles} unreadable files or directory limits)"));
         }
         var filtered = rows.Where(row => (StartupStateBox.SelectedIndex == 0 ||
                 row.Enabled == (StartupStateBox.SelectedIndex == 1)) &&
@@ -786,7 +794,7 @@ public partial class MainWindow : Window
         };
         var sorted = SortAscending(StartupSortBox) ? filtered.OrderBy(key, StringComparer.OrdinalIgnoreCase)
             : filtered.OrderByDescending(key, StringComparer.OrdinalIgnoreCase);
-        ReplaceActivityRows(StartupList, sorted.Take(ActivityLimit).ToArray(), row => (row.Key, row.Scope));
+        ReplaceActivityRows(StartupList, sorted.Take(ActivityLimit).ToArray(), row => (row.Key, row.Scope), rows);
     }
 
     private sealed record StartupRow(string Key, string Name, string State, string Scope, string Details, string Path,
@@ -876,8 +884,9 @@ public partial class MainWindow : Window
                 sample.Processes.Any(live => live.Identity == p.Identity));
         var activeRows = rows.ToArray();
         var pinned = _pins.Resolve(sample, activeRows, grouped, _selectedMoment is not null);
-        var display = pinned.Select(p => new ProcessRow(p.Usage, true, p.State))
+        var available = pinned.Select(p => new ProcessRow(p.Usage, true, p.State))
             .Concat(activeRows.Where(p => !_pins.Contains(p, grouped)).Select(p => new ProcessRow(p, false, null)));
+        var display = available;
         var query = ActivityQuery;
         if (!string.IsNullOrEmpty(query))
             display = display.Where(row => row.Usage.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -909,6 +918,8 @@ public partial class MainWindow : Window
         {
             ProcessList.ItemsSource = visible;
             ProcessList.SelectedItem = visible.FirstOrDefault(row => _processSelection.Contains(row.Usage, grouped));
+            _selectedProcessRow = ProcessList.SelectedItem as ProcessRow ??
+                available.FirstOrDefault(row => _processSelection.Contains(row.Usage, grouped));
         }
         finally
         {
@@ -945,6 +956,7 @@ public partial class MainWindow : Window
         if (_updatingProcesses) return;
         if (ProcessList.SelectedItem is ProcessRow row)
         {
+            _selectedProcessRow = row;
             _processSelection.Select(row.Usage, GroupProcessesBox.IsChecked == true);
             UpdateProcessRetention();
         }

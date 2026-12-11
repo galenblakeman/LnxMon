@@ -5,23 +5,23 @@ namespace LnxMon;
 internal static class AppearanceCatalog
 {
     internal sealed record Finish(string Name, bool Light, string Panel, string Surface, string Chrome, string Header,
-        string Plot, string Search, string Selected, string SelectedText, string Text, string Divider);
+        string Plot, string Search, string Selected, string SelectedText, string Text, string Divider, string? UiAccent = null);
     internal sealed record Preset(string Name, PaletteColors Dark, PaletteColors Light);
 
     internal static readonly Finish[] Finishes =
     [
-        new("Candy", true, "#FFF8F1", "#FFFFFF", "#F7A6C7", "#F7A6C7", "#FFFCF9", "#FFFFFF", "#C71D68", "#FFFFFF", "#2E2134", "#D3C6CE"),
+        new("Candy", true, "#FFF8F1", "#FFFFFF", "#F7A6C7", "#F7A6C7", "#FFFCF9", "#FFFFFF", "#C71D68", "#FFFFFF", "#2E2134", "#D3C6CE", "#BF155D"),
         new("Copper", false, "#574033", "#71503E", "#A67556", "#77513C", "#171D24", "#2E2927", "#B77A4D", "#15191E", "#FFF1E6", "#956E59"),
-        new("Crystal", false, "#1C2938", "#344B61", "#537399", "#435E7D", "#121B27", "#142333", "#426992", "#FFFFFF", "#EDF5FC", "#5A7894"),
-        new("Evergreen", false, "#172522", "#23352F", "#30463D", "#273C34", "#111E1B", "#111E1B", "#456C4B", "#FFFFFF", "#EFF3EA", "#52665A"),
-        new("Frost", true, "#F2F4F6", "#FFFFFF", "#EDF2F8", "#F1F5FA", "#FFFFFF", "#FFFFFF", "#38698E", "#FFFFFF", "#202B39", "#B9C8D5"),
+        new("Crystal", false, "#1C2938", "#344B61", "#537399", "#435E7D", "#121B27", "#142333", "#426992", "#FFFFFF", "#EDF5FC", "#5A7894", "#A5D0F2"),
+        new("Evergreen", false, "#172522", "#23352F", "#30463D", "#273C34", "#111E1B", "#111E1B", "#456C4B", "#FFFFFF", "#EFF3EA", "#52665A", "#87B782"),
+        new("Frost", true, "#F2F4F6", "#FFFFFF", "#EDF2F8", "#F1F5FA", "#FFFFFF", "#FFFFFF", "#38698E", "#FFFFFF", "#202B39", "#B9C8D5", "#38698E"),
         new("Gunmetal", false, "#1D252C", "#2A343D", "#3A454D", "#303B43", "#151D26", "#1B252E", "#49687C", "#FFFFFF", "#ECF3F5", "#53626B"),
-        new("Midnight", false, "#101A28", "#1B2A3D", "#23364C", "#1D3045", "#0D1724", "#0D1724", "#315A82", "#FFFFFF", "#EAF1F7", "#43566A"),
-        new("Porcelain", true, "#F5F2EB", "#FFFEFA", "#E8E2D8", "#EEE9E0", "#FFFEFA", "#FFFEFA", "#365F85", "#FFFFFF", "#242B31", "#CCC5B9"),
-        new("Prism", false, "#1A2031", "#303A53", "#332F5C", "#303A63", "#101624", "#151F32", "#455A91", "#FFFFFF", "#F1F2FF", "#5467A0"),
-        new("Sapphire", false, "#10213C", "#1B3050", "#19395F", "#1A3658", "#0B1930", "#0B1930", "#315D90", "#FFFFFF", "#F1F6FF", "#496787"),
-        new("Slate", false, "#2B3A48", "#3D5061", "#526878", "#4D6374", "#111A23", "#14212E", "#56768C", "#FFFFFF", "#F1F6F9", "#647986"),
-        new("Wildberry", false, "#211629", "#38203F", "#492447", "#4A2549", "#1D1424", "#25162C", "#753259", "#FFF3F9", "#FFF1FA", "#69405F"),
+        new("Midnight", false, "#101A28", "#1B2A3D", "#23364C", "#1D3045", "#0D1724", "#0D1724", "#315A82", "#FFFFFF", "#EAF1F7", "#43566A", "#477DAE"),
+        new("Porcelain", true, "#F5F2EB", "#FFFEFA", "#E8E2D8", "#EEE9E0", "#FFFEFA", "#FFFEFA", "#365F85", "#FFFFFF", "#242B31", "#CCC5B9", "#365F85"),
+        new("Prism", false, "#1A2031", "#303A53", "#332F5C", "#303A63", "#101624", "#151F32", "#455A91", "#FFFFFF", "#F1F2FF", "#5467A0", "#8DCAFF"),
+        new("Sapphire", false, "#10213C", "#1B3050", "#19395F", "#1A3658", "#0B1930", "#0B1930", "#315D90", "#FFFFFF", "#F1F6FF", "#496787", "#5C9BE0"),
+        new("Slate", false, "#2B3A48", "#3D5061", "#526878", "#4D6374", "#111A23", "#14212E", "#56768C", "#FFFFFF", "#F1F6F9", "#647986", "#B6CAD7"),
+        new("Wildberry", false, "#211629", "#38203F", "#492447", "#4A2549", "#1D1424", "#25162C", "#753259", "#FFF3F9", "#FFF1FA", "#69405F", "#E36B9D"),
     ];
 
     internal static readonly Preset?[] Presets =

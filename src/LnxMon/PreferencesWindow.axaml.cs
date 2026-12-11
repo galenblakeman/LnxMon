@@ -150,6 +150,16 @@ public partial class PreferencesWindow : Window
         RefreshPreview();
     }
 
+    internal void FitToWorkArea(Window owner)
+    {
+        var screen = owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary;
+        if (screen is null) return;
+
+        const double workAreaClearance = 32;
+        var workAreaHeight = screen.WorkingArea.Height / screen.Scaling;
+        Height = Math.Clamp(workAreaHeight - workAreaClearance, MinHeight, Height);
+    }
+
     private void OnChartPreviewSizeChanged(object? sender, SizeChangedEventArgs args)
     {
         PreviewChart.Height = args.NewSize.Width < 460 ? 132 : 172;

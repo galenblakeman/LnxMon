@@ -320,6 +320,50 @@ public sealed class LinuxFrameSourceTests
         Assert.That(source.Capture(options).Full.Processes.Single().GpuPercent, Is.Null);
     }
 
+    [Test]
+    public void AutomaticNetworkFollowsDefaultRouteAndResetsBaselineOnSwitch()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1_000);
+        fixture.AddNetworkCounter("wlan0", 10_000);
+        fixture.WriteDefaultRoutes(("eth0", 100), ("wlan0", 10));
+        using var source = fixture.CreateSource();
+        var options = new SamplingOptions();
+
+        var first = source.Capture(options).Full.Resources;
+        Assert.That(first.NetworkId, Is.EqualTo("wlan0"));
+        Assert.That(source.MeterReadings!.NetworkSelection, Is.EqualTo("Default route"));
+
+        fixture.WriteDefaultRoutes(("eth0", 5), ("wlan0", 10));
+        var switched = source.Capture(options).Full.Resources;
+        Assert.That(switched.NetworkId, Is.EqualTo("eth0"));
+        Assert.That(switched.ReceiveBytesPerSecond, Is.Null);
+        Assert.That(switched.ReceivedBytesSinceStart, Is.Zero);
+
+        var manual = source.Capture(new SamplingOptions(NetworkInterfaceId: "wlan0")).Full.Resources;
+        Assert.That(manual.NetworkId, Is.EqualTo("wlan0"));
+        Assert.That(source.MeterReadings!.NetworkSelection, Is.Null);
+    }
+
+    [Test]
+    public void AutomaticNetworkUsesIpv6DefaultAndFallsBackToLocalTraffic()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1_000);
+        fixture.AddNetworkCounter("wlan0", 10_000);
+        fixture.WriteIpv6Default("eth0");
+        using var source = fixture.CreateSource();
+        var options = new SamplingOptions();
+        Assert.That(source.Capture(options).Full.Resources.NetworkId, Is.EqualTo("eth0"));
+        Assert.That(source.MeterReadings!.NetworkSelection, Is.EqualTo("Default route"));
+
+        fixture.Write(101, 901, 51, 200, 10, 1_000);
+        fixture.AddNetworkCounter("wlan0", 20_000);
+        fixture.WriteIpv6Default(null);
+        Assert.That(source.Capture(options).Full.Resources.NetworkId, Is.EqualTo("wlan0"));
+        Assert.That(source.MeterReadings!.NetworkSelection, Is.EqualTo("Recent traffic"));
+    }
+
     private sealed class ProcFixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "LnxMon-tests-" + Guid.NewGuid().ToString("N"));
@@ -333,6 +377,21 @@ public sealed class LinuxFrameSourceTests
             Directory.CreateDirectory(Path.Combine(Sys, "block", "sda"));
             var network = Directory.CreateDirectory(Path.Combine(Sys, "class", "net", "eth0"));
             File.WriteAllText(Path.Combine(network.FullName, "speed"), "1000\n");
+        }
+
+        public void AddNetworkCounter(string id, ulong received) =>
+            File.AppendAllText(Path.Combine(Proc, "net", "dev"),
+                $"{id}: {received} 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\n");
+
+        public void WriteDefaultRoutes(params (string Interface, int Metric)[] routes) =>
+            File.WriteAllLines(Path.Combine(Proc, "net", "route"),
+                routes.Select(route => $"{route.Interface}\t00000000\t0100007F\t0003\t0\t0\t{route.Metric}\t00000000"));
+
+        public void WriteIpv6Default(string? id)
+        {
+            const string zero = "00000000000000000000000000000000";
+            File.WriteAllText(Path.Combine(Proc, "net", "ipv6_route"), id is null ? "" :
+                $"{zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000000 00000000 00000003 {id}\n");
         }
 
         public LinuxFrameSource CreateSource() => new(Proc, Sys, 100);

@@ -1,10 +1,10 @@
-namespace LnxMon;
+namespace MonCore.Linux;
 
-internal static class DesktopApplications
+public static class DesktopApplications
 {
     private static readonly Lazy<HashSet<string>> Executables = new(ReadExecutables);
 
-    internal static bool Contains(string executable) => executable.Length > 0 &&
+    public static bool Contains(string executable) => executable.Length > 0 &&
         (Executables.Value.Contains(executable) || Executables.Value.Contains(Path.GetFileName(executable)));
 
     private static HashSet<string> ReadExecutables()

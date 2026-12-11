@@ -27,6 +27,7 @@
           <SolidColorBrush x:Key="MonitorHeader" Color="#EAF0F5" />
           <SolidColorBrush x:Key="MonitorPlot" Color="#F7F9FB" />
           <SolidColorBrush x:Key="MonitorSearch" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="TabItemHeaderSelectedPipeFill" Color="#1469B5" />
           <SolidColorBrush x:Key="MonitorSelected" Color="#1469B5" />
           <SolidColorBrush x:Key="MonitorSelectedText" Color="#FFFFFF" />
           <SolidColorBrush x:Key="MonitorText" Color="#24374A" />
@@ -46,6 +47,7 @@
           <SolidColorBrush x:Key="MonitorHeader" Color="#101923" />
           <SolidColorBrush x:Key="MonitorPlot" Color="#182532" />
           <SolidColorBrush x:Key="MonitorSearch" Color="#101923" />
+          <SolidColorBrush x:Key="TabItemHeaderSelectedPipeFill" Color="#73FF35" />
           <SolidColorBrush x:Key="MonitorSelected" Color="#145B8A" />
           <SolidColorBrush x:Key="MonitorSelectedText" Color="#FFFFFF" />
           <SolidColorBrush x:Key="MonitorText" Color="#D3DFEA" />

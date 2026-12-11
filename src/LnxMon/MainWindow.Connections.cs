@@ -89,9 +89,13 @@ public partial class MainWindow
                 .Where(item => item.Sample.Timestamp >= cutoff && item.Sample.Timestamp <= capture.Sample.Timestamp && item.Available)
                 .Reverse().Prepend(capture);
         }
-        IEnumerable<ConnectionRow> rows = captures.SelectMany(item => ConnectionRows(item, protocol));
-        if (ConnectionPeriodBox.SelectedIndex > 0)
-            rows = rows.DistinctBy(row => (row.Lifetime, row.Pid, row.Protocol, row.Local, row.Remote));
+        IEnumerable<ConnectionRow> ReadRows(TransportProtocol? protocolFilter)
+        {
+            var observations = captures.SelectMany(item => ConnectionRows(item, protocolFilter));
+            return ConnectionPeriodBox.SelectedIndex > 0 ? observations.DistinctBy(EndpointIdentity) : observations;
+        }
+
+        var rows = ReadRows(protocol);
         if (ConnectionAppsOnlyBox.IsChecked == true)
             rows = rows.Where(row => row.Owner is { } owner && IsDesktopApplication(owner.ImagePath));
         if (ConnectionPinsOnlyBox.IsChecked == true)
@@ -136,27 +140,36 @@ public partial class MainWindow
             var visible = sorted.Take(ActivityLimit).ToArray();
             visibleCount = visible.Length < matching.Length
                 ? $"{visible.Length} of {matching.Length} endpoints" : $"{visible.Length} observed endpoints";
-            ReplaceActivityRows(ConnectionsList, visible, row => (row.Lifetime, row.Pid, row.Protocol, row.Local, row.Remote));
+            ReplaceActivityRows(ConnectionsList, visible, EndpointIdentity, ReadRows(null));
         }
         else
         {
             var grouped = _connectionView == 1;
+            ConnectionSummary BuildSummary(IGrouping<string, ConnectionRow> group)
+            {
+                var first = group.First();
+                var owner = first.Owner;
+                var canGroup = grouped && owner is { ImagePath.Length: > 0 };
+                var name = canGroup ? System.IO.Path.GetFileName(owner!.ImagePath) : first.Process;
+                var subtitle = canGroup ? owner!.ImagePath : $"PID {first.Pid}";
+                return new ConnectionSummary(new ConnectionFilter(group.Key, canGroup, name), owner, subtitle,
+                    group.Count(row => row.Protocol == TransportProtocol.Tcp),
+                    group.Count(row => row.Protocol == TransportProtocol.Udp),
+                    owner is not null && _pins.Contains(owner, canGroup), group.Max(row => row.ObservedAt),
+                    Traffic: RowTraffic(first, canGroup));
+            }
+
             var summaries = rows.GroupBy(row => row.Key(grouped), StringComparer.Ordinal)
                 .Where(group => group.Any(row => row.Matches(query)))
-                .Select(group =>
-                {
-                    var first = group.First();
-                    var owner = first.Owner;
-                    var canGroup = grouped && owner is { ImagePath.Length: > 0 };
-                    var name = canGroup ? System.IO.Path.GetFileName(owner!.ImagePath) : first.Process;
-                    var subtitle = canGroup ? owner!.ImagePath : $"PID {first.Pid}";
-                    return new ConnectionSummary(new ConnectionFilter(group.Key, canGroup, name), owner, subtitle,
-                        group.Count(row => row.Protocol == TransportProtocol.Tcp),
-                        group.Count(row => row.Protocol == TransportProtocol.Udp),
-                        owner is not null && _pins.Contains(owner, canGroup), group.Max(row => row.ObservedAt),
-                        Traffic: RowTraffic(first, canGroup));
-                })
-                .OrderByDescending(row => row.Pinned);
+                .Select(BuildSummary).OrderByDescending(row => row.Pinned);
+            IEnumerable<ConnectionSummary> HiddenSummary()
+            {
+                if (_activitySelections.GetValueOrDefault(ConnectionSummaryList) is not ConnectionSummary selected)
+                    yield break;
+                var matches = ReadRows(null).Where(row => row.Key(grouped) == selected.Filter.Key)
+                    .GroupBy(row => row.Key(grouped), StringComparer.Ordinal);
+                foreach (var group in matches) yield return BuildSummary(group);
+            }
             var sorted = ConnectionSortBox.SelectedIndex switch
             {
                 1 => summaries.ThenByDescending(row => row.Tcp),
@@ -187,7 +200,7 @@ public partial class MainWindow
                 var maximum = Math.Max(1, counts.Max() ?? 0);
                 visible[index] = visible[index] with { Trail = counts.Select(count => count * 100 / maximum).ToArray() };
             }
-            ReplaceActivityRows(ConnectionSummaryList, visible, row => row.Filter.Key);
+            ReplaceActivityRows(ConnectionSummaryList, visible, row => row.Filter.Key, HiddenSummary());
             visibleCount = ConnectionPeriodBox.SelectedIndex > 0
                 ? $"{visible.Length} shown · retained endpoint observations"
                 : $"{visible.Length} shown · {frame.Connections.Count} observed endpoints";
@@ -238,9 +251,12 @@ public partial class MainWindow
     {
         ConnectionsStatusText.Text = status;
         ToolTip.SetTip(ConnectionsStatusText, null);
-        ConnectionsList.ItemsSource = null;
-        ConnectionSummaryList.ItemsSource = null;
+        ClearActivityRows(ConnectionsList);
+        ClearActivityRows(ConnectionSummaryList);
     }
+
+    private static (ProcessLifetimeIdentity?, int, TransportProtocol, string, string) EndpointIdentity(ConnectionRow row) =>
+        (row.Lifetime, row.Pid, row.Protocol, row.Local, row.Remote);
 
     private void OpenConnectionEndpoints(ConnectionSummary row)
     {

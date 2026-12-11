@@ -11,6 +11,7 @@ import pty
 import re
 import select
 import signal
+import shutil
 import struct
 import subprocess
 import sys
@@ -70,24 +71,80 @@ class Terminal:
         os.close(self.master)
 
 
+
+def check_connection_groups(watch, env, state):
+    executable = state / "join-demo"
+    shutil.copyfile(sys.executable, executable)
+    executable.chmod(0o700)
+    workload = """
+import socket
+import time
+
+with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+    tcp.bind(("127.0.0.1", 0))
+    tcp.listen()
+    udp.bind(("127.0.0.1", 0))
+    print(udp.getsockname()[1], flush=True)
+    time.sleep(30)
+"""
+    workers = []
+    try:
+        ports = []
+        for _ in range(2):
+            worker = subprocess.Popen([str(executable), "-c", workload], stdout=subprocess.PIPE, text=True)
+            workers.append(worker)
+            assert select.select([worker.stdout], [], [], 5)[0], "Demo socket was not ready"
+            port = worker.stdout.readline().strip()
+            assert port.isdecimal(), port
+            ports.append(port)
+        with Terminal(watch + ["--no-settings", "--tab", "connections", "--filter", "join-demo",
+                               "--include-endpoints", "--no-color"], env) as terminal:
+            table = terminal.expect("TCP traffic is off", "> join-demo")
+            assert re.search(r"^> join-demo +4 +— +— +2 +2", table, re.MULTILINE), table
+            terminal.send("\n")
+            terminal.expect("Observed endpoints: 4 · TCP 2 · UDP 2",
+                            *(f"PID {worker.pid}" for worker in workers),
+                            *(f"127.0.0.1:{port}" for port in ports))
+            terminal.quit()
+    finally:
+        for worker in workers:
+            worker.terminate()
+            worker.wait(timeout=5)
+
+
 def main(command):
     with tempfile.TemporaryDirectory() as directory:
         env = dict(os.environ, TERM="xterm-256color", XDG_STATE_HOME=directory)
         env.pop("NO_COLOR", None)
+        env.pop("COLORTERM", None)
         state = Path(directory)
         recording = state / "recording"
         watch = command + ["watch"]
         with Terminal(watch + ["--top", "10", "--record-directory", str(recording)], env) as terminal:
-            screen = terminal.expect("last 60s", "\x1b[38;5;208m", "Resident", "RX", "TX")
+            screen = terminal.expect("60s 0–100%", "\x1b[38;5;208m", "Resident", "RX", "TX", "GiB", "FDs")
             while not any(level in screen for level in "▁▂▃▄▅▆▇█"):
-                screen = terminal.expect("last 60s")
-            for digit, sort in enumerate(("cpu", "memory", "gpu", "io", "threads", "handles"), 1):
+                screen = terminal.expect("60s 0–100%")
+            for digit, (sort, column) in enumerate(zip(
+                    ("cpu", "memory", "gpu", "io", "threads", "handles"),
+                    ("CPU", "Resident", "GPU", "I/O", "Threads", "FDs")), 1):
                 terminal.send(str(digit))
-                terminal.expect(f"sort {sort} ·", "Resident")
+                terminal.expect(f"sort {sort} ·", f"▸{digit} {column}")
             terminal.send("1")
             terminal.expect("sort cpu ·")
+            terminal.send(" ")
+            terminal.expect("History")
+            terminal.send("\x1b[B")
+            selected = terminal.expect("History")
+            pid = re.search(r">\s+(\d+)\s", selected)[1]
+            terminal.send("\x1b[15~")
+            terminal.expect("VRAM")
+            terminal.send("\x1bOP")
+            restored = terminal.expect("Resident")
+            assert re.search(r">\s+" + pid + r"\s", restored), restored
             terminal.send("p")
             terminal.expect("*")
+            terminal.send(" ")
+            terminal.expect("Live")
             terminal.send("\r")
             terminal.expect("Start token")
             terminal.send("\r")
@@ -101,19 +158,44 @@ def main(command):
             terminal.send("\x1bOS")
             terminal.expect("History", "observed · U changes period")
             terminal.send(" ")
-            terminal.expect("Terminal session since")
+            terminal.expect("Terminal session since", "CPU share", "Lifetimes", "Last active", "GPU share")
+            terminal.send("6")
+            terminal.expect("▸6 Last active")
+            terminal.send("a")
+            terminal.expect("App Only [A]")
+            terminal.send("\x1bOQ")
+            terminal.expect("[S] All states", "Workers off")
+            terminal.send("s")
+            terminal.expect("[S] Running")
+            terminal.send("s")
+            terminal.expect("[S] Not running")
+            terminal.send("sw")
+            terminal.expect("[S] Failed", "Workers on")
             terminal.send("\x1b[17~")
-            terminal.expect("TCP traffic is off")
+            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic is off")
             terminal.resize(40, 12)
             terminal.expect("Resize terminal")
             terminal.resize(92, 24)
             compact = terminal.expect("TCP traffic is off")
-            assert "last 60s" not in compact
+            assert "60s 0–100%" not in compact
             terminal.quit()
 
         settings = json.loads((state / "lnxmon/cli/preferences.json").read_text())
-        assert settings["tab"] == 5 and settings["group"] and settings["pins"], settings
+        assert settings["tab"] == 2 and settings["group"] and settings["pins"], settings
         assert settings["filters"][0] == "__no_such_process__"
+        assert settings["appsOnly"] == [False, False, False, True, False], settings
+        assert settings["serviceStatus"] == 3 and settings["serviceWorkers"], settings
+        assert settings["tabSorts"][2] == 3, settings
+        legacy = state / "legacy.json"
+        legacy.write_text(json.dumps({"tab": 5, "filters": ["", "", "", "", "", "retained"],
+                                      "appsOnly": [False, False, False, False, False, True],
+                                      "tabSorts": [0, 0, 0, 0, 0, 1]}))
+        with Terminal(watch + ["--settings", str(legacy)], env) as terminal:
+            terminal.expect("[F3 Connections]", "▸2 TX/s", "App Only [A]", "Filter: retained")
+            terminal.quit()
+        with Terminal(watch + ["--no-settings", "--tab", "traffic"], env) as terminal:
+            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic")
+            terminal.quit()
         checkpoint, = recording.glob("cli-history-*.lnxincident")
         assert checkpoint.exists() and (recording / "cli-trends.json.gz").exists()
         incident = json.loads(subprocess.check_output(command + ["incident", "inspect", str(checkpoint), "--format", "json"], env=env))
@@ -130,12 +212,14 @@ def main(command):
         assert rows and all(int(row["processes.members"]) >= 1 for row in rows)
 
         with Terminal(watch + ["--no-settings", "--no-color", "--ascii", "--record-directory", str(recording)], env) as terminal:
-            screen = terminal.expect("last 60s", "Resident", "----")
+            screen = terminal.expect("60s 0-100%", "Resident", "----")
             assert not re.search(r"\x1b\[[0-9;]*m", screen), screen
             assert not any(character in screen for character in "▁▂▃▄▅▆▇█━─"), screen
             terminal.send("[")
             terminal.expect("History")
             terminal.quit()
+
+        check_connection_groups(watch, env, state)
 
         blocked = subprocess.run(watch, env=dict(env, TERM="dumb"), stdin=subprocess.DEVNULL,
                                  capture_output=True, text=True)

@@ -39,6 +39,7 @@ public partial class MainWindow
 
     private readonly Queue<MonitorSample> _chartSamples = new();
     private MonitorSample[]? _pausedChartSamples;
+    private bool _liveChartSnapshot;
     private ChartResource _overviewResources = ChartResource.All;
     private readonly Dictionary<HistoryChartMode, ChartResource> _focusResources = [];
     private int _liveRangeIndex;
@@ -166,8 +167,13 @@ public partial class MainWindow
 
     private void ToggleChartPause()
     {
-        _pausedChartSamples = _pausedChartSamples is null ? _chartSamples.ToArray() : null;
-        var paused = _pausedChartSamples is not null;
+        if (_liveChartSnapshot) ResumeLiveChart();
+        else SetChartPaused(_pausedChartSamples is null);
+    }
+
+    private void SetChartPaused(bool paused)
+    {
+        _pausedChartSamples = paused ? _chartSamples.ToArray() : null;
         MonitorButton.SetLabel(ChartPauseButton, paused ? MonitorIcon.Play : MonitorIcon.Pause, paused ? "Live" : "Pause");
         var label = paused ? "Return to live chart" : "Pause chart";
         AutomationProperties.SetName(ChartPauseButton, label);
@@ -226,7 +232,7 @@ public partial class MainWindow
         DashboardLayout.RowDefinitions[1].Height = !full || _chartCollapsed ? GridLength.Auto : _chartHeight;
         DashboardLayout.RowDefinitions[3].Height = !full || _activityCollapsed ? GridLength.Auto : _activityHeight;
         SetChevron(ToggleChartPanel, "chart", _chartCollapsed);
-        SetChevron(ToggleActivityPanel, "activity", _activityCollapsed);
+        SetChevron(ToggleActivityPanel, "activity", _activityCollapsed, expandsUpward: true);
     }
 
     private void UpdateDashboardMinimumHeights()
@@ -285,9 +291,12 @@ public partial class MainWindow
 
     private void ShowDashboardSample(MonitorSample sample)
     {
+        if (_liveChartSnapshot && LiveChart.Selected is { } snapshot) sample = snapshot;
         var resources = sample.Resources;
         var cutoff = sample.Timestamp.AddMinutes(-_appearance.Peak);
-        var recent = _chartSamples.Reverse()
+        IEnumerable<MonitorSample> history = _liveChartSnapshot && _pausedChartSamples is { } held ? held : _chartSamples;
+        var recent = history.Reverse()
+            .SkipWhile(observation => observation.Timestamp > sample.Timestamp)
             .TakeWhile(observation => !observation.IsGap && observation.Timestamp >= cutoff).ToArray();
         MonitorSample PeakSample(Func<MonitorSample, double?> value) =>
             recent.TakeWhile(observation => value(observation) is not null).MaxBy(value) ?? sample;

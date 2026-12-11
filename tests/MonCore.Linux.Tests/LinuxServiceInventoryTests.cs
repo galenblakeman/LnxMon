@@ -8,6 +8,50 @@ namespace MonCore.Linux.Tests;
 public sealed class LinuxServiceInventoryTests
 {
     [Test]
+    public void WorkerTotalsFollowTheObservedTreeAndStopAtOtherServiceHosts()
+    {
+        var host = new ProcessUsage(12, 100, "host", 2, 100, 10);
+        var child = new ProcessUsage(13, 110, "worker", 3, 200, 20) { ParentProcessId = 12 };
+        var grandchild = new ProcessUsage(14, 120, "worker-child", 0, null, null)
+            { ParentProcessId = 13, CpuAvailable = false };
+        var otherHost = new ProcessUsage(15, 110, "other-service", 50, 1000, 50) { ParentProcessId = 12 };
+        var staleChild = new ProcessUsage(16, 90, "older", 50, 1000, 50) { ParentProcessId = 12 };
+        var processes = new[] { host, child, grandchild, otherHost, staleChild }.ToLookup(process => process.ParentProcessId);
+
+        var members = LinuxServiceProcesses.FindWorkers(host, processes, new HashSet<int> { 12, 15 });
+        var totals = LinuxServiceProcesses.IncludeWorkers(host, members);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(members.Select(process => process.ProcessId), Is.EqualTo(new[] { 12, 13, 14 }));
+            Assert.That(totals.ObservedCpuPercent, Is.EqualTo(5));
+            Assert.That(totals.WorkingSetBytes, Is.EqualTo(300));
+            Assert.That(totals.IoBytesPerSecond, Is.EqualTo(30));
+        });
+    }
+
+    [Test]
+    public void StatusFiltersDistinguishRunningFailedAndUnknownUnits()
+    {
+        var running = new LinuxService("running.service", "loaded", "active", "running", "");
+        var exited = new LinuxService("oneshot.service", "loaded", "active", "exited", "");
+        var failed = new LinuxService("failed.service", "loaded", "failed", "failed", "");
+        var unknown = new LinuxService("unknown.service", "unknown", "unknown", "unknown", "");
+        var services = new[] { running, exited, failed, unknown };
+
+        LinuxService[] Match(LinuxServiceStatus status) =>
+            services.Where(service => LinuxServiceProcesses.MatchesStatus(service, status)).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Match(LinuxServiceStatus.All), Is.EqualTo(services));
+            Assert.That(Match(LinuxServiceStatus.Running), Is.EqualTo(new[] { running }));
+            Assert.That(Match(LinuxServiceStatus.NotRunning), Is.EqualTo(new[] { exited, failed }));
+            Assert.That(Match(LinuxServiceStatus.Failed), Is.EqualTo(new[] { failed }));
+        });
+    }
+
+    [Test]
     public void ParsesPendingJobsAndReportsPartialOutput()
     {
         var result = LinuxServiceInventory.ParseJobs("17 worker.service start running\n18 default.target start waiting\nunexpected");

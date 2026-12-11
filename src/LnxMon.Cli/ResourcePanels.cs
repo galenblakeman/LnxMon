@@ -8,18 +8,35 @@ internal sealed class ResourcePanels(bool color, bool ascii)
     private const string Levels = "▁▂▃▄▅▆▇█";
     private const string AsciiLevels = "._-:=+*#";
 
-    private sealed record Metric(string Label, string Color, Func<MonitorSample, double?> Read,
+    public readonly record struct TerminalColor(string Rgb, string Indexed);
+
+    internal static readonly TerminalColor Heading = new("1;38;2;135;149;165", "1;36");
+    internal static readonly TerminalColor Key = new("38;2;0;216;219", "36");
+    internal static readonly TerminalColor Live = new("38;2;63;185;80", "32");
+    internal static readonly TerminalColor Held = new("38;2;210;153;34", "33");
+    internal static readonly TerminalColor Selected = new("1;38;2;230;237;243;48;2;38;79;120", "1;44");
+
+    private static readonly TerminalColor Cpu = new("38;2;253;108;15", "38;5;208");
+    private static readonly TerminalColor Memory = new("38;2;17;149;253", "38;5;33");
+    private static readonly TerminalColor Disk = new("38;2;252;234;29", "38;5;226");
+    private static readonly TerminalColor Network = new("38;2;220;119;251", "38;5;177");
+    private static readonly TerminalColor Gpu = new("38;2;0;242;195", "38;5;49");
+
+    private readonly bool _trueColor = Environment.GetEnvironmentVariable("COLORTERM")?.ToLowerInvariant()
+        is "truecolor" or "24bit";
+
+    private sealed record Metric(string Label, TerminalColor Color, Func<MonitorSample, double?> Read,
         Func<MonitorSample, string?>? Device = null, Func<MonitorSample, double?>? Secondary = null);
 
     private static readonly Metric[] Metrics =
     [
-        new("CPU", "38;5;208", sample => sample.TotalCpuPercent),
-        new("Memory", "38;5;75", sample => sample.Resources.MemoryPercent),
-        new("Disk 1", "38;5;220", sample => sample.Resources.DiskActivePercent, sample => sample.Resources.DiskName),
-        new("Disk 2", "38;5;220", sample => sample.Resources.SecondaryDiskActivePercent, sample => sample.Resources.SecondaryDiskName),
-        new("Network", "38;5;213", sample => sample.Resources.ReceiveBytesPerSecond,
+        new("CPU", Cpu, sample => sample.TotalCpuPercent),
+        new("Memory", Memory, sample => sample.Resources.MemoryPercent),
+        new("Disk 1", Disk, sample => sample.Resources.DiskActivePercent, sample => sample.Resources.DiskName),
+        new("Disk 2", Disk, sample => sample.Resources.SecondaryDiskActivePercent, sample => sample.Resources.SecondaryDiskName),
+        new("Network", Network, sample => sample.Resources.ReceiveBytesPerSecond,
             sample => sample.Resources.NetworkId, sample => sample.Resources.SendBytesPerSecond),
-        new("GPU", "38;5;45", sample => sample.Resources.GpuPercent, sample => sample.Resources.GpuId)
+        new("GPU", Gpu, sample => sample.Resources.GpuPercent, sample => sample.Resources.GpuId)
     ];
 
     public IEnumerable<string> Draw(MonitorSample selected, IReadOnlyList<MonitorSample> history, int width, int height)
@@ -43,7 +60,7 @@ internal sealed class ResourcePanels(bool color, bool ascii)
             {
                 var readings = Bins(metric, selected, history, 20);
                 yield return Style($"{metric.Label,-8} {Gauge(metric.Read(selected), Scale(metric, readings), 16)} " +
-                    Readout(metric, selected), metric.Color);
+                    Readout(metric, selected) + "  " + SecondaryReadout(metric, selected.Resources, compact: true), metric.Color, width);
             }
             yield break;
         }
@@ -61,22 +78,63 @@ internal sealed class ResourcePanels(bool color, bool ascii)
         var scale = Scale(metric, samples);
         var network = metric.Secondary is not null;
         var memory = metric.Label == "Memory";
-        var low = memory ? samples.Where(sample => sample.Primary is not null).Select(sample => sample.Primary!.Value)
-            .DefaultIfEmpty(0).Min() : 0;
-        var high = memory ? samples.Where(sample => sample.Primary is not null).Select(sample => sample.Primary!.Value)
-            .DefaultIfEmpty(100).Max() : scale;
-        if (high - low < 1) high = low + 1;
-        string Line(string text) => Style(text[..Math.Min(text.Length, width)].PadRight(width), metric.Color);
+        var observedMemory = memory ? samples.Where(sample => sample.Primary.HasValue)
+            .Select(sample => sample.Primary!.Value).ToArray() : [];
+        var low = observedMemory.Length == 0 ? 0 : Math.Clamp(Math.Floor(observedMemory.Min()), 0, 95);
+        var high = observedMemory.Length == 0 ? scale :
+            Math.Clamp(Math.Ceiling(observedMemory.Max()), low + 5, 100);
+        var bounds = network ? $"0–{Value(scale, true)}" : $"{low:0}–{high:0}%";
+        if (ascii) bounds = bounds.Replace('–', '-');
+        string Line(string text) => Style(Fit(text, width).PadRight(width), metric.Color);
         return
         [
-            Line(metric.Label + "  " + (network ? "" : Readout(metric, selected))),
-            Line(network ? Readout(metric, selected) : Gauge(metric.Read(selected), scale, width)),
+            Line(metric.Label),
+            Line((network ? "RX " : "") + Value(metric.Read(selected), network)),
+            Line(Gauge(metric.Read(selected), scale, width)),
+            Line(SecondaryReadout(metric, selected.Resources, compact: false)),
             Line((network ? "RX " : "   ") + Plot(samples.Select(sample => sample.Primary), high, low)),
-            Line(network ? "TX " + Plot(samples.Select(sample => sample.Secondary), scale) : "   last 60s"),
-            Line(network ? Gauge(metric.Read(selected), scale, width) :
-                memory && low > 0 ? "   " + Value(low, false) + "-" + Value(high, false) : "")
+            Line(network ? "TX " + Plot(samples.Select(sample => sample.Secondary), scale) : ""),
+            Line($"60s {bounds}")
         ];
     }
+
+    private string SecondaryReadout(Metric metric, ResourceSample resources, bool compact) =>
+        metric.Label switch
+        {
+            "CPU" => resources.CpuClockMhz is > 0 and var mhz
+                ? $"{(mhz / 1000d).ToString("0.00", CultureInfo.InvariantCulture)} GHz" : Missing,
+            "Memory" => MemoryPair(resources.UsedMemoryBytes, resources.TotalMemoryBytes, "GiB"),
+            "Disk 1" => DiskReadout(resources.DiskBytesPerSecond, resources.DiskReadBytesPerSecond,
+                resources.DiskWriteBytesPerSecond, compact),
+            "Disk 2" => DiskReadout(resources.SecondaryDiskBytesPerSecond, resources.SecondaryDiskReadBytesPerSecond,
+                resources.SecondaryDiskWriteBytesPerSecond, compact),
+            "Network" => compact ? resources.NetworkName : $"TX {Value(resources.SendBytesPerSecond, true)}",
+            _ => GpuReadout(resources)
+        };
+
+    private string Missing => ascii ? "-" : "—";
+
+    private string MemoryPair(ulong? used, ulong? total, string unit)
+    {
+        var divisor = unit == "GiB" ? 1_073_741_824d : 1_048_576d;
+        string Size(ulong? bytes) => bytes is { } amount
+            ? (amount / divisor).ToString("0.#", CultureInfo.InvariantCulture) : Missing;
+        return used is null && total is null ? Missing : $"{Size(used)}/{Size(total)} {unit}";
+    }
+
+    private string GpuReadout(ResourceSample resources)
+    {
+        if (resources.GpuMemoryUsedBytes is not null || resources.GpuMemoryTotalBytes is not null)
+            return MemoryPair(resources.GpuMemoryUsedBytes, resources.GpuMemoryTotalBytes, "MiB");
+        return resources.GpuSharedMemoryUsedBytes is { } shared
+            ? $"{shared / 1_048_576d:0.#} MiB shared" : Missing;
+    }
+
+    private string DiskReadout(double? total, double? read, double? write, bool compact) =>
+        compact ? $"R {Value(read, true)} W {Value(write, true)}" : $"I/O {Value(total, true)}";
+
+    private static string Fit(string text, int width) =>
+        string.Concat(text.Take(width).Select(character => char.IsControl(character) ? ' ' : character));
 
     private static (double? Primary, double? Secondary)[] Bins(Metric metric, MonitorSample selected,
         IReadOnlyList<MonitorSample> history, int width)
@@ -124,7 +182,7 @@ internal sealed class ResourcePanels(bool color, bool ascii)
 
     private string Value(double? value, bool rate)
     {
-        if (value is null) return ascii ? "-" : "—";
+        if (value is null) return Missing;
         var number = value.Value;
         if (!rate) return number.ToString("F1", CultureInfo.InvariantCulture) + "%";
         return number switch
@@ -135,5 +193,9 @@ internal sealed class ResourcePanels(bool color, bool ascii)
         };
     }
 
-    public string Style(string text, string code) => color ? $"\u001b[{code}m{text}\u001b[0m" : text;
+    public string Style(string text, TerminalColor code, int? width = null)
+    {
+        if (width is { } limit) text = Fit(text, limit);
+        return color ? $"\u001b[{(_trueColor ? code.Rgb : code.Indexed)}m{text}\u001b[0m" : text;
+    }
 }

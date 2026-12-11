@@ -32,6 +32,33 @@ internal static class LiveTools
                 a.Bool("includeIdentifiers"))),
         new("get_monitored_devices", "List available disk, network interface and GPU identifiers.", [],
             async (_, ct) => LinuxLiveReports.Devices(await LinuxLiveReports.SampleAsync(0, ct))),
+        new("get_live_resource_health", "Read Linux disk latency and available CPU, disk and GPU thermal sensors.",
+            [new("disk", "string", MaxLength: 128)],
+            async (a, ct) =>
+            {
+                var disk = a.String("disk");
+                if (disk is not null && !LinuxHardwareInventory.Disks().Contains(disk, StringComparer.Ordinal))
+                    throw new ArgumentException("Select a disk ID returned by get_monitored_devices.");
+                var sample = (await LinuxLiveReports.SampleAsync(1, ct,
+                    devices: new SamplingOptions(PrimaryDrive: disk))).Latest;
+                var resources = sample.Resources;
+                var gpu = sample.IsGap ? null : resources.GpuThermals.FirstOrDefault();
+                var latency = sample.IsGap ? null : resources.DiskResponseSeconds * 1000;
+                var diskTemperature = sample.IsGap ? null : resources.DiskTemperatureCelsius;
+                var cpuTemperature = sample.IsGap ? null : resources.CpuTemperature?.Celsius;
+                return new
+                {
+                    TimestampUtc = sample.Timestamp,
+                    Status = latency is null && diskTemperature is null && cpuTemperature is null &&
+                        gpu?.TemperatureCelsius is null ? "unavailable" : "ok",
+                    Disk = new { Id = disk ?? resources.DiskName, LatencyMilliseconds = latency,
+                        TemperatureCelsius = diskTemperature },
+                    Cpu = new { TemperatureCelsius = cpuTemperature, resources.CpuPerformanceLimitPercent },
+                    Gpu = gpu is null ? null : new { gpu.AdapterId, gpu.Name, gpu.TemperatureCelsius, gpu.WarningCelsius,
+                        WarningReached = gpu.TemperatureCelsius is { } temperature && gpu.WarningCelsius is { } warning
+                            ? temperature >= warning : (bool?)null }
+                };
+            }),
         new("list_processes", "Rank observed Linux processes. CPU is percent of the whole machine.",
             [new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
                 new("filter", "string", MaxLength: 256), Limit],

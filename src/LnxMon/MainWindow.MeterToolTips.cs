@@ -37,9 +37,12 @@ public partial class MainWindow
         NetworkGauge.EnableDetails("Download rate on the selected interface.", sample =>
         {
             var r = sample.Resources;
+            var name = DeviceName(r.NetworkName);
+            if (LiveMeterReadings(sample)?.NetworkSelection is { } reason)
+                name = $"Automatic · {name} · {reason}";
             return new MeterDetails(sample.Timestamp,
             [
-                ("Interface", DeviceName(r.NetworkName)), ("Link speed", MeterLink(r.LinkBitsPerSecond)),
+                ("Interface", name), ("Link speed", MeterLink(r.LinkBitsPerSecond)),
                 ("Download", Rate(r.ReceiveBytesPerSecond)), ("Upload", Rate(r.SendBytesPerSecond)),
                 ("Session received", Size(r.ReceivedBytesSinceStart))
             ], "Gauge scale follows recent download peaks.");

@@ -128,16 +128,19 @@ public sealed class LinuxFrameSource : IFrameSource
         double? CpuShare(ulong value, ulong? old) => intervalValid && old is { } baseline &&
             Difference(value, baseline) is { } delta ? Math.Clamp(100d * delta / cpuDelta!.Value, 0, 100) : null;
         var kernel = CpuShare(current.Cpu.Kernel, previous?.Cpu.Kernel);
+        var cpuFrequency = LinuxCpuFrequency.Read(_sysRoot, _procRoot);
         Volatile.Write(ref _meterReadings, new LinuxMeterReadings(current.Timestamp,
             CpuShare(current.Cpu.User, previous?.Cpu.User), cpuFan.Rpm, current.MemoryPressure,
-            gpu?.FanRpm, gpu?.FanTargetPercent, gpu?.Watts, LinuxCpuFrequency.Read(_sysRoot, _procRoot),
+            gpu?.FanRpm, gpu?.FanTargetPercent, gpu?.Watts, cpuFrequency,
             [.. cpuFan.Channels, .. gpu?.FanChannels ?? []], _hardware.GpuDevices)
         {
-            GpuClockMhz = gpu?.ClockMhz
+            GpuClockMhz = gpu?.ClockMhz,
+            NetworkSelection = current.Network?.NetworkSelection
         });
         var resources = new ResourceSample
         {
             CpuKernelPercent = kernel,
+            CpuClockMhz = cpuFrequency?.Gigahertz * 1000,
             CpuTemperature = _sensorsOn ? _hardware.CpuTemperature() : null,
             GpuId = gpu?.Id ?? "",
             GpuName = gpu?.Name ?? "",
@@ -250,6 +253,7 @@ public sealed record LinuxMeterReadings(DateTimeOffset Timestamp, double? UserCp
     double? MemoryPressure, int? GpuFanRpm, uint? GpuFanTargetPercent, double? GpuWatts, CpuFrequencyReading? CpuFrequency, IReadOnlyList<LinuxFanChannel> FanChannels, IReadOnlyList<LinuxGpuDevice> GpuDevices)
 {
     public double? GpuClockMhz { get; init; }
+    public string? NetworkSelection { get; init; }
 }
 
 internal sealed record RawCpu(ulong Total, ulong Idle, ulong User = 0, ulong Kernel = 0);
@@ -259,6 +263,7 @@ internal sealed record RawCounter(string Id, ulong Read, ulong Write, ulong? Act
     public ulong? ResponseMilliseconds { get; init; }
     public ulong? WeightedMilliseconds { get; init; }
     public long? LinkBitsPerSecond { get; init; }
+    public string? NetworkSelection { get; init; }
 }
 internal sealed record RawProcess(int Pid, int ParentPid, string Name, long StartMicroseconds,
     ulong CpuTicks, ulong? ResidentBytes, long? ThreadCount, ulong? IoBytes, string ExecutablePath, long? FileDescriptorCount);
@@ -271,6 +276,7 @@ internal sealed record RawFrame(DateTimeOffset Timestamp, long MonotonicTimestam
 internal sealed class LinuxProcReader(string procRoot, string sysRoot, long clockTicksPerSecond)
 {
     private readonly LinuxConnectionsReader _connections = new(procRoot, clockTicksPerSecond);
+    private readonly LinuxNetworkReader _network = new(procRoot, sysRoot);
     internal static long? ReadStartMicroseconds(string procRoot, int pid, long ticksPerSecond)
     {
         try
@@ -340,7 +346,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             memory.TryGetValue("MemAvailable", out var memoryAvailable) ? memoryAvailable : null,
             memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
             primaryDisk, secondaryDisk,
-            ReadNetwork(options.NetworkInterfaceId), processes, unavailable,
+            _network.Read(options.NetworkInterfaceId, clock), processes, unavailable,
             monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null, MemoryPressure(),
             CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
     }
@@ -446,38 +452,6 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return null;
-    }
-
-    private RawCounter? ReadNetwork(string? selected)
-    {
-        try
-        {
-            foreach (var line in File.ReadLines(Path.Combine(procRoot, "net", "dev")).Skip(2))
-            {
-                var colon = line.IndexOf(':');
-                if (colon < 0) continue;
-                var id = line[..colon].Trim();
-                if (selected is not null ? id != selected : id == "lo") continue;
-                var fields = line[(colon + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (fields.Length < 9 || !ulong.TryParse(fields[0], CultureInfo.InvariantCulture, out var received) ||
-                    !ulong.TryParse(fields[8], CultureInfo.InvariantCulture, out var sent)) continue;
-                return new RawCounter(id, received, sent) { LinkBitsPerSecond = ReadLinkSpeed(id) };
-            }
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        return null;
-    }
-
-    private long? ReadLinkSpeed(string id)
-    {
-        try
-        {
-            var speed = File.ReadAllText(Path.Combine(sysRoot, "class", "net", id, "speed"));
-            return long.TryParse(speed, CultureInfo.InvariantCulture, out var mbps) &&
-                mbps is > 0 and <= long.MaxValue / 1_000_000 ? mbps * 1_000_000 : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static ulong? Counter(string field) =>

@@ -22,7 +22,7 @@ internal enum ChartResource
 }
 
 /// <summary>Resource readings rendered with gaps at missing observations and device changes.</summary>
-public sealed class ResourceHistoryChart : Control
+public sealed partial class ResourceHistoryChart : Control
 {
     private IReadOnlyList<MonitorSample> _samples = [];
     private HistoryChartMode _mode;
@@ -46,7 +46,12 @@ public sealed class ResourceHistoryChart : Control
     internal MonitorSample? Selected
     {
         get => _selected;
-        set { _selected = value; InvalidateVisual(); }
+        set
+        {
+            _selected = value;
+            if (value is null) _readingFlyout?.Hide();
+            InvalidateVisual();
+        }
     }
 
     public IReadOnlyList<MonitorSample> Samples
@@ -58,7 +63,14 @@ public sealed class ResourceHistoryChart : Control
     internal HistoryChartMode Mode
     {
         get => _mode;
-        set { _mode = value; InvalidateVisual(); }
+        set
+        {
+            if (_mode == value) return;
+            _mode = value;
+            ClearReadingPlots();
+            _readingFlyout?.Hide();
+            InvalidateVisual();
+        }
     }
 
     internal ChartResource VisibleResources
@@ -68,6 +80,7 @@ public sealed class ResourceHistoryChart : Control
     }
 
     internal event Action<MonitorSample>? SampleRequested;
+    internal event Action<MonitorSample>? SnapshotRequested;
     internal event Action? LiveRequested;
     internal event Action<bool>? MarkerRequested;
     internal IReadOnlyList<MonitorSample> Markers { get; set; } = [];
@@ -79,6 +92,14 @@ public sealed class ResourceHistoryChart : Control
             return;
 
         Focus();
+        var point = e.GetPosition(this);
+        if (ReadingPlotAt(point) is { } plot)
+        {
+            var sample = SampleAt(point.X, plot.Bounds);
+            if (sample is not null) SnapshotRequested?.Invoke(sample);
+            ShowReading(sample, plot.Processor);
+            e.Handled = true;
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -158,6 +179,7 @@ public sealed class ResourceHistoryChart : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        ClearReadingPlots();
         if (Focusable) context.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
         var height = Bounds.Height - 24;
         if (Bounds.Width < 100 || height < 12 || _samples.Count == 0) return;
@@ -192,6 +214,15 @@ public sealed class ResourceHistoryChart : Control
             : 12;
         var width = Bounds.Width - gutter - rightGutter;
         if (width < 60) return;
+
+        if (Focusable)
+        {
+            _readingPlot = new Rect(gutter, 0, width, height);
+            _readingDetails = panes.SelectMany(pane => pane.Lines)
+                .Where(line => line.Unit is ChartUnit.Temperature or ChartUnit.Latency ||
+                    (line.Unit == ChartUnit.Throughput && line.Label is "Read" or "Write"))
+                .ToArray();
+        }
 
         var focused = FocusResource(Mode) != ChartResource.None && panes.Length > 1;
         var primaryHeight = focused ? Math.Floor(height * 0.55) : 0;
@@ -291,6 +322,7 @@ public sealed class ResourceHistoryChart : Control
             var top = Math.Min(label.Height + 4, tileHeight * .42);
             var plot = new Rect(tile.X + 4, tile.Y + top, Math.Max(0, tileWidth - 8), Math.Max(0, tileHeight - top - 4));
             if (plot.Width < 4 || plot.Height < 3) continue;
+            if (Focusable) _processorReadingPlots.Add(new ReadingPlot(plot, line));
             using var translate = context.PushTransform(Matrix.CreateTranslation(plot.X, plot.Y));
             using var clip = context.PushClip(new Rect(plot.Size));
             var middle = Y(.5, plot.Height);

@@ -11,15 +11,16 @@ internal sealed class WatchTools : IAsyncDisposable
 
     public Tool[] Catalog =>
     [
-        new("start_incident_watch", "Watch a threshold and save new incidents to an existing folder. Confirm the recording with the user first. " +
+        new("start_incident_watch", "Watch a system, process, application, or systemd service threshold and save incidents to an existing folder. Confirm the recording with the user first. " +
             "Network uses Mbps, temperature uses Celsius, disk latency uses milliseconds, and utilization uses percent. Saves after 15 follow-up samples.",
             [new("folder", "string", MaxLength: 4096, Required: true),
                 new("metric", "string", MaxLength: 32, Required: true),
                 new("threshold", "number", Required: true), new("holdSeconds", "integer", 1, 300),
-                new("maximumSeconds", "integer", 1, 3600), new("maxCaptures", "integer", 1, 20)],
+                new("maximumSeconds", "integer", 1, 3600), new("maxCaptures", "integer", 1, 20),
+                new("target", "string", MaxLength: 512), new("user", "boolean")],
             (a, ct) => Task.FromResult(Start(LinuxWatchOptions.Create(a.String("folder")!, a.String("metric")!,
                 a.Double("threshold"), a.Int("holdSeconds") ?? 3, a.Int("maximumSeconds") ?? 300,
-                a.Int("maxCaptures") ?? 1), ct)), ReadOnly: false),
+                a.Int("maxCaptures") ?? 1, a.String("target"), a.Bool("user")), ct)), ReadOnly: false),
         new("get_incident_watch_status", "Report this MCP session's active or last watch.", [],
             (_, _) => Task.FromResult(Status())),
         new("stop_incident_watch", "Stop this MCP session's watch and discard an unfinished follow-up window.", [],

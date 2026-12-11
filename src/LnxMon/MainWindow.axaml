@@ -39,10 +39,10 @@
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.activityAction">
-      <Setter Property="MinHeight" Value="34" />
-      <Setter Property="MinWidth" Value="76" />
-      <Setter Property="Padding" Value="12,5" />
-      <Setter Property="FontSize" Value="13" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="MinWidth" Value="80" />
+      <Setter Property="Padding" Value="10,2" />
+      <Setter Property="FontSize" Value="12" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="Margin" Value="4,2,0,2" />
     </Style>
@@ -52,13 +52,58 @@
     <Style Selector="Grid.stackedActions > WrapPanel#ActivityActionButtons">
       <Setter Property="Grid.Row" Value="1" />
       <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector="Grid.stackedActions > StackPanel#ActivityCollapseControls">
+      <Setter Property="Grid.Row" Value="1" />
+    </Style>
+    <Style Selector="Grid.stackedActions > Grid#ActivityIdentity">
       <Setter Property="Grid.ColumnSpan" Value="3" />
     </Style>
     <Style Selector="TextBlock#ActivitySelectionTitle">
       <Setter Property="FontSize" Value="16" />
     </Style>
-    <Style Selector="Grid.collapsedActions > StackPanel#ActivityIdentity TextBlock#ActivitySelectionTitle">
+    <Style Selector="Grid#ActivityActionsLayout">
+      <Setter Property="Margin" Value="0,0,14,0" />
+    </Style>
+    <Style Selector="Grid#ActivityActionsLayout.collapsedActions">
+      <Setter Property="Margin" Value="0,0,2,0" />
+    </Style>
+    <Style Selector="Grid.collapsedActions TextBlock#ActivitySelectionTitle">
       <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="Grid.collapsedActions Button#ToggleActivityActions">
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="Padding" Value="7,2" />
+    </Style>
+    <Style Selector="Grid.collapsedActions > Grid#ActivityIdentity">
+      <Setter Property="ColumnSpacing" Value="8" />
+      <Setter Property="Margin" Value="0,2" />
+    </Style>
+    <Style Selector="Grid#ActivityTitleAndState">
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector="Grid.collapsedActions Grid#ActivityTitleAndState">
+      <Setter Property="Grid.ColumnSpan" Value="1" />
+    </Style>
+    <Style Selector="Grid.collapsedActions TextBlock#ActivitySelectionTitle">
+      <Setter Property="MaxWidth" Value="245" />
+    </Style>
+    <Style Selector="TextBlock#ActivitySelectionText">
+      <Setter Property="Grid.Row" Value="1" />
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector="Grid.collapsedActions TextBlock#ActivitySelectionText">
+      <Setter Property="Grid.ColumnSpan" Value="1" />
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Grid.Row" Value="0" />
+    </Style>
+    <Style Selector="Border.activityActionDivider">
+      <Setter Property="Background" Value="{DynamicResource MonitorDivider}" />
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Margin" Value="6,0,2,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="Button.caption">
       <Setter Property="Width" Value="42" />
@@ -140,7 +185,7 @@
       <local:MeterDetailsStrip x:Name="MeterDetails" Margin="10,0" />
     </StackPanel>
     <Grid x:Name="LiveChartPanel" Grid.Row="1" Background="{DynamicResource MonitorPlot}" RowDefinitions="Auto,*,Auto" MinHeight="156">
-      <Border Background="{DynamicResource MonitorHeader}" Padding="18,3"
+      <Border Background="{DynamicResource MonitorHeader}" Padding="8,5" Margin="0,0,0,8"
               BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="5">
           <TextBlock Text="Chart" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -166,7 +211,7 @@
         </Grid>
       </Border>
       <local:ResourceHistoryChart x:Name="LiveChart" Focusable="True" Grid.Row="1" Margin="10,0" AutomationProperties.Name="Live resource chart" />
-      <Border x:Name="ChartFooter" Grid.Row="2" Padding="18,3" Background="{DynamicResource MonitorHeader}"
+      <Border x:Name="ChartFooter" Grid.Row="2" Padding="8,3" Background="{DynamicResource MonitorHeader}"
               BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <Button x:Name="ChartPauseButton" Classes="monitorControl toolbarButton" Content="{local:MonitorButtonLabel Icon=Pause, Text=Pause}" MinWidth="82" HotKey="F8" AutomationProperties.Name="Pause chart" />
@@ -181,7 +226,8 @@
     </Grid>
     <Border x:Name="DashboardGrip" Grid.Row="2" Width="36" Height="3" CornerRadius="2"
             HorizontalAlignment="Center" VerticalAlignment="Center" Background="{DynamicResource MonitorDivider}" />
-    <GridSplitter x:Name="DashboardSplitter" Grid.Row="2" Height="6" HorizontalAlignment="Stretch"
+    <GridSplitter x:Name="DashboardSplitter" Grid.Row="2" Height="8" Margin="0,2"
+                  HorizontalAlignment="Stretch" VerticalAlignment="Center"
                   ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="Transparent" AutomationProperties.Name="Resize chart and tables" />
     <Grid x:Name="ActivityPanel" Grid.Row="3" RowDefinitions="*,Auto" MinHeight="155" ClipToBounds="True" Background="{DynamicResource MonitorSurface}">
     <Border Height="40" VerticalAlignment="Top" Background="{DynamicResource MonitorHeader}"
@@ -298,14 +344,22 @@
             <ListBox x:Name="ServicesList" Grid.Row="1" Classes="monitorTable" AutomationProperties.Name="Systemd jobs">
               <ListBox.ItemTemplate>
                 <DataTemplate x:CompileBindings="False">
-                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2">
-                    <local:ActivityTableGrid Layout="Jobs">
-                      <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" IsEnabled="{Binding CanPin}" Click="OnServicePinClick"
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2" MinHeight="46">
+                    <local:ActivityTableGrid Layout="Jobs" VerticalAlignment="Center">
+                      <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" IsVisible="{Binding CanPin}" Click="OnServicePinClick"
                               AutomationProperties.Name="{Binding PinAction}" VerticalAlignment="Center" Padding="6,2" Content="{local:MonitorButtonLabel Icon=Pin}" />
-                      <StackPanel Grid.Column="1" ToolTip.Tip="{Binding Description}">
-                        <TextBlock Text="{Binding Unit}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Subtitle}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
+                      <Grid Grid.Column="1" ColumnDefinitions="24,*">
+                        <Button Classes="monitorControl" IsVisible="{Binding HasWorkers}" Click="OnToggleServiceWorkers"
+                                Content="{Binding ExpansionGlyph}" AutomationProperties.Name="{Binding ExpansionLabel}"
+                                ToolTip.Tip="{Binding ExpansionLabel}" Padding="0" MinWidth="22" MinHeight="22"
+                                HorizontalContentAlignment="Center" VerticalAlignment="Center" />
+                        <TextBlock IsVisible="{Binding IsWorker}" Text="↳" Opacity="0.65"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" ToolTip.Tip="{Binding Description}">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Subtitle}" FontSize="10" Opacity="0.75" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Grid>
                       <local:ActivitySparkline Grid.Column="2" Samples="{Binding Trail}" Height="22" Margin="8,0" />
                       <TextBlock Grid.Column="3" Text="{Binding State}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="4" Text="{Binding Cpu}" TextAlignment="Right" VerticalAlignment="Center" />
@@ -369,8 +423,8 @@
             <ListBox x:Name="ConnectionSummaryList" Grid.Row="1" Classes="monitorTable" AutomationProperties.Name="Connection summary">
               <ListBox.ItemTemplate>
                 <DataTemplate x:CompileBindings="False">
-                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2">
-                    <local:ActivityTableGrid Layout="Connections">
+                  <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,2" MinHeight="46">
+                    <local:ActivityTableGrid Layout="Connections" VerticalAlignment="Center">
                       <Button Classes="rowPin" Classes.pinned="{Binding Pinned}" IsEnabled="{Binding CanPin}" Click="OnConnectionPinClick"
                               AutomationProperties.Name="{Binding PinAction}" Padding="6,2" VerticalAlignment="Center" Content="{local:MonitorButtonLabel Icon=Pin}" />
                       <StackPanel Grid.Column="1" ToolTip.Tip="{Binding Subtitle}">
@@ -491,20 +545,10 @@
       <TabItem Header="Startup">
         <Grid RowDefinitions="Auto,*" RowSpacing="3" Margin="0,1,0,0">
           <Border Background="{DynamicResource MonitorHeader}">
-            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
-              <Button x:Name="StartupRefreshButton" Grid.Column="0" Classes="monitorControl toolbarButton" AutomationProperties.Name="Refresh startup apps" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh startup apps}" />
-              <Button Grid.Column="1" Classes="monitorControl toolbarButton" AutomationProperties.Name="Options" Content="{local:MonitorButtonLabel Icon=More, Text=Options}">
-                <Button.Flyout>
-                  <Flyout>
-                    <StackPanel Spacing="6">
-                      <ComboBox x:Name="StartupSourceBox" AutomationProperties.Name="Startup inventory source" />
-                      <ComboBox x:Name="StartupStateBox" AutomationProperties.Name="Startup state filter" />
-                      <ComboBox x:Name="StartupSortBox" AutomationProperties.Name="Sort startup entries by" />
-                    </StackPanel>
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
-              <TextBlock x:Name="StartupStatusText" Grid.Column="2" Text="Waiting for startup inventory" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Grid Classes="activityFilters" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+              <TextBlock x:Name="StartupStatusLabel" Text="Status" VerticalAlignment="Center" ToolTip.Tip="Waiting for startup inventory" />
+              <ComboBox x:Name="StartupStateBox" Grid.Column="1" AutomationProperties.Name="Startup status filter" />
+              <Button x:Name="StartupRefreshButton" Grid.Column="2" Classes="monitorControl toolbarButton" AutomationProperties.Name="Refresh startup apps" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh startup apps}" />
             </Grid>
           </Border>
           <Grid Grid.Row="1" RowDefinitions="Auto,*" RowSpacing="1">
@@ -517,6 +561,14 @@
               </local:ActivityTableGrid>
             </Border>
             <ListBox x:Name="StartupList" Grid.Row="1" Classes="monitorTable">
+              <ListBox.ContextFlyout>
+                <Flyout>
+                  <StackPanel Spacing="6">
+                    <ComboBox x:Name="StartupSourceBox" AutomationProperties.Name="Startup inventory source" />
+                    <ComboBox x:Name="StartupSortBox" AutomationProperties.Name="Sort startup entries by" />
+                  </StackPanel>
+                </Flyout>
+              </ListBox.ContextFlyout>
               <ListBox.ItemTemplate>
                 <DataTemplate x:CompileBindings="False">
                   <Border BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,0,0,1" Padding="0,4">
@@ -550,19 +602,29 @@
                 AutomationProperties.Name="Collapse activity" ToolTip.Tip="Collapse activity" />
       </Grid>
       <Border x:Name="ActivityFooter" Grid.Row="1" Background="{DynamicResource MonitorHeader}"
-              BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
+              BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="1" CornerRadius="4"
+              Margin="8,5,8,3" ClipToBounds="True">
         <Grid x:Name="ActivityActionsLayout" ColumnDefinitions="4,*,Auto,Auto" RowDefinitions="Auto,Auto"
-              ColumnSpacing="10" Margin="0,0,14,0" SizeChanged="OnActivityActionsSizeChanged">
+              ColumnSpacing="10" SizeChanged="OnActivityActionsSizeChanged">
           <Border Grid.RowSpan="2" Background="{DynamicResource MonitorCpu}" />
-          <StackPanel x:Name="ActivityIdentity" Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,7">
-            <TextBlock x:Name="ActivitySelectionTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <TextBlock x:Name="ActivitySelectionText" FontSize="12" Opacity="0.85" TextTrimming="CharacterEllipsis"
+          <Grid x:Name="ActivityIdentity" Grid.Column="1" VerticalAlignment="Center" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*" RowSpacing="2" Margin="0,7">
+            <Grid x:Name="ActivityTitleAndState" ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+              <TextBlock x:Name="ActivitySelectionTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <Border x:Name="ActivitySelectionStateBadge" Grid.Column="1" Padding="5,1" CornerRadius="3"
+                      BorderThickness="1" BorderBrush="{DynamicResource MonitorDivider}" IsVisible="False">
+                <TextBlock x:Name="ActivitySelectionState" FontSize="10" />
+              </Border>
+            </Grid>
+            <TextBlock x:Name="ActivitySelectionText" FontSize="11" Opacity="0.75" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                        ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-          </StackPanel>
+          </Grid>
           <WrapPanel x:Name="ActivityActionButtons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,4" />
-          <Button x:Name="ToggleActivityActions" Grid.Column="3" Classes="monitorControl iconControl"
-                  HorizontalContentAlignment="Center" VerticalAlignment="Center"
-                  AutomationProperties.Name="Collapse row actions" />
+          <StackPanel x:Name="ActivityCollapseControls" Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+            <Border x:Name="ActivityCollapseDivider" Classes="activityActionDivider" />
+            <Button x:Name="ToggleActivityActions" Classes="monitorControl iconControl"
+                    HorizontalContentAlignment="Center" VerticalAlignment="Center"
+                    AutomationProperties.Name="Hide actions" />
+          </StackPanel>
         </Grid>
       </Border>
     </Grid>

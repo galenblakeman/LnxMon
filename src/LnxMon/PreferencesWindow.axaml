@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LnxMon"
         x:Class="LnxMon.PreferencesWindow" Classes="monitorDialog"
-        Title="LnxMon Preferences" Width="800" Height="720" MinWidth="640" MinHeight="445"
+        Title="LnxMon Preferences" Width="800" Height="768" MinWidth="640" MinHeight="320"
         WindowStartupLocation="CenterOwner" Background="{DynamicResource MonitorPanel}">
   <Window.Styles>
     <Style Selector="TextBlock.preferenceTitle">
@@ -80,7 +80,7 @@
         </ListBox>
       </Border>
       <ScrollViewer x:Name="GeneralPage" Grid.Column="1" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="General" Classes="preferenceTitle" />
           <TextBlock Text="Startup and window" Classes="preferenceHeading" />
           <StackPanel Spacing="6">
@@ -98,7 +98,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="AppearancePage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="16">
+        <StackPanel Margin="26,18" Spacing="16">
           <TextBlock Text="Appearance" Classes="preferenceTitle" />
           <TabControl x:Name="AppearanceTabs" AutomationProperties.Name="Appearance options">
             <TabItem Header="Theme and charts">
@@ -160,7 +160,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="DevicesPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="12">
+        <StackPanel Margin="26,18" Spacing="12">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="Monitored devices" Classes="preferenceTitle" VerticalAlignment="Center" />
             <Button Classes="monitorControl" x:Name="RefreshDevicesButton" Grid.Column="1" AutomationProperties.Name="Refresh devices" Content="{local:MonitorButtonLabel Icon=Refresh, Text=Refresh devices}" />
@@ -196,7 +196,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="HistoryPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="History" Classes="preferenceTitle" />
           <TextBlock Text="Recent history" Classes="preferenceHeading" />
           <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
@@ -229,7 +229,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="SensorsPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="Hardware sensors" Classes="preferenceTitle" />
           <CheckBox x:Name="SensorsEnabled" Content="Enable hardware sensor monitoring" />
           <TextBlock Text="Read available temperatures, fan speeds, GPU clock, and GPU power. Changes apply on Save."
@@ -256,7 +256,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="TrafficPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="Process Traffic" Classes="preferenceTitle" />
           <CheckBox x:Name="TrafficEnabled" Content="Observe per-app network traffic" />
           <TextBlock Text="Show TCP rates and totals by app and process in Connections. No service or administrator access is required."
@@ -267,7 +267,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="CapturePage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="Automatic captures" Classes="preferenceTitle" />
           <TextBlock Text="Save an incident when a rule reaches its threshold for the specified duration." TextWrapping="Wrap" />
           <CheckBox x:Name="EnableCaptures" Content="Save a capture when a resource stays high" AutomationProperties.Name="Enable automatic captures" />
@@ -347,7 +347,7 @@
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="UpdatesPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="22,18" Spacing="14">
+        <StackPanel Margin="26,18" Spacing="14">
           <TextBlock Text="Updates" Classes="preferenceTitle" />
           <Grid ColumnDefinitions="150,*" ColumnSpacing="12">
             <TextBlock Text="Installed version" />
@@ -372,7 +372,7 @@
       </ScrollViewer>
     </Grid>
     <Border Grid.Row="1" BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0"
-            Background="{DynamicResource MonitorHeader}" Padding="14,10">
+            Background="{DynamicResource MonitorHeader}" Padding="20,12">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <TextBlock x:Name="SaveStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">

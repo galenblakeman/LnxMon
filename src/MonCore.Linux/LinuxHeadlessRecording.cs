@@ -31,11 +31,11 @@ public static class LinuxHeadlessRecording
     }
 
     public static async Task<object> RecordAfterThresholdAsync(string path, string metric, double threshold, int hold,
-        int deadlineSeconds, CancellationToken cancellationToken)
+        int deadlineSeconds, CancellationToken cancellationToken, string? target = null, bool user = false)
     {
         path = LinuxSavedReports.IncidentPath(path);
         if (File.Exists(path)) throw new IOException("The incident output file already exists.");
-        var options = LinuxWatchOptions.Create(Path.GetDirectoryName(path)!, metric, threshold, hold, deadlineSeconds, 1);
+        var options = LinuxWatchOptions.Create(Path.GetDirectoryName(path)!, metric, threshold, hold, deadlineSeconds, 1, target, user);
         var result = await LinuxIncidentWatch.RunAsync(options, _ => { }, cancellationToken, destination: path);
         cancellationToken.ThrowIfCancellationRequested();
         return result;

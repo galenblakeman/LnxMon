@@ -46,6 +46,7 @@ A client using the common `mcpServers` layout can configure:
 | Tool | Inputs and bounds |
 | --- | --- |
 | `get_system_snapshot` | Current CPU, memory, selected disks, interface and GPU readings. |
+| `get_live_resource_health` | Disk response time in milliseconds, disk and CPU temperatures, and GPU temperature and warning threshold where reported. Optional `disk` is an exact ID from `get_monitored_devices`. Missing sensor or interval readings are null. |
 | `get_hardware_info`, `get_monitored_devices` | CPU, memory and system inventory, or candidate device identifiers and current selections. `includeIdentifiers: true` requests a readable DMI board serial. |
 | `list_processes` | Sort by cpu, memory, io, gpu, threads or handles, filter by name/PID, cap rows with `limit` 1–200. |
 | `get_process_details` | Positive `pid`. Optionally require the pair `expectedStartToken` and `expectedDomain` from a prior process result. Tokens accept the existing integer form or an exact decimal string. |
@@ -66,9 +67,10 @@ Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-
 | --- | --- |
 | `get_recorder_status` | Saved trend archive bounds, recency and CPU coverage over the preceding completed hour. |
 | `get_resource_trend_summary` | 1–16 distinct metric names and UTC-minute-aligned bounds up to seven days. Returns observed seconds, averages and peaks where available. |
+| `get_resource_trends` | One resource metric over 1–168 hours (default 24). Returns whole-window coverage and peak, with 1–240 UTC-minute points per page. Reuse `untilUtc` as `endUtc` and `nextBeforeUtc` as `beforeUtc`, keeping `hours` fixed. |
 | `get_detailed_history` | Up to one hour from the desktop checkpoint. `offset` and `nextOffset` page observations, `limit` 1–30 and `top` 1–5. An optional resource `metric` adds its per-observation value. |
 | `get_usage_history` | Up to 35 inclusive calendar days in the desktop archive's time zone. Accepts the same name filter and sort options as live usage. |
-| `list_incident_bundles` | Default desktop capture folder or an explicit existing absolute folder. |
+| `list_incident_bundles` | Default desktop capture folder or an explicit existing absolute folder. Use `automaticOnly: true` to list desktop automatic captures. |
 | `read_incident_bundle` | Absolute `.lnxincident` path. `offset` or `startIndex` pages samples, with `limit` 1–120 and `top` 1–10. Continue with `nextStartIndex` when present. Set `centerOnSelection: true` to start near the saved selection. |
 | `compare_incident_bundles` | Two absolute incident paths. Reports coverage and peak differences. An explicit common `metric`, or matching saved metrics, also returns before/during/after windows and metric changes. |
 | `list_crashes` | Group retained coredump and service watchdog records. `days` 1–90 (default 30), optional public-name `filter`, and `limit` 1–100 (default 50). |
@@ -82,16 +84,36 @@ Crash groups use structured systemd-coredump metadata and group by executable an
 
 Coverage reports the visible system and user journal bounds, access or query failures, scan limits, and the currently configured core-dump handler. An empty result with readable evidence is `notObserved`. If the requested window has no readable evidence, or crash diagnosis finds no retained coredump evidence and the host uses another handler, it is `unavailable`. Both leave the finding undetermined. Results omit dump files, raw messages, executable paths, and process IDs. Saved Linux bundles provide resource evidence. Journal diagnosis of a bundle requires a future recording format that can carry journal evidence from the originating host.
 
+### Investigate a journal event
+
+For a service that stopped responding, substitute the affected unit and the reported time with its UTC offset. Ask your agent to call `diagnose_system` with arguments like these:
+
+```json
+{
+  "symptom": "freeze",
+  "application": "example.service",
+  "incidentUtc": "2026-12-09T19:15:00Z"
+}
+```
+
+1. Check the journal coverage for the 15 seconds on either side of the timestamp. If the time is uncertain, omit `incidentUtc` to look across the retained 30-day search window.
+2. A `watchdogTimeoutObserved` finding means a matching watchdog failure was recorded. With readable evidence and no match, the event status is `notObserved`. If the requested journal evidence cannot be read, it is `unavailable`. In either case, the cause remains undetermined.
+3. If a matching entry exists, ask for its timestamp and compare it with `get_detailed_history` or a nearby saved incident. Use `get_resource_trend_summary` for minute context if detailed samples have rolled out.
+
+For an application that exited unexpectedly, use `symptom: crash` and the application name. A `coredumpRecorded` finding identifies a matching systemd-coredump record. The current journal provides the event evidence, so run this investigation on the originating Linux host.
+
 ## Record and watch
 
 | Tool | Inputs and bounds |
 | --- | --- |
 | `record_incident` | New absolute `.lnxincident` path in an existing folder. Fixed recording of 1–300 seconds, or threshold deadline of 1–3600 seconds. |
-| `start_incident_watch` | Existing absolute folder, resource metric and threshold. Hold 1–300 consecutive samples, deadline 1–3600 seconds, capture count 1–20. |
+| `start_incident_watch` | Existing absolute folder, metric and threshold. Hold 1–300 consecutive samples, deadline 1–3600 seconds, capture count 1–20. |
 | `get_incident_watch_status` | Active state, saved count, last filename and stop reason for this MCP connection. |
 | `stop_incident_watch` | Cancel and wait for the watcher. Completed files remain. |
 
 Only one background watch runs per connection. Closing the connection stops it. Threshold captures need a valid hold and 15 follow-up samples within the deadline. Thresholds use Mbps for network, milliseconds for disk latency, Celsius for temperature, and percent for utilization. Recording creates new files and preserves existing destinations.
+
+Threshold recording and watches also accept `Process` for per-process CPU, plus `ApplicationCpu`, `ApplicationMemory`, `ApplicationNetwork`, `ServiceCpu`, `ServiceMemory` and `ServiceNetwork`. For application rules, set `target` to an exact, case-sensitive executable name or absolute path. For service rules, specify the exact systemd unit and optionally set `user: true` for the current user's manager. Service thresholds follow the verified main process. CPU thresholds are percent of one logical processor, memory thresholds use resident MiB, and network thresholds use the larger of observed TCP send and receive Mbps. Network-targeted bundles can retain attributed process counters and coverage. Socket endpoints are omitted.
 
 ## WinMon compatibility
 
@@ -101,7 +123,7 @@ The shared tool contract was checked against [WinMon at dc84935](https://github.
 - Systemd service ranking uses the verified main process and, when readable and requested, the currently observed members of its cgroup v2 unit. These are process measurements with partial coverage and may include shared resident pages. Linux keeps the inventory-only default response path.
 - Prior Linux callers retain fresh-window usage, observed TCP window totals, and incident paging from offset zero as defaults. Use `scope: session` for usage totals and `centerOnSelection: true` for selection-centered incident paging.
 - Bundles use Linux paths and metrics. Incident calls accept `eventOffset` and `eventLimit` for portable inputs and report `eventsAvailable: false`. Saved process changes and traffic are available when present in the bundle.
-- Linux crash and hang diagnosis uses systemd evidence. App/service-targeted capture rules and expanded hardware inventory remain separate Linux capability work.
+- Linux crash and hang diagnosis uses systemd evidence. Desktop automatic captures use structured incident bundles, which can be discovered and opened through the incident tools. Windows text reports, event logs, and native volume traces are specific to WinMon.
 
 ## Privacy and troubleshooting
 

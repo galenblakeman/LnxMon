@@ -89,7 +89,8 @@ with subprocess.Popen([mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text
         "capabilities": {}, "clientInfo": {"name": "release-smoke", "version": "1"}})
     server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
     tools = request(2, "tools/list", {})["tools"]
-    assert {"sample_performance", "get_process_network_traffic"} <= {tool["name"] for tool in tools}
+    assert {"sample_performance", "get_process_network_traffic", "get_resource_trends",
+            "get_live_resource_health"} <= {tool["name"] for tool in tools}
     live = request(3, "tools/call", {"name": "sample_performance", "arguments": {"durationSeconds": 1}})
     assert len(live["structuredContent"]["samples"]) == 1
     bucketed = request(5, "tools/call", {"name": "sample_performance",
@@ -100,6 +101,18 @@ with subprocess.Popen([mcp], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text
     assert bucket_cpu["minimum"] <= bucket_cpu["average"] <= bucket_cpu["maximum"]
     saved = request(4, "tools/call", {"name": "read_incident_bundle", "arguments": {"filePath": incident}})
     assert saved["structuredContent"]["summary"]["observations"] == 2
+    health = request(6, "tools/call", {"name": "get_live_resource_health", "arguments": {}})
+    assert health["structuredContent"]["status"] in ("ok", "unavailable")
+    assert "latencyMilliseconds" in health["structuredContent"]["disk"]
+    trends = request(7, "tools/call", {"name": "get_resource_trends",
+        "arguments": {"metric": "Cpu", "hours": 1}})["structuredContent"]
+    assert trends["status"] == "notObserved" and trends["points"] == []
+    watch = request(8, "tools/call", {"name": "start_incident_watch",
+        "arguments": {"folder": stage, "metric": "ApplicationMemory", "target": "lnxmon-mcp",
+                      "threshold": 1, "holdSeconds": 1, "maximumSeconds": 30}})["structuredContent"]
+    assert watch["active"]
+    stopped = request(9, "tools/call", {"name": "stop_incident_watch", "arguments": {}})["structuredContent"]
+    assert stopped["reason"] == "stopped" and stopped["savedCount"] == 0
     server.stdin.close()
     assert server.wait(timeout=5) == 0
 PY

@@ -9,8 +9,9 @@ const string help = """
     Run with no arguments in a terminal to open the dashboard.
 
       watch        Open the terminal dashboard [--no-color] [--ascii]
-                   --tab VIEW --sort SORT --top N --filter TEXT --group --pinned-only
+                   --tab VIEW --sort SORT --top N --filter TEXT --group --pinned-only --apps-only
                    --settings PATH --no-save --no-settings --include-endpoints --traffic --sensors
+                   --tab traffic opens Connections sorted by TCP receive rate and enables accounting.
                    --record-directory PATH --record-retention N --checkpoint-interval N
       snapshot     System readings and ranked processes
       processes    Ranked processes

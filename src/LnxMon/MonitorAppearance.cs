@@ -76,6 +76,14 @@ internal sealed record MonitorAppearance(int Theme = 0, int Palette = 0,
         ];
         for (var index = 0; index < SurfaceKeys.Length; index++)
             resources[SurfaceKeys[index]] = new SolidColorBrush(Color.Parse(values[index]));
+
+        var accent = finish.UiAccent ?? (dark
+            ? (Palette == CustomIndex ? AppearanceCatalog.Presets[AppearanceCatalog.ClassicPaletteIndex]!.Dark : OriginalColors(true)).Cpu
+            : "#1469B5");
+        var accentColor = Color.Parse(accent);
+        if (dark && finish.UiAccent is null)
+            accentColor = FitContrast(accentColor, Color.Parse(finish.Panel), Color.Parse(finish.Plot), dark);
+        resources["TabItemHeaderSelectedPipeFill"] = new SolidColorBrush(accentColor);
     }
 
     internal void ApplyPalette(Control control)

@@ -28,11 +28,22 @@ Choose Linux x64 (amd64) or ARM64 (aarch64). Self-contained packages include the
 
 Install a downloaded Debian package with `sudo apt install ./<downloaded-file>.deb`. Keep an extracted bundle intact and verify the archive or package using its [signed build provenance](docs/DEVELOPMENT.md#verify-release-assets). CLI and MCP run headlessly with the permissions of the current user.
 
+## Monitor the machine
+
+- **Follow apps and services.** Rank and pin processes, expand observed systemd workers in **Jobs**, and inspect owned connections. Optional per-app TCP accounting shows observed rates and totals with coverage.
+- **See what ran earlier.** Pick a date in **Usage** to review observed activity for a day or the seven days ending on that date, even after a process exits.
+- **Catch the next slowdown.** Set automatic captures for a system resource, an executable, or a systemd service. Reopen the recording in **History → Saved Incidents**. Use **Trends** for longer context and optional ICMP latency probes.
+- **Choose a layout.** Use Small multiples to align resources on one timeline, focus on network send and receive, or switch to Compact view for a gauge strip.
+
+[Desktop walkthroughs](docs/example/README.md) · [Desktop guide](docs/APP.md)
+
 ## Investigate a slowdown
 
 - **Desktop.** Open **History** with F7, choose a point on the chart and check its process readings. Save an incident to keep the evidence or open **Trends** for longer-term context.
 - **Terminal.** Run `lnxmon-cli watch` for a keyboard-driven dashboard or `lnxmon-cli snapshot --format json` for a scriptable report. Record an incident and export the saved readings as CSV.
 - **Coding agent.** Register the local MCP server, then ask for a five-second sample, a diagnosis near a timestamp or a comparison of two saved incidents. Ask for the timestamp and observed coverage behind each finding.
+
+![LnxMon terminal monitor with resource graphs and per-app connections and TCP traffic](docs/example/terminal.png)
 
 See the [incident walkthrough](docs/example/README.md#record-inspect-and-export-an-incident) for commands that record, inspect and export one incident.
 

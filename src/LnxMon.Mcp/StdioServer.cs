@@ -191,7 +191,7 @@ internal sealed class StdioServer
         if (!data.ContainsKey("status"))
             data["status"] = data["available"]?.GetValue<bool>() == false ? "unavailable" :
                 data["partial"]?.GetValue<bool>() == true ? "partial" : "ok";
-        var rows = new[] { "samples", "processes", "services", "connections", "apps", "incidents", "groups" }
+        var rows = new[] { "samples", "processes", "services", "connections", "apps", "incidents", "groups", "points" }
             .Select(name => data[name]).OfType<JsonArray>().FirstOrDefault();
         while (true)
         {
@@ -214,11 +214,13 @@ internal sealed class StdioServer
             }
 
             var remove = Math.Max(1, rows.Count / 4);
-            var keepNewest = tool == "get_performance_history";
+            var keepNewest = tool is "get_performance_history" or "get_resource_trends";
             for (var index = 0; index < remove; index++)
                 rows.RemoveAt(keepNewest ? 0 : rows.Count - 1);
             data["truncated"] = true;
             if (data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
+            if (tool == "get_resource_trends")
+                data["nextBeforeUtc"] = rows[0]!["minuteUtc"]!.DeepClone();
             if (data["offset"] is JsonValue offset)
             {
                 var next = offset.GetValue<int>() + rows.Count;

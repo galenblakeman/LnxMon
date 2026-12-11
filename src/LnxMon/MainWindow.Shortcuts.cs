@@ -103,6 +103,14 @@ public partial class MainWindow
             LiveChart.Selected = sample;
     }
 
+    private void OpenLiveChartSnapshot(MonitorSample sample)
+    {
+        SelectLiveChartSample(sample);
+        _liveChartSnapshot = true;
+        if (_pausedChartSamples is null) SetChartPaused(true);
+        ShowDashboardSample(sample);
+    }
+
     private void SelectHistoryChartSample(MonitorSample sample) => TrySelectHistoryChartSample(sample);
 
     private bool TrySelectHistoryChartSample(MonitorSample sample)
@@ -119,7 +127,8 @@ public partial class MainWindow
 
     private void ResumeLiveChart()
     {
-        if (_pausedChartSamples is not null) ToggleChartPause();
+        _liveChartSnapshot = false;
+        if (_pausedChartSamples is not null) SetChartPaused(false);
         if (_selectedMoment is not null) ReturnToLive();
         LiveChart.Selected = null;
     }

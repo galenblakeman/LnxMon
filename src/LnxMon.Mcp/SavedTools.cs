@@ -25,6 +25,13 @@ internal static class SavedTools
             [Start, End, Path, new("metrics", "array", Choices: Enum.GetNames<ResourceTrendMetric>(), Required: true, MaxItems: 16)],
             (a, ct) => LinuxSavedReports.TrendAsync(Instant(a, "startUtc"), Instant(a, "endUtc"),
                 LinuxSavedReports.ParseMetrics(string.Join(',', a.Strings("metrics"))), ct, OptionalPath(a))),
+        new("get_resource_trends", "Read one saved resource metric with whole-window coverage and paged minute points.",
+            [new("metric", "string", Choices: Enum.GetNames<ResourceTrendMetric>(), Required: true),
+                new("hours", "integer", 1, 168), End with { Required = false },
+                End with { Name = "beforeUtc", Required = false }, Limit with { Maximum = 240 }, Path],
+            (a, ct) => LinuxSavedReports.TrendPageAsync(Enum.Parse<ResourceTrendMetric>(a.String("metric")!, true),
+                a.Int("hours") ?? 24, OptionalInstant(a, "endUtc"), OptionalInstant(a, "beforeUtc"),
+                a.Int("limit") ?? 120, ct, OptionalPath(a))),
         new("get_detailed_history", "Read a page of resource and process samples from the desktop checkpoint.",
             [Start, End, Path, Offset, Limit, Top, new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads"]),
                 new("metric", "string", MaxLength: 32)],
@@ -36,8 +43,9 @@ internal static class SavedTools
                     a.Int("top") ?? 5, OptionalPath(a), metric: metric));
             }),
         new("list_incident_bundles", "List saved incidents in the desktop capture folder or an explicit directory.",
-            [new("folder", "string", MaxLength: 4096), new("limit", "integer", 1, 200)],
-            (a, _) => Task.FromResult(LinuxSavedReports.ListIncidents(a.String("folder"), a.Int("limit") ?? 20))),
+            [new("folder", "string", MaxLength: 4096), new("limit", "integer", 1, 200), new("automaticOnly", "boolean")],
+            (a, _) => Task.FromResult(LinuxSavedReports.ListIncidents(a.String("folder"), a.Int("limit") ?? 20,
+                a.Bool("automaticOnly")))),
         new("read_incident_bundle", "Read a page of resource and process samples from a saved .lnxincident file.",
             [Path with { Required = true }, Offset, Offset with { Name = "startIndex" },
                 Limit with { Maximum = 120 }, Top with { Maximum = 10 },
@@ -85,14 +93,25 @@ internal static class SavedTools
                     time is { } center ? recent.Near(center) : null);
             }),
         new("record_incident", "Save one incident at an explicit new absolute path. A fixed recording takes 1–300 seconds; " +
-            "a threshold enables a 1–3600 second deadline including follow-up. " +
+            "A threshold enables a 1–3600 second deadline including follow-up and supports system, process, application, and systemd service metrics. " +
             "Confirm the requested recording with the user first. The file can contain process names and paths.",
             [Path with { Required = true }, new("durationSeconds", "integer", 1, 3600),
-                new("metric", "string", MaxLength: 32), new("threshold", "number"), new("holdSeconds", "integer", 1, 300)],
-            (a, ct) => a.OptionalDouble("threshold") is { } threshold
-                ? LinuxHeadlessRecording.RecordAfterThresholdAsync(a.String("filePath")!, a.String("metric") ?? "cpu", threshold,
-                    a.Int("holdSeconds") ?? 3, a.Int("durationSeconds") ?? 60, ct)
-                : LinuxHeadlessRecording.RecordAsync(a.String("filePath")!, a.Int("durationSeconds") ?? 10, ct, a.String("metric") ?? "cpu"),
+                new("metric", "string", MaxLength: 32), new("threshold", "number"), new("holdSeconds", "integer", 1, 300),
+                new("target", "string", MaxLength: 512), new("user", "boolean")],
+            (a, ct) =>
+            {
+                var path = a.String("filePath")!;
+                var metric = a.String("metric") ?? "cpu";
+                var duration = a.Int("durationSeconds");
+                var target = a.String("target");
+                var user = a.Bool("user");
+                if (a.OptionalDouble("threshold") is { } threshold)
+                    return LinuxHeadlessRecording.RecordAfterThresholdAsync(path, metric, threshold,
+                        a.Int("holdSeconds") ?? 3, duration ?? 60, ct, target, user);
+                if (target is not null || user)
+                    throw new ArgumentException("target and user require a threshold rule.");
+                return LinuxHeadlessRecording.RecordAsync(path, duration ?? 10, ct, metric);
+            },
             ReadOnly: false)
     ];
 
@@ -116,6 +135,9 @@ internal static class SavedTools
         CaptureMetric.Gpu or CaptureMetric.GpuTemperature or CaptureMetric.GpuThermalLimited => "gpu",
         _ => "cpu"
     };
+
+    private static DateTimeOffset? OptionalInstant(ToolArguments args, string key) =>
+        args.String(key) is { } value ? LinuxSavedReports.ParseInstant(value) : null;
 
     private static DateTimeOffset Instant(ToolArguments args, string key) => LinuxSavedReports.ParseInstant(args.String(key)!);
 

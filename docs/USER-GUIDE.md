@@ -15,6 +15,8 @@
 | Check a slowdown now | [Review live activity](APP.md#check-current-activity) | [Snapshot or diagnose](CLI.md#query-live-activity) | [Ask for a diagnosis](MCP.md#start-with-a-symptom) |
 | Look back at a spike | [History and Trends](APP.md#inspect-history-and-trends) | [Query saved evidence](CLI.md#query-saved-evidence) | [Check recorder coverage and history](MCP.md#saved-evidence) |
 | Keep the next occurrence | [Automatic captures](APP.md#capture-and-export-evidence) | [Record or watch](CLI.md#record-and-watch) | [Record or watch](MCP.md#record-and-watch) |
+| Find who is sending data | [Enable per-app TCP accounting](APP.md#enable-per-app-tcp-accounting) | [Monitor connections and traffic](CLI.md#monitor-connections-and-tcp-traffic) | [Request TCP evidence](MCP.md#live-tools) |
+| Investigate a crash or watchdog failure | — | — | [Investigate a journal event](MCP.md#investigate-a-journal-event) |
 | Investigate an existing incident | [Reopen or export](APP.md#capture-and-export-evidence) | [Inspect, compare or export](CLI.md#query-saved-evidence) | [Read or compare](MCP.md#saved-evidence) |
 
 Each host owns its sampling session. The CLI and MCP can read saved desktop files while the desktop is closed. See [Linux measurements](APP.md#linux-measurements) for the meaning and coverage of readings.

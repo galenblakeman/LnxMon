@@ -50,7 +50,9 @@ public partial class MainWindow
         PreferenceSelection? selection;
         try
         {
-            selection = await window.ShowDialog<PreferenceSelection?>(_historyWindow ?? this);
+            var owner = _historyWindow ?? this;
+            window.FitToWorkArea(owner);
+            selection = await window.ShowDialog<PreferenceSelection?>(owner);
         }
         finally
         {

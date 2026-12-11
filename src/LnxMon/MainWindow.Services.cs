@@ -14,6 +14,7 @@ public partial class MainWindow
     private readonly Queue<SampleKey> _serviceActivityOrder = new();
     private readonly HashSet<string> _pinnedUnits = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ServiceReading> _serviceReadings = new(StringComparer.Ordinal);
+    private readonly HashSet<(int Manager, string Unit)> _expandedJobWorkers = [];
     private bool _servicesLoading;
     private bool _serviceActionRunning;
     private long _lastServiceRefresh;
@@ -133,25 +134,35 @@ public partial class MainWindow
         var selectedSample = historical ? _current : _session?.LatestFull;
         if (historical && snapshot is null)
         {
-            ServicesList.ItemsSource = null;
+            ClearActivityRows(ServicesList);
             ServicesStatusText.Text = "No systemd observation for this moment";
             ToolTip.SetTip(ServicesStatusText, null);
             return;
         }
         if (ShowQueuedJobs)
         {
-            if ((historical ? snapshot?.Jobs : _serviceJobs) is not { } jobs) return;
-            var queued = jobs.Jobs.Where(job => job.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    job.Id.ToString().Contains(query, StringComparison.Ordinal) || job.Type.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .Select(job => new ServiceRow(job.Unit, job.State, job.Type, $"Job {job.Id}", null, _serviceManager, JobId: job.Id));
-            var visible = SortJobs(queued).Take(ActivityLimit).ToArray();
-            ReplaceActivityRows(ServicesList, visible, row => (row.Manager, row.Unit, row.JobId));
+            if ((historical ? snapshot?.Jobs : _serviceJobs) is not { } jobs)
+            {
+                ClearActivityRows(ServicesList);
+                return;
+            }
+            var queued = jobs.Jobs.Select(job => new ServiceRow(job.Unit, job.State, job.Type,
+                $"Job {job.Id}", null, _serviceManager, JobId: job.Id)).ToArray();
+            var visible = SortJobs(queued.Where(row => row.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                row.JobId?.ToString().Contains(query, StringComparison.Ordinal) == true ||
+                row.Kind.Contains(query, StringComparison.OrdinalIgnoreCase))).Take(ActivityLimit).ToArray();
+            ReplaceActivityRows(ServicesList, visible, ServiceRowIdentity, queued);
             ServicesStatusText.Text = (jobs.Error ?? $"{visible.Length} of {jobs.Jobs.Count} queued systemd jobs") + timestamp;
             return;
         }
 
-        if ((historical ? snapshot?.Inventory : _servicesInventory) is not { } inventory) return;
-        var workers = JobWorkersBox.IsChecked == true && selectedSample is { IsGap: false } sample
+        if ((historical ? snapshot?.Inventory : _servicesInventory) is not { } inventory)
+        {
+            ClearActivityRows(ServicesList);
+            return;
+        }
+        var includeWorkers = JobWorkersBox.IsChecked == true;
+        var workers = selectedSample is { IsGap: false } sample
             ? sample.Processes.ToLookup(process => process.ParentProcessId) : null;
         var hostPids = workers is null ? [] : inventory.Services
             .Where(service => service.MainProcess is not null).Select(service => service.MainProcess!.Value.ProcessId).ToHashSet();
@@ -159,30 +170,35 @@ public partial class MainWindow
             ? selectedSample.Processes.DistinctBy(process => process.Identity).ToDictionary(process => process.Identity)
             : null;
         var rows = inventory.Services
-            .Where(MatchesJobState)
             .Select(service =>
             {
                 var reading = historical ? null : _serviceReadings.GetValueOrDefault(service.Unit);
                 var process = historical && service.MainProcess is { } identity
                     ? historicalProcesses?.GetValueOrDefault(identity) : reading?.Current;
-                var count = 0;
-                if (process is not null && workers is not null)
-                    (process, count) = IncludeWorkers(process, workers, hostPids);
+                var members = process is not null && workers is not null ? LinuxServiceProcesses.FindWorkers(process, workers, hostPids) : [];
+                var descendants = members.Skip(1).ToArray();
+                var count = includeWorkers ? descendants.Length : 0;
+                if (count > 0) process = LinuxServiceProcesses.IncludeWorkers(process!, members);
                 return new ServiceRow(service.Unit, service.Active, service.Enablement ?? "—", service.Description,
                     service, _serviceManager, Process: process, Trail: count == 0 ? reading?.Trail.ToArray() : null,
-                    Pinned: _pinnedUnits.Contains(UnitKey(_serviceManager, service.Unit)), Workers: count);
-            })
-            .Where(row => row.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                row.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                row.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    Pinned: _pinnedUnits.Contains(UnitKey(_serviceManager, service.Unit)), Workers: count,
+                    Descendants: descendants, Expanded: _expandedJobWorkers.Contains((_serviceManager, service.Unit)));
+            }).ToArray();
+        var matching = rows.Where(row => MatchesJobState(row.Service!) &&
+            (row.Unit.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             row.Descendants!.Any(worker => worker.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 worker.ProcessId.ToString().Contains(query, StringComparison.Ordinal))))
             .Where(row => JobPinsOnlyBox.IsChecked != true || row.Pinned);
-        var visibleRows = SortJobs(rows).Take(ActivityLimit).ToArray();
-        ReplaceActivityRows(ServicesList, visibleRows, row => (row.Manager, row.Unit, row.JobId));
+        var visibleRows = SortJobs(matching).Take(ActivityLimit).ToArray();
+        ReplaceActivityRows(ServicesList, visibleRows.SelectMany(ServiceRowsWithWorkers).ToArray(),
+            ServiceRowIdentity, rows.SelectMany(ServiceRowsWithWorkers));
         ServicesStatusText.Text = (inventory.Error ?? ($"{visibleRows.Length} shown · " +
             $"{inventory.Services.Count(service => service.Active == "active")} active · " +
             $"{inventory.Services.Count(service => service.Active == "failed")} failed" +
             (inventory.Warning is null ? "" : " · partial"))) + timestamp;
-        ToolTip.SetTip(ServicesStatusText, inventory.Warning ?? (workers is null
+        ToolTip.SetTip(ServicesStatusText, inventory.Warning ?? (!includeWorkers || workers is null
             ? "CPU, memory and I/O apply to the verified main process."
             : "CPU, memory and I/O include observed descendants. Other service hosts are excluded."));
     }
@@ -202,60 +218,37 @@ public partial class MainWindow
         };
     }
 
-    private static (ProcessUsage Process, int Count) IncludeWorkers(ProcessUsage host, ILookup<int, ProcessUsage> workers,
-        HashSet<int> hostPids)
-    {
-        var observed = FindWorkers(host, workers, hostPids);
-        if (observed.Count == 1) return (host, 0);
+    private static (int, string, uint?, ProcessLifetimeIdentity?) ServiceRowIdentity(ServiceRow row) =>
+        (row.Manager, row.Unit, row.JobId, row.Worker?.Identity);
 
-        var cpu = observed.Select(process => process.ObservedCpuPercent).Where(value => value.HasValue).ToArray();
-        var memory = observed.Where(process => process.WorkingSetBytes.HasValue).ToArray();
-        var io = observed.Select(process => process.IoBytesPerSecond).Where(value => value.HasValue).ToArray();
-        return (host with
-        {
-            CpuAvailable = cpu.Length > 0,
-            CpuPercent = cpu.Sum() ?? 0,
-            WorkingSetBytes = memory.Length == 0 ? null : memory.Aggregate(0UL,
-                (total, process) => total + process.WorkingSetBytes.GetValueOrDefault()),
-            IoBytesPerSecond = io.Length == 0 ? null : io.Sum()
-        }, observed.Count - 1);
+    private static IEnumerable<ServiceRow> ServiceRowsWithWorkers(ServiceRow row)
+    {
+        yield return row;
+        if (!row.Expanded || row.Descendants is null) yield break;
+        foreach (var worker in row.Descendants)
+            yield return new ServiceRow(row.Unit, "Worker", "", row.Unit, null, row.Manager,
+                Process: worker, Worker: worker);
     }
 
-    private static List<ProcessUsage> FindWorkers(ProcessUsage host, ILookup<int, ProcessUsage> workers, HashSet<int> hostPids)
+    private void OnToggleServiceWorkers(object? sender, RoutedEventArgs e)
     {
-        var observed = new List<ProcessUsage> { host };
-        var visited = new HashSet<int> { host.ProcessId };
-        for (var index = 0; index < observed.Count; index++)
-        {
-            var parent = observed[index];
-            observed.AddRange(workers[parent.ProcessId].Where(child => child.CreationTicks >= parent.CreationTicks &&
-                !hostPids.Contains(child.ProcessId) && visited.Add(child.ProcessId)));
-        }
-        return observed;
+        if (sender is Button { DataContext: ServiceRow row }) ToggleServiceWorkers(row);
     }
 
-    private async Task ShowServiceWorkersAsync(ServiceRow row)
+    private void ToggleServiceWorkers(ServiceRow row)
     {
-        var selectedSample = _selectedMoment is not null ? _current : _session?.LatestFull;
-        if (row.Service?.MainProcess is not { } identity || selectedSample is not { IsGap: false } sample ||
-            sample.Processes.FirstOrDefault(process => process.Identity == identity) is not { } host) return;
-        var inventory = _selectedMoment is not null ? SelectedServiceSnapshot()?.Inventory : _servicesInventory;
-        var hostPids = (inventory?.Services ?? []).Where(service => service.MainProcess is not null)
-            .Select(service => service.MainProcess!.Value.ProcessId).ToHashSet();
-        var workers = FindWorkers(host, sample.Processes.ToLookup(process => process.ParentProcessId), hostPids).Skip(1)
-            .Select(process => $"{process.Name} · PID {process.ProcessId} · Parent {process.ParentProcessId} · CPU {Percent(process.ObservedCpuPercent)} · Memory {Size(process.WorkingSetBytes)}")
-            .ToArray();
-        var text = workers.Length == 0 ? "No worker processes observed." : string.Join(Environment.NewLine, workers);
-        await ShowActivityTextAsync($"Workers · {row.Unit}", text);
+        if (!row.HasWorkers) return;
+        var key = (row.Manager, row.Unit);
+        if (!_expandedJobWorkers.Add(key)) _expandedJobWorkers.Remove(key);
+        ServicesList.SelectedItem = row;
+        ShowServices();
+        if (ServicesList.SelectedItem is ServiceRow selected &&
+            ServicesList.ContainerFromItem(selected) is ListBoxItem container)
+            container.Focus();
     }
 
-    private bool MatchesJobState(LinuxService service) => JobStateBox.SelectedIndex switch
-    {
-        1 => service.Sub == "running",
-        2 => service.Active != "unknown" && service.Sub != "running",
-        3 => service.Active == "failed",
-        _ => true
-    };
+    private bool MatchesJobState(LinuxService service) =>
+        LinuxServiceProcesses.MatchesStatus(service, (LinuxServiceStatus)JobStateBox.SelectedIndex);
 
     private static string UnitKey(int manager, string unit) => $"{manager}:{unit}";
 
@@ -327,9 +320,16 @@ public partial class MainWindow
     }
 
     private sealed record ServiceRow(string Unit, string State, string Kind, string Description, LinuxService? Service,
-        int Manager = 0, uint? JobId = null, ProcessUsage? Process = null, IReadOnlyList<double?>? Trail = null, bool Pinned = false, int Workers = 0)
+        int Manager = 0, uint? JobId = null, ProcessUsage? Process = null, IReadOnlyList<double?>? Trail = null, bool Pinned = false, int Workers = 0,
+        ProcessUsage[]? Descendants = null, bool Expanded = false, ProcessUsage? Worker = null)
     {
-        public string Subtitle => JobId is not null ? $"{Description} · {Kind}" :
+        public string Name => Worker?.Name ?? Unit;
+        public bool HasWorkers => Descendants is { Length: > 0 };
+        public bool IsWorker => Worker is not null;
+        public string ExpansionGlyph => Expanded ? "▾" : "▸";
+        public string ExpansionLabel => $"{(Expanded ? "Collapse" : "Expand")} workers for {Unit}";
+        public string Subtitle => Worker is { } worker ? $"PID {worker.ProcessId} · Parent {worker.ParentProcessId}" :
+            JobId is not null ? $"{Description} · {Kind}" :
             Process is { } process ? $"{process.Name} · PID {process.ProcessId}" + (Workers > 0 ? $" · {Workers} workers" : "") : Description;
         public string Cpu => Percent(Process?.ObservedCpuPercent);
         public string Memory => Size(Process?.WorkingSetBytes);

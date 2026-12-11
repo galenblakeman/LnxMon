@@ -10,6 +10,7 @@ public partial class PreferencesWindow
     internal event Action? DeviceDiscoveryRequested;
     private IReadOnlyList<LinuxGpuDevice> _gpuDevices = [];
     private ResourceSample? _deviceReadings;
+    private string? _networkSelection;
     private long _nextDeviceRefresh;
     private bool _refreshingDeviceChoices;
 
@@ -70,6 +71,7 @@ public partial class PreferencesWindow
     private void UpdateDeviceReadings(ResourceSample resources, LinuxMeterReadings? readings)
     {
         _deviceReadings = resources;
+        _networkSelection = readings?.NetworkSelection;
         if (readings is not null) _gpuDevices = readings.GpuDevices;
         if (!DevicesPage.IsVisible) return;
 
@@ -105,9 +107,10 @@ public partial class PreferencesWindow
                 r?.SecondaryDiskWriteBytesPerSecond, r?.SecondaryDiskResponseSeconds, r?.SecondaryDiskFreeBytes, r?.SecondaryDiskTotalBytes);
 
         var network = NetworkInterfaceBox.SelectedItem as DeviceChoice;
+        var networkMode = network?.Id is null && _networkSelection is { } reason ? $"Automatic · {reason} · " : "";
         NetworkReadings.Text = network is { Disconnected: true } ? $"{network.Label} is disconnected."
             : !string.IsNullOrEmpty(r?.NetworkName) && (network?.Id is null || network.Id == r.NetworkId)
-                ? $"{r.NetworkName} · ↓ {Rate(r.ReceiveBytesPerSecond)} · ↑ {Rate(r.SendBytesPerSecond)}"
+                ? $"{networkMode}{r.NetworkName} · ↓ {Rate(r.ReceiveBytesPerSecond)} · ↑ {Rate(r.SendBytesPerSecond)}"
                 : "No readings for the selected interface.";
 
         var gpu = GpuChoice.SelectedItem as DeviceChoice;

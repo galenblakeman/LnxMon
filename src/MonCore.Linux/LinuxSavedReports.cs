@@ -80,6 +80,76 @@ public static class LinuxSavedReports
         };
     }
 
+    public static async Task<object> TrendPageAsync(ResourceTrendMetric metric, int hours, DateTimeOffset? endUtc,
+        DateTimeOffset? beforeUtc, int limit, CancellationToken token, string? path = null)
+    {
+        var ticks = (endUtc ?? DateTimeOffset.UtcNow).UtcTicks;
+        const long minute = TimeSpan.TicksPerMinute;
+        ticks += (minute - ticks % minute) % minute;
+        if (hours is < 1 or > 168 || limit is < 1 or > 240 ||
+            ticks > DateTimeOffset.MaxValue.UtcTicks || ticks < hours * TimeSpan.TicksPerHour)
+            throw new ArgumentException("Invalid trend window or page size.");
+        var end = new DateTimeOffset(ticks, TimeSpan.Zero);
+        var start = end.AddHours(-hours);
+        var cursor = beforeUtc ?? end;
+        if (cursor <= start || cursor > end || cursor.UtcTicks % minute != 0)
+            throw new ArgumentException("beforeUtc must be a UTC minute within the requested window.");
+
+        var (archive, _, failed) = await ReadTrendsAsync(path, token);
+        var buckets = archive?.Snapshot().Buckets ?? [];
+        var matches = buckets.Where(bucket => bucket.StartUtc >= start && bucket.StartUtc < end &&
+            bucket.Values.ContainsKey(metric)).Select(bucket => (MinuteUtc: bucket.StartUtc, Value: bucket.Values[metric])).ToArray();
+        var readable = matches.Where(point => point.Value.Average is not null).ToArray();
+        var seconds = readable.Sum(point => point.Value.ObservedSeconds);
+        var targetsChanged = matches.Any(point => point.Value.Break == ResourceTrendBreak.ResourceChanged) ||
+            readable.Select(point => point.Value.DeviceId).Distinct(StringComparer.Ordinal).Skip(1).Any();
+        var peakOnly = ResourceTrendArchive.IsThermal(metric);
+        var page = matches.Where(point => point.MinuteUtc < cursor).TakeLast(limit + 1).ToArray();
+        var points = page.TakeLast(limit).Select(Project).ToArray();
+        return new
+        {
+            Status = failed ? "unavailable" : seconds > 0 ? "ok" : "notObserved",
+            Source = "desktopTrends", Metric = metric.ToString(), Unit = TrendUnit(metric),
+            Aggregation = peakOnly ? "minutePeak" : "weightedAverage", SinceUtc = start, UntilUtc = end,
+            RetainedFirstMinuteUtc = buckets.FirstOrDefault()?.StartUtc,
+            RetainedLastMinuteUtc = buckets.LastOrDefault()?.StartUtc,
+            ObservedSeconds = seconds, Coverage = Math.Min(1, seconds / (hours * 3600d)),
+            WeightedAverage = seconds > 0 && !peakOnly && !targetsChanged
+                ? readable.Sum(point => point.Value.WeightedSum) / seconds : (double?)null,
+            TargetsChanged = targetsChanged,
+            Peak = readable.OrderByDescending(point => point.Value.Maximum).ThenByDescending(point => point.MinuteUtc)
+                .Take(1).Select(Project).FirstOrDefault(),
+            NextBeforeUtc = page.Length > limit ? points[0].MinuteUtc : (DateTimeOffset?)null,
+            Points = points
+        };
+
+        TrendPoint Project((DateTimeOffset MinuteUtc, ResourceTrendValue Value) point)
+        {
+            var value = point.Value;
+            var available = value.Average is not null;
+            return new(point.MinuteUtc, peakOnly ? null : value.Average, available ? value.Minimum : null,
+                available ? value.Maximum : null, available ? value.ObservedSeconds : 0,
+                available && value.PeakUtcTicks is { } peak ? new DateTimeOffset(peak, TimeSpan.Zero) : null,
+                value.DeviceLabel, value.Break.ToString());
+        }
+    }
+
+    private sealed record TrendPoint(DateTimeOffset MinuteUtc, double? Average, double? Minimum, double? Peak,
+        double ObservedSeconds, DateTimeOffset? PeakUtc, string DeviceLabel, string Continuity);
+
+    private static string TrendUnit(ResourceTrendMetric metric) => metric switch
+    {
+        ResourceTrendMetric.MemoryBytes => "bytes",
+        ResourceTrendMetric.PagingReadsPerSecond => "readsPerSecond",
+        ResourceTrendMetric.PrimaryDiskRead or ResourceTrendMetric.PrimaryDiskWrite or
+            ResourceTrendMetric.SecondaryDiskRead or ResourceTrendMetric.SecondaryDiskWrite or
+            ResourceTrendMetric.Receive or ResourceTrendMetric.Send => "bytesPerSecond",
+        ResourceTrendMetric.CpuPerformanceLimited or ResourceTrendMetric.GpuThermalLimited => "indicator",
+        _ when ResourceTrendArchive.IsTemperature(metric) => "celsius",
+        _ when ResourceTrendArchive.IsDiskLatency(metric) => "milliseconds",
+        _ => "percent"
+    };
+
     public static async Task<object> RecorderStatusAsync(string? path, CancellationToken token)
     {
         var (archive, written, failed) = await ReadTrendsAsync(path, token);
@@ -260,9 +330,9 @@ public static class LinuxSavedReports
         double? Peak, DateTimeOffset? PeakUtc, IncidentTimeline.Reading Before, IncidentTimeline.Reading During,
         IncidentTimeline.Reading After);
 
-    public static object ListIncidents(string? folder, int limit)
+    public static object ListIncidents(string? folder, int limit, bool automaticOnly = false)
     {
-        var candidates = RecentIncidentFiles(folder).ToArray();
+        var candidates = RecentIncidentFiles(folder, automaticOnly).ToArray();
         return new
         {
             Status = folder is not null && !Directory.Exists(folder) ? "unavailable" : "ok",
@@ -271,12 +341,12 @@ public static class LinuxSavedReports
         };
     }
 
-    internal static IEnumerable<FileInfo> RecentIncidentFiles(string? folder = null)
+    internal static IEnumerable<FileInfo> RecentIncidentFiles(string? folder = null, bool automaticOnly = false)
     {
         folder ??= LinuxUsageArchiveStore.StatePath("captures");
         if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Provide an absolute local incident directory.");
         if (!Directory.Exists(folder)) return [];
-        return new DirectoryInfo(folder).EnumerateFiles("*.lnxincident",
+        return new DirectoryInfo(folder).EnumerateFiles(automaticOnly ? "Auto-*.lnxincident" : "*.lnxincident",
             new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = FileAttributes.ReparsePoint })
             .OrderByDescending(file => file.LastWriteTimeUtc).Take(256);
     }
