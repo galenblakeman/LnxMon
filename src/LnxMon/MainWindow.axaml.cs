@@ -77,28 +77,15 @@ public partial class MainWindow : Window
         var version = typeof(MainWindow).Assembly.GetName().Version;
         TitleVersion.Text = version?.ToString(3);
         GuideMenu.Click += async (_, _) => await ShowGuideAsync();
-        ShortcutsMenu.Click += async (_, _) => await new HelpWindow(shortcuts: true).ShowDialog(this);
+        ShortcutsMenu.Click += async (_, _) => await new HelpWindow(shortcuts: true, GlobalShortcutStatus()).ShowDialog(this);
         AboutMenu.Click += async (_, _) => await ShowAboutAsync();
-        KeyDown += (_, args) =>
-        {
-            if (args.Key == Key.M && args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
-            {
-                CompactMenu.IsChecked = !CompactMenu.IsChecked;
-                args.Handled = true;
-            }
-            else if (args.Key == Key.Escape && CompactMenu.IsChecked)
-            {
-                CompactMenu.IsChecked = false;
-                args.Handled = true;
-            }
-            else if (args.Key == Key.F && args.KeyModifiers == KeyModifiers.Control && !CompactMenu.IsChecked)
-            {
-                if (_activityCollapsed) SetPanelCollapsed(chart: false, false);
-                ActivitySearchBox.Focus();
-                ActivitySearchBox.SelectAll();
-                args.Handled = true;
-            }
-        };
+        AddHandler(KeyDownEvent, OnDashboardKeyDown, RoutingStrategies.Tunnel);
+        LiveChart.SampleRequested += SelectLiveChartSample;
+        LiveChart.LiveRequested += ResumeLiveChart;
+        LiveChart.MarkerRequested += previous => StepChartMarker(LiveChart, previous, SelectLiveChartSample);
+        HistoryChart.SampleRequested += SelectHistoryChartSample;
+        HistoryChart.LiveRequested += ReturnToLive;
+        HistoryChart.MarkerRequested += previous => StepChartMarker(HistoryChart, previous, SelectHistoryChartSample);
         PropertyChanged += (_, change) =>
         {
             if (change.Property != WindowStateProperty) return;
@@ -124,8 +111,11 @@ public partial class MainWindow : Window
         InitializeServices();
         InitializeActivity();
         InitializePreferences();
+        var initialized = false;
         Opened += async (_, _) =>
         {
+            if (initialized) return;
+            initialized = true;
             if (OperatingSystem.IsLinux()) await LoadPreferencesAsync();
             if (_stopping.IsCancellationRequested) return;
             if (OperatingSystem.IsLinux()) await LoadUsageArchiveAsync();
@@ -416,6 +406,17 @@ public partial class MainWindow : Window
             Content = HistorySurface
         };
         _historyWindow = window;
+        window.AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.KeyModifiers != KeyModifiers.Control || args.Key is not (Key.Left or Key.Right)) return;
+            var previous = args.Key == Key.Left;
+            if (HistoryList.IsKeyboardFocusWithin || HistorySlider.IsKeyboardFocusWithin)
+                StepChartMarker(HistoryChart, previous, SelectHistoryChartSample);
+            else if (TrendList.IsKeyboardFocusWithin)
+                StepTrendEvent(previous);
+            else return;
+            args.Handled = true;
+        }, RoutingStrategies.Tunnel);
         window.KeyDown += async (_, args) =>
         {
             if (args.Key == Key.Escape)
@@ -446,6 +447,7 @@ public partial class MainWindow : Window
         if (_historyWindow is null || TrendsVisible || _session is null || _selectedMoment is not null || _openedIncident is not null) return;
         var samples = _session.History.Samples;
         HistoryChart.Samples = samples.ToArray();
+        HistoryChart.Markers = _captureMarkers.ToArray();
         _updatingHistory = true;
         HistoryList.ItemsSource = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
         SetHistorySlider(samples.Count, samples.Count - 1);
@@ -468,13 +470,18 @@ public partial class MainWindow : Window
         _updatingHistory = true;
         SetHistorySlider(HistoryList.ItemCount, HistoryList.ItemCount - 1 - HistoryList.SelectedIndex);
         _updatingHistory = false;
-        _selectedMoment = row.Sample.MonotonicTimestamp;
-        HistoryChart.Selected = row.Sample;
-        _current = row.Sample;
-        ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}";
+        InspectSample(row.Sample);
+    }
+
+    private void InspectSample(MonitorSample sample)
+    {
+        _selectedMoment = sample.MonotonicTimestamp;
+        HistoryChart.Selected = LiveChart.Selected = sample;
+        _current = sample;
+        ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {sample.Timestamp.ToLocalTime():HH:mm:ss}";
         HistoryStatusText.Text = _openedIncident is null
-            ? $"Inspecting {row.Sample.Timestamp.ToLocalTime():HH:mm:ss}; live recording continues"
-            : $"{_openedIncidentName} · {row.Sample.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss} · saved incident";
+            ? $"Inspecting {sample.Timestamp.ToLocalTime():HH:mm:ss}; live recording continues"
+            : $"{_openedIncidentName} · {sample.Timestamp.ToLocalTime():yyyy-MM-dd HH:mm:ss} · saved incident";
         ReturnLiveButton.IsEnabled = HistoryConnectionsButton.IsEnabled = HistoryJobsButton.IsEnabled = true;
         ServicesRefreshButton.IsEnabled = false;
         ShowServices();
@@ -497,7 +504,7 @@ public partial class MainWindow : Window
         _openedTraffic.Clear();
         _openedIncidentName = null;
         _selectedMoment = null;
-        HistoryChart.Selected = null;
+        HistoryChart.Selected = LiveChart.Selected = null;
         _current = _session?.LatestFull;
         if (_current is { } live) ShowDashboardSample(live);
         ProcessMomentText.Text = "Live processes";
@@ -614,6 +621,7 @@ public partial class MainWindow : Window
             var samples = recording.Observations.Select(o => o.Sample).ToArray();
             var rows = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
             HistoryChart.Samples = samples;
+            HistoryChart.Markers = recording.Trigger is null ? [] : [samples[recording.SelectedIndex]];
             _updatingHistory = true;
             HistoryList.ItemsSource = rows;
             HistoryList.SelectedItem = rows[samples.Length - 1 - recording.SelectedIndex];

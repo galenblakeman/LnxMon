@@ -17,7 +17,7 @@ public partial class HelpWindow : Window
 
     public HelpWindow() : this(shortcuts: false) { }
 
-    internal HelpWindow(bool shortcuts)
+    internal HelpWindow(bool shortcuts, string globalShortcut = "Unavailable")
     {
         InitializeComponent();
         Title = Heading.Text = shortcuts ? "Keyboard shortcuts" : "LnxMon Guide";
@@ -27,14 +27,23 @@ public partial class HelpWindow : Window
         {
             ShortcutGroups.ItemsSource = new ShortcutGroup[]
             {
+                new("Global", [new("Show or hide LnxMon", globalShortcut)]),
                 new("Main window", [
                     new("Open Guide", "F1"), new("Open History", "F7"),
                     new("Pause or resume the chart", "F8"), new("Search the current table", "Ctrl+F"),
                     new("Open an incident", "Ctrl+O"), new("Export CSV", "Ctrl+E"), new("Open Preferences", "Ctrl+P"),
-                    new("Open Hardware Info", "Ctrl+Shift+I"), new("Toggle Compact view", "Ctrl+Shift+M"),
+                    new("Open Hardware Info", "Ctrl+Shift+I"), new("Toggle Compact view", "Ctrl+Alt+M"),
+                    new("Next or previous activity tab", "Ctrl+Tab / Ctrl+Shift+Tab"),
+                    new("Clear focused search or return to Live", "Esc"),
                     new("Return from Compact to Full view", "Esc")
                 ]),
-                new("History", [new("Open an incident", "Ctrl+O"), new("Save an incident", "Ctrl+S"), new("Close History", "Esc")]),
+                new("History", [new("Open an incident", "Ctrl+O"), new("Save an incident", "Ctrl+S"), new("Close History", "Esc"),
+                    new("Step events on the focused timeline", "Ctrl+Left / Ctrl+Right")]),
+                new("Focused chart", [
+                    new("Step samples", "Left / Right"), new("Earliest visible sample", "Home"),
+                    new("Return to Live", "End"), new("Step capture markers", "Ctrl+Left / Ctrl+Right")
+                ]),
+                new("Preferences", [new("Next or previous section", "Ctrl+Tab / Ctrl+Shift+Tab")]),
                 new("Activity tables", [
                     new("Move selection", "Up / Down"), new("Open selected row’s context menu", "Shift+F10")
                 ])

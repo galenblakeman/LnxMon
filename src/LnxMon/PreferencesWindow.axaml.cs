@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Styling;
@@ -50,6 +52,12 @@ public partial class PreferencesWindow : Window
         DesktopPreferences desktop, bool captures, string status, CaptureReportOptions? report = null)
     {
         InitializeComponent();
+        AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (!MainWindow.TryGetTabCycle(args, out var step)) return;
+            Sections.SelectedIndex = (Sections.SelectedIndex + Sections.ItemCount + step) % Sections.ItemCount;
+            args.Handled = true;
+        }, RoutingStrategies.Tunnel);
         InitializeLoginStartup();
         StartupViewChoice.ItemsSource = new[] { "Remember last view", "Full view", "Compact view" };
         StartupViewChoice.SelectedIndex = (int)desktop.Startup;

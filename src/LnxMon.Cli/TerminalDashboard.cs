@@ -17,6 +17,13 @@ internal sealed class TerminalDashboard
     private const int MaxEntries = 500_000;
     private static readonly string[] Tabs = WatchOptions.Views;
     private static readonly string[] Sorts = WatchOptions.Sorts;
+    // Shortcut order follows WinMon where the view exposes the same measurements.
+    // Keep the saved sort indexes stable.
+    private static readonly int[][] SortKeys =
+    [
+        [0, 1, 3, 2, 4, 5], [2, 3, 4, 0, 1], [0, 1, 2],
+        [0, 1, 2, 3], [], [0, 1, 2, 3]
+    ];
     private static readonly int[] Limits = [0, 5, 10, 15, 20, 50];
     private static readonly int[] UsageSeconds = [60, 300, 1800];
     private readonly WatchOptions _options;
@@ -167,16 +174,23 @@ internal sealed class TerminalDashboard
 
         if (input.KeyChar == '/') { _query = _filters[_tab] ?? ""; _editing = true; return true; }
         if (input.KeyChar == '?') { _help = true; return true; }
-        var key = input.KeyChar switch { '[' => ConsoleKey.LeftArrow, ']' => ConsoleKey.RightArrow, _ => input.Key };
+        if (input.KeyChar is '[' or ']')
+        {
+            Move(input.KeyChar == '[' ? -1 : 1);
+            return true;
+        }
+        var key = input.Key;
         switch (key)
         {
             case ConsoleKey.Escape:
-                return false;
+                _filters[_tab] = "";
+                ResetSelection();
+                break;
             case ConsoleKey.Tab:
                 SwitchTab((_tab + Tabs.Length + (input.Modifiers.HasFlag(ConsoleModifiers.Shift) ? -1 : 1)) % Tabs.Length);
                 break;
-            case >= ConsoleKey.D1 and <= ConsoleKey.D6:
-                SwitchTab(key - ConsoleKey.D1);
+            case >= ConsoleKey.D1 and <= ConsoleKey.D6 when input.KeyChar is >= '1' and <= '6':
+                SelectSort(key - ConsoleKey.D1);
                 break;
             case >= ConsoleKey.F1 and <= ConsoleKey.F6:
                 SwitchTab(key - ConsoleKey.F1);
@@ -201,7 +215,7 @@ internal sealed class TerminalDashboard
             case ConsoleKey.P when _tab == 0 && _visibleRow?.Process is { } process:
                 _pins.Toggle(process, _group);
                 break;
-            case ConsoleKey.B when _tab == 5:
+            case ConsoleKey.B:
                 Volatile.Write(ref _monitoring, _monitoring with
                 { ProcessTraffic = !_monitoring.ProcessTraffic, TrafficEpoch = _monitoring.TrafficEpoch + 1 });
                 break;
@@ -222,11 +236,11 @@ internal sealed class TerminalDashboard
             case ConsoleKey.PageUp: _cursor = Math.Max(0, _cursor - Math.Max(1, Console.WindowHeight - 10)); break;
             case ConsoleKey.Home: _cursor = 0; break;
             case ConsoleKey.End: _cursor = 500_000; break;
-            case ConsoleKey.H: _horizontal = Math.Max(0, _horizontal - 12); break;
-            case ConsoleKey.L: _horizontal = Math.Min(512, _horizontal + 12); break;
+            case ConsoleKey.LeftArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(-60); break;
+            case ConsoleKey.RightArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(60); break;
+            case ConsoleKey.LeftArrow or ConsoleKey.H: _horizontal = Math.Max(0, _horizontal - 12); break;
+            case ConsoleKey.RightArrow or ConsoleKey.L: _horizontal = Math.Min(512, _horizontal + 12); break;
             case ConsoleKey.Enter when _visibleRow is not null: _detail = _visibleRow; break;
-            case ConsoleKey.LeftArrow: Move(input.Modifiers.HasFlag(ConsoleModifiers.Alt) ? -60 : -1); break;
-            case ConsoleKey.RightArrow: Move(input.Modifiers.HasFlag(ConsoleModifiers.Alt) ? 60 : 1); break;
             case ConsoleKey.Spacebar:
                 lock (_gate)
                 {
@@ -236,6 +250,15 @@ internal sealed class TerminalDashboard
                 break;
         }
         return true;
+    }
+
+    private void SelectSort(int index)
+    {
+        var keys = SortKeys[_tab];
+        if (index >= keys.Length) return;
+        if (_tab == 0) _sort = keys[index];
+        else _tabSorts[_tab] = keys[index];
+        ResetSelection();
     }
 
     private void Move(int direction)
@@ -294,20 +317,20 @@ internal sealed class TerminalDashboard
             return;
         }
         var title = "LnxMon   " + string.Join("   ", Tabs.Select((name, index) =>
-            index == _tab ? $"[{index + 1} {name}]" : $"{index + 1} {name}"));
+            index == _tab ? $"[F{index + 1} {name}]" : $"F{index + 1} {name}"));
         if (title.Length >= width)
-            title = $"LnxMon   [{_tab + 1} {Tabs[_tab]}]   Tab / 1–6 views";
+            title = $"LnxMon   [{_tab + 1} {Tabs[_tab]}]   Tab / F1–F6 views";
         var lines = new List<string> { _panels.Style(title, "1;36") };
         if (_detail is not null || _help)
         {
             string[] content = _detail?.Details ??
             [
-                "1–6 / F1–F6 / Tab: views     /: search     T: Top",
-                "Up/Down / PgUp/PgDn: select  Enter: details  H/L: pan columns",
-                "Left/Right or [ ]: history   Alt+Left/Right: jump 60",
-                "Space: pause/live   Q: quit   Esc: close",
-                "Processes: S sort · G group · P pin · N pinned only",
-                "Services: U manager · R refresh   Usage: U period   Traffic: B toggle"
+                "F1–F6 / Tab: views   1–6: select sort   S: cycle sort",
+                "Up/Down / PgUp/PgDn: select  Enter: details",
+                "Left/Right: pan   [ ]: history   Alt+Left/Right: jump 60",
+                "Space: pause/live   Q: quit   Esc: close or clear filter",
+                "/: search · T: Top · G: group · P: pin · N: pinned only",
+                "Services: U manager · R refresh   Usage: U period   B: toggle TCP traffic"
             ];
             lines.AddRange(content.Select(line => Clean(line, width - 1)));
             Render(lines, height, width, "Enter or Esc to close · Q quit");
@@ -330,6 +353,12 @@ internal sealed class TerminalDashboard
                 lines.Add(_panels.Style(status, _selected is not null || sample.IsGap ? "33" : "32"));
                 lines.AddRange(_panels.Draw(sample, _frames.Select(point => point.Sample).ToArray(), width - 1, height));
                 lines.Add(_editing ? $"/{_query}_" : string.IsNullOrEmpty(_filters[_tab]) ? "" : $"Filter: {_filters[_tab]}");
+                var sortKeys = SortKeys[_tab];
+                var names = _tab == 0 ? Sorts : OtherSorts[_tab];
+                var currentSort = _tab == 0 ? _sort : _tabSorts[_tab];
+                if (sortKeys.Length > 0)
+                    lines.Add(string.Join("  ", sortKeys.Select((sort, index) =>
+                        sort == currentSort ? $"[{index + 1} {names[sort]}]" : $"{index + 1} {names[sort]}")));
                 var rows = _tab switch
                 {
                     0 => ProcessRows(sample, lines),
@@ -384,6 +413,7 @@ internal sealed class TerminalDashboard
             "io" => process.IoBytesPerSecond,
             "gpu" => process.GpuPercent,
             "threads" => process.ThreadCount,
+            "handles" => process.HandleCount,
             _ => process.ObservedCpuPercent
         }).ThenBy(process => process.ProcessId).ToArray();
         var pinned = _pins.Resolve(sample, sorted, _group, _selected is not null)

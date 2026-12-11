@@ -129,6 +129,7 @@ public partial class MainWindow
     private void SaveCapture(MonitorSession session, MonitorSample sample, MonitorSample peak, AutomaticCaptureOption option,
         double value, string target, ProcessUsage? process)
     {
+        RecordCaptureMarker(sample);
         var retainedPeak = session.History.Samples.Any(item => item.MonotonicTimestamp == peak.MonotonicTimestamp) ? peak : sample;
         var timelineMetric = option.Metric switch
         {

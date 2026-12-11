@@ -26,20 +26,21 @@ Use `--no-color` or `NO_COLOR=1` for monochrome. Use `--ascii` for ASCII gauges 
 
 | Key | Action |
 | --- | --- |
-| Tab, Shift+Tab, 1–6 or F1–F6 | Switch among Processes, Services, Connections, Usage, Hardware and Traffic |
+| Tab, Shift+Tab or F1–F6 | Switch among Processes, Services, Connections, Usage, Hardware and Traffic |
+| 1–6 | Select a sort on the current view. Processes uses CPU, memory, GPU, I/O, threads and handles. Other views show their available numbered sorts. |
 | S / T | Cycle the active table's sort or Top limit. Top All includes every matching row. |
 | `/` | Search the active view. Enter applies the filter and Esc cancels editing. |
 | G / P / N | In Processes, group by executable, pin the displayed row or show only pinned entries. |
 | Up / Down, Page Up / Down, Home / End | Move the row selection |
-| Enter / H / L | Open frozen details, pan columns left or pan right |
+| Enter / Left / Right | Open frozen details or pan table columns. H and L also pan. |
 | U / R in Services | Change systemd manager or refresh its inventory |
 | U in Usage | Cycle the historical Usage window |
-| B in Traffic | Turn this watch session's TCP accounting on or off |
-| Left / Right or `[` / `]` | Browse earlier or later observations. Alt+Left or Alt+Right moves 60 observations. |
+| B | Turn this watch session's TCP accounting on or off |
+| `[` / `]` | Browse earlier or later observations. Alt+Left or Alt+Right moves 60 observations. |
 | Space | Pause the displayed sample or return to Live |
-| ? / Q / Esc | Open keyboard help, quit or close an open panel |
+| ? / Q / Esc | Open keyboard help, quit, or close an open panel / clear the current filter |
 
-Historical Services shows a recent retained systemd inventory from the selected time. A service's resource readings require a verified main-process lifetime. Usage shows live session totals or the observed coverage of the selected historical window. Connections includes socket addresses and ports when launched with `--include-endpoints`. TCP accounting starts with `--traffic`, an explicit `--tab traffic` or B in Traffic. Start with `--sensors` to include supported hardware sensor readings. [Terminal example](example/README.md#watch-from-a-terminal)
+Historical Services shows a recent retained systemd inventory from the selected time. A service's resource readings require a verified main-process lifetime. Usage shows live session totals or the observed coverage of the selected historical window. Connections includes socket addresses and ports when launched with `--include-endpoints`. TCP accounting starts with `--traffic`, an explicit `--tab traffic` or B. Start with `--sensors` to include supported hardware sensor readings. [Terminal example](example/README.md#watch-from-a-terminal)
 
 ### Watch preferences
 

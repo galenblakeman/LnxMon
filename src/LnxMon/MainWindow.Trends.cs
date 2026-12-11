@@ -141,7 +141,22 @@ public partial class MainWindow
         }
     }
 
-    private sealed record TrendRow(string Time, string Average, string Minimum, string Maximum, string Observed, string Detail);
+    private sealed record TrendRow(string Time, string Average, string Minimum, string Maximum, string Observed, string Detail, bool IsEvent = false);
+
+    private void StepTrendEvent(bool previous)
+    {
+        var count = TrendList.ItemCount;
+        var step = previous ? -1 : 1;
+        var selected = TrendList.SelectedIndex;
+        if (selected < 0 && previous) selected = count;
+        for (var index = selected + step; index >= 0 && index < count; index += step)
+        {
+            if (TrendList.Items[index] is not TrendRow { IsEvent: true } row) continue;
+            TrendList.SelectedIndex = index;
+            TrendList.ScrollIntoView(row);
+            return;
+        }
+    }
 
     private void ShowTrends()
     {
@@ -177,7 +192,7 @@ public partial class MainWindow
                     rows.Add(new TrendRow(time, ChartAxes.Format(unit, average, _appearance.Temperature),
                         ChartAxes.Format(unit, value.Minimum, _appearance.Temperature),
                         ChartAxes.Format(unit, value.Maximum, _appearance.Temperature), $"{value.ObservedSeconds:0.#} s", value.DeviceLabel ?? ""));
-                else if (value.IsBreak) rows.Add(new TrendRow(time, "—", "—", "—", "—", value.Break.ToString()));
+                else if (value.IsBreak) rows.Add(new TrendRow(time, "—", "—", "—", "—", value.Break.ToString(), IsEvent: true));
             }
             else if (metric is null && bucket.NetworkProbes is { } probes)
             {

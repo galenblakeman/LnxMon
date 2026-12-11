@@ -93,7 +93,7 @@
         </MenuItem>
         <MenuItem Header="_View">
           <MenuItem x:Name="FullViewMenu" Header="_Full View" ToggleType="Radio" IsChecked="True" />
-          <MenuItem x:Name="CompactMenu" InputGesture="Ctrl+Shift+M" Header="_Compact View" ToggleType="Radio" />
+          <MenuItem x:Name="CompactMenu" InputGesture="Ctrl+Alt+M" Header="_Compact View" ToggleType="Radio" />
           <MenuItem x:Name="KeepOnTopMenu" Header="_Keep on Top" ToggleType="CheckBox" />
           <Separator />
           <MenuItem x:Name="HistoryMenu" HotKey="F7" Header="_History…" />
@@ -165,7 +165,7 @@
                   AutomationProperties.Name="Collapse chart" ToolTip.Tip="Collapse chart" />
         </Grid>
       </Border>
-      <local:ResourceHistoryChart x:Name="LiveChart" Grid.Row="1" Margin="10,0" AutomationProperties.Name="Live resource chart" />
+      <local:ResourceHistoryChart x:Name="LiveChart" Focusable="True" Grid.Row="1" Margin="10,0" AutomationProperties.Name="Live resource chart" />
       <Border x:Name="ChartFooter" Grid.Row="2" Padding="18,3" Background="{DynamicResource MonitorHeader}"
               BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="0,1,0,0">
         <Grid ColumnDefinitions="Auto,*,Auto">
@@ -621,7 +621,7 @@
                 </StackPanel>
               </Grid>
               <Border Grid.Row="1" Classes="historyCard" Background="{DynamicResource MonitorPlot}" MinHeight="100" MaxHeight="245">
-                <local:ResourceHistoryChart x:Name="HistoryChart" AutomationProperties.Name="Retained resource chart" />
+                <local:ResourceHistoryChart x:Name="HistoryChart" Focusable="True" AutomationProperties.Name="Retained resource chart" />
               </Border>
               <Slider x:Name="HistorySlider" Grid.Row="2" Minimum="0" Maximum="1" SmallChange="1" LargeChange="10"
                       TickFrequency="1" IsSnapToTickEnabled="True" IsEnabled="False" Height="40" MinHeight="40"

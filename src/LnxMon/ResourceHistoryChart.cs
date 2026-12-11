@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using MonCore.Monitoring;
 
@@ -66,6 +67,39 @@ public sealed class ResourceHistoryChart : Control
         set { if (_visibleResources != value) { _visibleResources = value; InvalidateVisual(); } }
     }
 
+    internal event Action<MonitorSample>? SampleRequested;
+    internal event Action? LiveRequested;
+    internal event Action<bool>? MarkerRequested;
+    internal IReadOnlyList<MonitorSample> Markers { get; set; } = [];
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (!Focusable || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+            return;
+
+        Focus();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || !Focusable) return;
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.Left or Key.Right)
+            MarkerRequested?.Invoke(e.Key == Key.Left);
+        else if (e.KeyModifiers != KeyModifiers.None) return;
+        else if (e.Key == Key.End) LiveRequested?.Invoke();
+        else if (_samples.Count > 0 && e.Key is Key.Left or Key.Right or Key.Home)
+        {
+            var index = SelectedIndex();
+            if (index < 0) index = _samples.Count - 1;
+            index = e.Key == Key.Home ? 0 : Math.Clamp(index + (e.Key == Key.Left ? -1 : 1), 0, _samples.Count - 1);
+            SampleRequested?.Invoke(_samples[index]);
+        }
+        else return;
+        e.Handled = true;
+    }
+
     private sealed record Series(ChartResource Resource, string Label, string BrushKey, Func<MonitorSample, double?> Read,
         ChartUnit Unit = ChartUnit.Percent, Func<MonitorSample, string>? Device = null,
         IDashStyle? Dash = null, bool PerProcessor = false);
@@ -124,6 +158,7 @@ public sealed class ResourceHistoryChart : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        if (Focusable) context.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
         var height = Bounds.Height - 24;
         if (Bounds.Width < 100 || height < 12 || _samples.Count == 0) return;
 
@@ -170,6 +205,12 @@ public sealed class ResourceHistoryChart : Control
             var paneHeight = focused && index == 0 ? primaryHeight : laneBudget * pane.Weight / totalWeight;
             DrawPane(context, pane, new Rect(gutter, top, width, paneHeight), grid, labels);
             top += paneHeight + (focused && index == 0 ? spacing : 0);
+        }
+        foreach (var marker in Markers)
+        {
+            if (marker.Timestamp < _samples[0].Timestamp || marker.Timestamp > _samples[^1].Timestamp) continue;
+            var x = gutter + TimeX(marker.Timestamp, width);
+            context.DrawLine(new Pen(Brush("MonitorTemperature"), 2), new Point(x, 0), new Point(x, 8));
         }
         DrawTimeAxis(context, labels, gutter, width);
     }
@@ -446,6 +487,13 @@ public sealed class ResourceHistoryChart : Control
     {
         var text = Label(value, brush, size);
         context.DrawText(text, new Point(right - text.Width, y));
+    }
+
+    private double TimeX(DateTimeOffset timestamp, double width)
+    {
+        var start = WindowStart ?? _samples[0].Timestamp;
+        var end = WindowEnd ?? _samples[^1].Timestamp;
+        return end > start ? (timestamp - start) / (end - start) * width : width;
     }
 
     private int SelectedIndex()

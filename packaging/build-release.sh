@@ -46,7 +46,7 @@ Architecture: $architecture
 Maintainer: Galen Blakeman
 Section: utils
 Priority: optional
-Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libice6, libsm6, libxext6
+Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libice6, libsm6, libxext6
 Homepage: https://github.com/galenblakeman/LnxMon
 Description: Linux resource monitor
  Monitor CPU, memory, disks, networking and GPU activity in a desktop dashboard.

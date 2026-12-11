@@ -12,7 +12,7 @@ internal sealed record WatchOptions(bool Color, bool Ascii, bool IncludeEndpoint
 {
     public const string DefaultSettings = "cli/preferences.json";
     public static readonly string[] Views = ["Processes", "Services", "Connections", "Usage", "Hardware", "Traffic"];
-    public static readonly string[] Sorts = ["cpu", "memory", "io", "gpu", "threads"];
+    public static readonly string[] Sorts = ["cpu", "memory", "io", "gpu", "threads", "handles"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public static WatchOptions Parse(string[] args, bool color, bool ascii)

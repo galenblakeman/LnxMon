@@ -37,7 +37,11 @@ Detailed history is bounded and defaults to ten minutes. When restart recovery i
 
 Open **File → Preferences** to preview themes, chart palettes and gauge styles. **Custom palettes** can import and export MacMon and WinMon palette JSON. **Devices** selects disks, network interface and supported graphics devices. Set the secondary disk to **None** to monitor one disk. **Hardware sensors** lets you configure available readings. Open **Tools → Hardware Info** for a refreshable, copyable inventory.
 
-Use **View → Compact view** or Ctrl+Shift+M to keep a small gauge strip on screen. Esc returns to the full dashboard. General preferences include startup view and always-on-top.
+For the network interface, **Automatic** prefers a usable IPv4 or IPv6 default route. When neither is visible, it uses recent traffic on available interfaces. The network gauge tooltip and Devices preferences show the current interface and why Automatic chose it.
+
+Use **View → Compact view** or Ctrl+Alt+M to keep a small gauge strip on screen. Esc returns to the full dashboard. General preferences include startup view and always-on-top.
+
+On X11, Ctrl+Shift+M shows or hides LnxMon while it runs, provided the key combination is available. On Wayland, LnxMon requests Ctrl+Shift+M through the desktop shortcut portal. If the portal is unavailable or you prefer to assign the shortcut yourself, bind `lnxmon --toggle` in your desktop’s shortcut settings.
 
 | Shortcut | Action |
 | --- | --- |
@@ -45,6 +49,10 @@ Use **View → Compact view** or Ctrl+Shift+M to keep a small gauge strip on scr
 | Ctrl+F / Ctrl+P | Search the active table / open Preferences |
 | Ctrl+O / Ctrl+S | Open an incident / save an incident from History |
 | Ctrl+E / Ctrl+Shift+I | Export CSV / open Hardware Info |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle activity tabs or Preferences sections |
+| Esc | Clear focused activity search, return to Live, or exit Compact view |
+| Left / Right / Home / End | Step samples, jump to the earliest visible sample, or return to Live on the focused chart |
+| Ctrl+Left / Ctrl+Right | Step capture markers or focused History timeline events |
 | Up and Down / Shift+F10 | Select an activity row / open its context menu |
 
 ## Linux measurements
