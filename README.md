@@ -12,6 +12,10 @@ Find out what is slowing down your Linux system. LnxMon puts CPU, memory, disk, 
 - The local MCP server gives coding agents access to live samples, saved incidents and journal-backed crash and watchdog investigations.
 - Desktop Usage can query selected dates, and saved incidents show process activity alongside the resource timeline.
 
+## Other platforms
+
+[WinMon for Windows](https://github.com/galenblakeman/WinMon) · [MacMon for macOS](https://github.com/galenblakeman/MacMon)
+
 ## Get started
 
 Choose Linux x64 (amd64) or ARM64 (aarch64). Self-contained packages include the .NET runtime. Check GitHub Releases for published versions.
