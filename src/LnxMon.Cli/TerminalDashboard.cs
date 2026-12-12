@@ -71,6 +71,8 @@ internal sealed class TerminalDashboard
     private static readonly int[] Limits = [0, 5, 10, 15, 20, 50];
     private static readonly int[] UsageSeconds = [60, 300, 1800];
     private readonly WatchOptions _options;
+    private readonly IWatchTerminal _terminal;
+    private readonly Func<bool, CancellationToken, Task<LinuxServiceInventoryResult>> _readServices;
     private readonly ResourcePanels _panels;
     private readonly object _gate = new();
     private readonly Queue<Frame> _frames = new();
@@ -117,9 +119,12 @@ internal sealed class TerminalDashboard
     private Task<LinuxServiceInventoryResult>? _services;
     private bool _serviceRequestUser;
 
-    public TerminalDashboard(WatchOptions options)
+    public TerminalDashboard(WatchOptions options, IWatchTerminal? terminal = null,
+        Func<bool, CancellationToken, Task<LinuxServiceInventoryResult>>? readServices = null)
     {
         _options = options;
+        _terminal = terminal ?? new ConsoleWatchTerminal();
+        _readServices = readServices ?? LinuxServiceInventory.ReadAsync;
         _panels = new(options.Color, options.Ascii);
         var saved = options.Preferences;
         _tab = saved.Tab;
@@ -159,16 +164,16 @@ internal sealed class TerminalDashboard
                 writer?.Record(sample);
             }
         }, stop.Token, devices: _options.Devices, monitoring: () => Volatile.Read(ref _monitoring)));
-        Console.Write("\u001b[?1049h\u001b[?25l");
+        _terminal.Write("\u001b[?1049h\u001b[?25l");
         try
         {
             var state = (-1L, -1, -1, -1);
             while (!stop.IsCancellationRequested && !collector.IsCompleted)
             {
                 var handledKey = false;
-                while (Console.KeyAvailable)
+                while (_terminal.KeyAvailable)
                 {
-                    var input = Console.ReadKey(intercept: true);
+                    var input = _terminal.ReadKey();
                     if (handledKey && !_editing && _detail is null && !_help &&
                         input.Key is ConsoleKey.Enter or ConsoleKey.P)
                         Draw();
@@ -177,7 +182,7 @@ internal sealed class TerminalDashboard
                 }
                 await UpdateServicesAsync(stop.Token);
                 if (writer is not null) await writer.CheckpointAsync();
-                var current = (Volatile.Read(ref _frameVersion), Console.WindowWidth, Console.WindowHeight, _serviceHistory.Count);
+                var current = (Volatile.Read(ref _frameVersion), _terminal.Width, _terminal.Height, _serviceHistory.Count);
                 if (handledKey || current != state)
                 {
                     Draw();
@@ -190,7 +195,7 @@ internal sealed class TerminalDashboard
         finally
         {
             stop.Cancel();
-            Console.Write("\u001b[?25h\u001b[?1049l");
+            _terminal.Write("\u001b[?25h\u001b[?1049l");
             try
             {
                 await collector;
@@ -221,10 +226,7 @@ internal sealed class TerminalDashboard
     {
         if (_editing)
         {
-            if (input.Key == ConsoleKey.Enter) { _filters[_tab] = _query; ResetSelection(); _editing = false; }
-            else if (input.Key == ConsoleKey.Escape) _editing = false;
-            else if (input.Key == ConsoleKey.Backspace && _query.Length > 0) _query = _query[..^1];
-            else if (!char.IsControl(input.KeyChar) && _query.Length < 128) _query += input.KeyChar;
+            EditFilter(input);
             return true;
         }
 
@@ -237,12 +239,26 @@ internal sealed class TerminalDashboard
             return true;
         }
 
-        if (input.KeyChar == '/') { _query = _filters[_tab] ?? ""; _editing = true; return true; }
-        if (input.KeyChar == '?') { _help = true; _detailOffset = _detailHorizontal = 0; return true; }
+        HandleShortcut(input, token);
+        return true;
+    }
+
+    private void EditFilter(ConsoleKeyInfo input)
+    {
+        if (input.Key == ConsoleKey.Enter) { _filters[_tab] = _query; ResetSelection(); _editing = false; }
+        else if (input.Key == ConsoleKey.Escape) _editing = false;
+        else if (input.Key == ConsoleKey.Backspace && _query.Length > 0) _query = _query[..^1];
+        else if (!char.IsControl(input.KeyChar) && _query.Length < 128) _query += input.KeyChar;
+    }
+
+    private void HandleShortcut(ConsoleKeyInfo input, CancellationToken token)
+    {
+        if (input.KeyChar == '/') { _query = _filters[_tab] ?? ""; _editing = true; return; }
+        if (input.KeyChar == '?') { _help = true; _detailOffset = _detailHorizontal = 0; return; }
         if (input.KeyChar is '[' or ']')
         {
             Move(input.KeyChar == '[' ? -1 : 1);
-            return true;
+            return;
         }
         var key = input.Key;
         switch (key)
@@ -264,15 +280,62 @@ internal sealed class TerminalDashboard
                 SwitchTab(WatchOptions.ConnectionsTab);
                 SelectSort(0);
                 break;
+            case ConsoleKey.Enter when _visibleRow is not null:
+                _detail = _visibleRow;
+                _detailOffset = _detailHorizontal = 0;
+                break;
+            case ConsoleKey.Spacebar:
+                lock (_gate)
+                {
+                    _selected = _selected is null && !_expired ? _frames.LastOrDefault() : null;
+                    _expired = false;
+                }
+                break;
+            default: NavigateRows(input, token); break;
+        }
+    }
+
+    private void NavigateRows(ConsoleKeyInfo input, CancellationToken token)
+    {
+        switch (input.Key)
+        {
+            case ConsoleKey.DownArrow: SelectRow(Selection.Cursor + 1); break;
+            case ConsoleKey.UpArrow: SelectRow(Selection.Cursor - 1); break;
+            case ConsoleKey.PageDown: SelectRow(Selection.Cursor + _visibleRows); break;
+            case ConsoleKey.PageUp: SelectRow(Selection.Cursor - _visibleRows); break;
+            case ConsoleKey.Home: SelectRow(0); break;
+            case ConsoleKey.End: SelectRow(int.MaxValue); break;
+            case ConsoleKey.LeftArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(-60); break;
+            case ConsoleKey.RightArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(60); break;
+            case ConsoleKey.LeftArrow or ConsoleKey.H: Selection.Horizontal = Math.Max(0, Selection.Horizontal - 12); break;
+            case ConsoleKey.RightArrow or ConsoleKey.L: Selection.Horizontal += 12; break;
+            default: HandleViewShortcut(input.Key, token); break;
+        }
+    }
+
+    private void HandleViewShortcut(ConsoleKey key, CancellationToken token)
+    {
+        if (_tab == 1 && key is ConsoleKey.R or ConsoleKey.U or ConsoleKey.W or ConsoleKey.S)
+        {
+            HandleServiceShortcut(key, token);
+            return;
+        }
+
+        switch (key)
+        {
+            case ConsoleKey.B:
+                Volatile.Write(ref _monitoring, _monitoring with
+                { ProcessTraffic = !_monitoring.ProcessTraffic, TrafficEpoch = _monitoring.TrafficEpoch + 1 });
+                break;
+            case ConsoleKey.R when _tab == WatchOptions.ConnectionsTab:
+                var periods = WatchOptions.TrafficPeriods;
+                _trafficSeconds = periods[(Array.IndexOf(periods, _trafficSeconds) + 1) % periods.Length];
+                break;
+            case ConsoleKey.U when _tab == 3:
+                _usagePeriod = (_usagePeriod + 1) % UsageSeconds.Length;
+                break;
             case ConsoleKey.A when WatchOptions.SupportsAppsOnly(_tab):
                 _appsOnly[_tab] = !_appsOnly[_tab];
-                ResetSelection();
-                break;
-            case ConsoleKey.W when _tab == 1:
-                _serviceWorkers = !_serviceWorkers;
-                break;
-            case ConsoleKey.S when _tab == 1:
-                _serviceStatus = _serviceStatus == LinuxServiceStatus.Failed ? LinuxServiceStatus.All : _serviceStatus + 1;
                 ResetSelection();
                 break;
             case ConsoleKey.S:
@@ -295,48 +358,29 @@ internal sealed class TerminalDashboard
             case ConsoleKey.P when _tab == 0 && _visibleRow?.Process is { } process:
                 _pins.Toggle(process, _group);
                 break;
-            case ConsoleKey.B:
-                Volatile.Write(ref _monitoring, _monitoring with
-                { ProcessTraffic = !_monitoring.ProcessTraffic, TrafficEpoch = _monitoring.TrafficEpoch + 1 });
-                break;
-            case ConsoleKey.R when _tab == WatchOptions.ConnectionsTab:
-                var periods = WatchOptions.TrafficPeriods;
-                _trafficSeconds = periods[(Array.IndexOf(periods, _trafficSeconds) + 1) % periods.Length];
-                break;
-            case ConsoleKey.R when _tab == 1:
+        }
+    }
+
+    private void HandleServiceShortcut(ConsoleKey key, CancellationToken token)
+    {
+        switch (key)
+        {
+            case ConsoleKey.R:
                 StartServiceQuery(token);
                 break;
-            case ConsoleKey.U when _tab == 1:
+            case ConsoleKey.U:
                 _userServices = !_userServices;
                 StartServiceQuery(token);
                 ResetSelection();
                 break;
-            case ConsoleKey.U when _tab == 3:
-                _usagePeriod = (_usagePeriod + 1) % UsageSeconds.Length;
+            case ConsoleKey.W:
+                _serviceWorkers = !_serviceWorkers;
                 break;
-            case ConsoleKey.DownArrow: SelectRow(Selection.Cursor + 1); break;
-            case ConsoleKey.UpArrow: SelectRow(Selection.Cursor - 1); break;
-            case ConsoleKey.PageDown: SelectRow(Selection.Cursor + _visibleRows); break;
-            case ConsoleKey.PageUp: SelectRow(Selection.Cursor - _visibleRows); break;
-            case ConsoleKey.Home: SelectRow(0); break;
-            case ConsoleKey.End: SelectRow(int.MaxValue); break;
-            case ConsoleKey.LeftArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(-60); break;
-            case ConsoleKey.RightArrow when input.Modifiers.HasFlag(ConsoleModifiers.Alt): Move(60); break;
-            case ConsoleKey.LeftArrow or ConsoleKey.H: Selection.Horizontal = Math.Max(0, Selection.Horizontal - 12); break;
-            case ConsoleKey.RightArrow or ConsoleKey.L: Selection.Horizontal += 12; break;
-            case ConsoleKey.Enter when _visibleRow is not null:
-                _detail = _visibleRow;
-                _detailOffset = _detailHorizontal = 0;
-                break;
-            case ConsoleKey.Spacebar:
-                lock (_gate)
-                {
-                    _selected = _selected is null && !_expired ? _frames.LastOrDefault() : null;
-                    _expired = false;
-                }
+            case ConsoleKey.S:
+                _serviceStatus = _serviceStatus == LinuxServiceStatus.Failed ? LinuxServiceStatus.All : _serviceStatus + 1;
+                ResetSelection();
                 break;
         }
-        return true;
     }
 
     private void SelectSort(int index)
@@ -381,7 +425,7 @@ internal sealed class TerminalDashboard
 
     private void NavigateDetails(ConsoleKey key)
     {
-        var page = Math.Max(1, Console.WindowHeight - 3);
+        var page = Math.Max(1, _terminal.Height - 3);
         var lastPage = Math.Max(0, (_detail?.Details ?? HelpLines).Length - page);
         switch (key)
         {
@@ -405,7 +449,7 @@ internal sealed class TerminalDashboard
         var target = Array.FindIndex(columns, column => column.Sort == CurrentSort);
         if (target < 0) return;
         var start = columns.Take(target).Sum(column => column.Width + 1);
-        var width = Math.Max(1, Console.WindowWidth - 3);
+        var width = Math.Max(1, _terminal.Width - 3);
         var end = start + Math.Max(columns[target].Width, columns[target].Label.Length + 3);
         Selection.Horizontal = Math.Min(start, Math.Max(Selection.Horizontal, end - width));
     }
@@ -427,16 +471,16 @@ internal sealed class TerminalDashboard
     {
         if (_services is not null) return;
         _serviceRequestUser = _userServices;
-        _services = LinuxServiceInventory.ReadAsync(_userServices, token);
+        _services = _readServices(_userServices, token);
     }
 
     private void Draw()
     {
-        var height = Console.WindowHeight;
-        var width = Console.WindowWidth;
+        var height = _terminal.Height;
+        var width = _terminal.Width;
         if (width < 48 || height < 13)
         {
-            Console.Write("\u001b[H" + Clean("Resize terminal to 48 x 13 cells", Math.Max(1, width - 1)) + "\u001b[J");
+            _terminal.Write("\u001b[H" + Clean("Resize terminal to 48 x 13 cells", Math.Max(1, width - 1)) + "\u001b[J");
             return;
         }
         if (width < _lastDrawWidth && Selection.Horizontal == 0)
@@ -459,40 +503,42 @@ internal sealed class TerminalDashboard
         }
 
         lock (_gate)
-        {
-            var frame = _expired ? null : _selected ?? _frames.LastOrDefault();
-            if (frame is null)
-            {
-                _visibleRow = null;
-                lines.Add(_expired ? "Selected observation was evicted. Press Space for Live." : "Waiting for samples…");
-            }
-            else
-            {
-                var sample = frame.Sample;
-                var status = (_selected is not null ? "History" : sample.IsGap ? "Live · warming up" : "Live") +
-                    $" {sample.Timestamp.ToLocalTime():T}";
-                var statusColor = _selected is not null || sample.IsGap ? ResourcePanels.Held : ResourcePanels.Live;
-                lines.Add(_panels.Style(status, statusColor));
-                lines.AddRange(_panels.Draw(sample, _frames.Select(point => point.Sample).ToArray(), width - 1, height));
-                if (_editing || !string.IsNullOrEmpty(_filters[_tab]) || _appsOnly[_tab])
-                {
-                    var filter = _editing ? $"/{_query}_" :
-                        string.IsNullOrEmpty(_filters[_tab]) ? "" : $"Filter: {_filters[_tab]}";
-                    lines.Add(_appsOnly[_tab] ? $"App Only [A]  {filter}" : filter);
-                }
-                var rows = _tab switch
-                {
-                    0 => ProcessRows(sample, lines),
-                    1 => ServiceRows(sample, lines),
-                    2 => ConnectionRows(frame, lines),
-                    3 => UsageRows(sample, lines),
-                    _ => HardwareRows(sample)
-                };
-                AddRows(lines, rows, height, width);
-            }
-        }
+            DrawView(lines, height, width);
 
         Render(lines, height, width, _editing ? "Enter apply · Esc cancel" : "Tab views   / filter   ? keys   Space pause/live   Q quit");
+    }
+
+    private void DrawView(List<string> lines, int height, int width)
+    {
+        var frame = _expired ? null : _selected ?? _frames.LastOrDefault();
+        if (frame is null)
+        {
+            _visibleRow = null;
+            lines.Add(_expired ? "Selected observation was evicted. Press Space for Live." : "Waiting for samples…");
+            return;
+        }
+
+        var sample = frame.Sample;
+        var status = (_selected is not null ? "History" : sample.IsGap ? "Live · warming up" : "Live") +
+            $" {sample.Timestamp.ToLocalTime():T}";
+        var statusColor = _selected is not null || sample.IsGap ? ResourcePanels.Held : ResourcePanels.Live;
+        lines.Add(_panels.Style(status, statusColor));
+        lines.AddRange(_panels.Draw(sample, _frames.Select(point => point.Sample).ToArray(), width - 1, height));
+        if (_editing || !string.IsNullOrEmpty(_filters[_tab]) || _appsOnly[_tab])
+        {
+            var filter = _editing ? $"/{_query}_" :
+                string.IsNullOrEmpty(_filters[_tab]) ? "" : $"Filter: {_filters[_tab]}";
+            lines.Add(_appsOnly[_tab] ? $"App Only [A]  {filter}" : filter);
+        }
+        var rows = _tab switch
+        {
+            0 => ProcessRows(sample, lines),
+            1 => ServiceRows(sample, lines),
+            2 => ConnectionRows(frame, lines),
+            3 => UsageRows(sample, lines),
+            _ => HardwareRows(sample)
+        };
+        AddRows(lines, rows, height, width);
     }
 
     private void AddRows(List<string> lines, Row[] rows, int height, int width)
@@ -553,7 +599,7 @@ internal sealed class TerminalDashboard
         if (lines.Count > height - 2) lines.RemoveRange(height - 2, lines.Count - height + 2);
         while (lines.Count < height - 2) lines.Add("");
         lines.Add(_panels.Style(Clean(footer, width - 1), ResourcePanels.Key));
-        Console.Write("\u001b[H" + string.Join("\n", lines.Select(line =>
+        _terminal.Write("\u001b[H" + string.Join("\n", lines.Select(line =>
             (line.StartsWith("\u001b[", StringComparison.Ordinal) ? line : Clean(line, width - 1)) + "\u001b[K")) + "\u001b[J");
     }
 
@@ -616,6 +662,11 @@ internal sealed class TerminalDashboard
             return [TextRow(_selected is null ? "Reading services…" : "Service inventory unavailable for this observation")];
         if (inventory.Error is { } error) return [TextRow(error)];
         if (inventory.Warning is { } warning) lines.Add(warning);
+        return RankedServiceRows(sample, inventory);
+    }
+
+    private Row[] RankedServiceRows(MonitorSample sample, LinuxServiceInventoryResult inventory)
+    {
         var processes = sample.IsGap ? [] : sample.Processes.ToDictionary(process => process.Identity);
         var byParent = _serviceWorkers && !sample.IsGap ? sample.Processes.ToLookup(process => process.ParentProcessId) : null;
         var hostPids = byParent is null ? [] : inventory.Services
@@ -673,9 +724,7 @@ internal sealed class TerminalDashboard
             traffic = null;
         var liveTrafficOff = _selected is null && !_monitoring.ProcessTraffic;
         var period = _trafficSeconds > 0 && traffic is { Available: true } ? TrafficPeriod(frame, traffic) : null;
-        var periodLabel = _trafficSeconds == 0 ? "Accounting run" : $"{_trafficSeconds / 60} min";
-        var periodStatus = _trafficSeconds == 0 ? periodLabel : period is null ? $"{periodLabel} · unavailable" :
-            $"{periodLabel} · {period.ObservedSeconds:0.0}/{_trafficSeconds}s observed" + (period.Incomplete ? " · partial" : "");
+        var periodStatus = FormatTrafficPeriod(period);
         lines.Add($"[R] {periodStatus}");
         if (network is null || (!network.Available && !network.PartiallyAvailable && traffic?.Available != true))
         {
@@ -692,7 +741,23 @@ internal sealed class TerminalDashboard
             (traffic.ScanIncomplete ? " · partial coverage" : ""));
         if (traffic?.Available != true) traffic = null;
 
-        var processes = frame.Sample.Processes.ToDictionary(process => process.Identity);
+        var apps = ConnectionApps(frame.Sample, network, traffic, period);
+        return Limit(SortConnections(apps).ThenBy(app => app.Owner.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(app => app.Owner.Pid))
+            .Select(app => ConnectionRow(app, socketState, socketsAvailable, periodStatus)).ToArray();
+    }
+
+    private string FormatTrafficPeriod(TcpTrafficPeriod? period)
+    {
+        var periodLabel = _trafficSeconds == 0 ? "Accounting run" : $"{_trafficSeconds / 60} min";
+        return _trafficSeconds == 0 ? periodLabel : period is null ? $"{periodLabel} · unavailable" :
+            $"{periodLabel} · {period.ObservedSeconds:0.0}/{_trafficSeconds}s observed" + (period.Incomplete ? " · partial" : "");
+    }
+
+    private IEnumerable<ConnectionApp> ConnectionApps(MonitorSample sample, NetworkConnectionsFrame network,
+        TcpTrafficSnapshot? traffic, TcpTrafficPeriod? period)
+    {
+        var processes = sample.Processes.ToDictionary(process => process.Identity);
         ConnectionOwner Owner(ProcessLifetimeIdentity? identity, int pid)
         {
             var process = identity is { } lifetime ? processes.GetValueOrDefault(lifetime) : null;
@@ -705,7 +770,7 @@ internal sealed class TerminalDashboard
             (Owner: Owner(endpoint.Identity, endpoint.ProcessId), Endpoint: (NetworkConnection?)endpoint));
         var trafficOwners = (traffic?.ByProcess.Keys ?? []).Select(identity =>
             (Owner: Owner(identity, identity.ProcessId), Endpoint: (NetworkConnection?)null));
-        var apps = endpoints.Concat(trafficOwners).GroupBy(entry => entry.Owner.Key).Select(group =>
+        return endpoints.Concat(trafficOwners).GroupBy(entry => entry.Owner.Key).Select(group =>
         {
             var owners = group.Select(entry => entry.Owner).Distinct().OrderBy(owner => owner.Pid).ToArray();
             var sockets = group.Where(entry => entry.Endpoint is not null).Select(entry => entry.Endpoint!).ToArray();
@@ -719,12 +784,17 @@ internal sealed class TerminalDashboard
                     : owner.Lifetime is { } identity ? period?.ForProcess(identity) : null;
             return new ConnectionApp(owners, sockets, sockets.Count(socket => socket.Protocol == TransportProtocol.Tcp),
                 reading, totals);
-        }).Where(app => MatchesApp(app.Owner.Path) &&
-            (app.Owners.Any(owner => Matches(owner.Name, owner.Pid)) ||
-             (_options.IncludeEndpoints && app.Endpoints.Any(endpoint =>
-                 Matches(endpoint.LocalEndpoint.ToString()) || Matches(endpoint.RemoteEndpoint?.ToString() ?? "")))));
+        }).Where(MatchesConnectionApp);
+    }
 
-        var sorted = _tabSorts[WatchOptions.ConnectionsTab] switch
+    private bool MatchesConnectionApp(ConnectionApp app) =>
+        MatchesApp(app.Owner.Path) &&
+        (app.Owners.Any(owner => Matches(owner.Name, owner.Pid)) ||
+         (_options.IncludeEndpoints && app.Endpoints.Any(endpoint =>
+             Matches(endpoint.LocalEndpoint.ToString()) || Matches(endpoint.RemoteEndpoint?.ToString() ?? ""))));
+
+    private IOrderedEnumerable<ConnectionApp> SortConnections(IEnumerable<ConnectionApp> apps) =>
+        _tabSorts[WatchOptions.ConnectionsTab] switch
         {
             1 => apps.OrderBy(app => app.Owner.Name, StringComparer.OrdinalIgnoreCase),
             2 => apps.OrderByDescending(app => app.Tcp),
@@ -735,9 +805,6 @@ internal sealed class TerminalDashboard
             7 => apps.OrderByDescending(app => app.Udp),
             _ => apps.OrderByDescending(app => app.Endpoints.Length)
         };
-        return Limit(sorted.ThenBy(app => app.Owner.Name, StringComparer.OrdinalIgnoreCase).ThenBy(app => app.Owner.Pid))
-            .Select(app => ConnectionRow(app, socketState, socketsAvailable, periodStatus)).ToArray();
-    }
 
     private TcpTrafficPeriod TrafficPeriod(Frame frame, TcpTrafficSnapshot traffic)
     {
