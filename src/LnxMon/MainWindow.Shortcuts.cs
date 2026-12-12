@@ -22,6 +22,13 @@ public partial class MainWindow
             RestoreShortcutWindow();
     }
 
+    internal void ActivateFromLaunch()
+    {
+        if (_stopping.IsCancellationRequested) return;
+        if (ShortcutDialog() is { } dialog) dialog.Activate();
+        else RestoreShortcutWindow();
+    }
+
     private void HandleVisibleShortcutWindow()
     {
         if (ShortcutDialog() is { } dialog)

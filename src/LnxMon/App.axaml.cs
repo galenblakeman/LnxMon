@@ -16,7 +16,7 @@ public partial class App : Application
             desktop.MainWindow = window;
             if (OperatingSystem.IsLinux())
             {
-                var shortcut = new GlobalShowShortcut(window.ToggleVisibilityFromShortcut);
+                var shortcut = new GlobalShowShortcut(window.ToggleVisibilityFromShortcut, window.ActivateFromLaunch);
                 window.GlobalShortcutStatus = () => shortcut.Status;
                 desktop.Exit += (_, _) => shortcut.Dispose();
             }

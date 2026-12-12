@@ -291,6 +291,12 @@ public partial class MainWindow : Window
     private async Task<MonitorSample[]> LoadLiveHistoryAsync()
     {
         _liveHistoryStore = new LinuxLiveHistoryStore();
+        try { await Task.Run(() => _liveHistoryStore.PrunePreviousBoots("live-")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowHistoryNotice($"Old live history could not be removed: {ex.Message}");
+        }
+
         try
         {
             if (!_historyPreferences.KeepAcrossRestarts)

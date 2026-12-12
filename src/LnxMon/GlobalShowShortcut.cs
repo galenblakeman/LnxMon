@@ -1,18 +1,23 @@
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia.Threading;
+using MonCore.Linux;
 
 namespace LnxMon;
 
 internal sealed class GlobalShowShortcut : IDisposable
 {
-    private const string PipeName = "LnxMon.ToggleWindow";
+    private const byte ToggleSignal = 1, ActivateSignal = 2;
+    private static readonly string PipeName = "LnxMon." + Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes(Path.GetFullPath(LinuxUsageArchiveStore.StatePath(".desktop.lock")))))[..24];
     private readonly CancellationTokenSource _stopping = new();
     private readonly X11Shortcut? _x11;
     private readonly Task _listener;
     private readonly GlobalShortcutPortal? _portal;
 
-    internal GlobalShowShortcut(Action toggle)
+    internal GlobalShowShortcut(Action toggle, Action activate)
     {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
             _x11 = X11Shortcut.TryRegister(toggle);
@@ -21,19 +26,19 @@ internal sealed class GlobalShowShortcut : IDisposable
             Tmds.DBus.Protocol.DBusAddress.Session is { } address)
             _portal = new GlobalShortcutPortal(address, toggle, _stopping.Token);
 
-        _listener = ListenAsync(PipeName, toggle, _stopping.Token);
+        _listener = ListenAsync(toggle, activate, _stopping.Token);
     }
 
     internal string Status => _x11 is not null ? "Ctrl+Shift+M" :
         _portal?.Binding ?? "Desktop-assigned (lnxmon --toggle)";
 
-    internal static bool TrySignal()
+    internal static bool TrySignal(bool toggle)
     {
         using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
         try
         {
-            client.Connect(350);
-            client.WriteByte(1);
+            client.Connect(2_000);
+            client.WriteByte(toggle ? ToggleSignal : ActivateSignal);
             return true;
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
@@ -42,12 +47,12 @@ internal sealed class GlobalShowShortcut : IDisposable
         }
     }
 
-    private static async Task ListenAsync(string pipeName, Action toggle, CancellationToken stopping)
+    private static async Task ListenAsync(Action toggle, Action activate, CancellationToken stopping)
     {
         try
         {
             while (!stopping.IsCancellationRequested)
-                await ListenForSignalAsync(pipeName, toggle, stopping).ConfigureAwait(false);
+                await ListenForSignalAsync(toggle, activate, stopping).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsListenerError(ex))
         {
@@ -56,14 +61,21 @@ internal sealed class GlobalShowShortcut : IDisposable
         }
     }
 
-    private static async Task ListenForSignalAsync(string pipeName, Action toggle, CancellationToken stopping)
+    private static async Task ListenForSignalAsync(Action toggle, Action activate, CancellationToken stopping)
     {
-        using var server = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+        using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await server.WaitForConnectionAsync(stopping).ConfigureAwait(false);
         var signal = new byte[1];
-        if (await server.ReadAsync(signal, stopping).ConfigureAwait(false) == 1 && signal[0] == 1)
-            Dispatcher.UIThread.Post(() => { if (!stopping.IsCancellationRequested) toggle(); });
+        if (await server.ReadAsync(signal, stopping).ConfigureAwait(false) != 1) return;
+        var action = signal[0] switch
+        {
+            ToggleSignal => toggle,
+            ActivateSignal => activate,
+            _ => null
+        };
+        if (action is not null)
+            Dispatcher.UIThread.Post(() => { if (!stopping.IsCancellationRequested) action(); });
     }
 
     private static bool IsListenerError(Exception error) =>

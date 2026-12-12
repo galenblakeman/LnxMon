@@ -1,17 +1,44 @@
 using Avalonia;
+using MonCore.Linux;
 
 namespace LnxMon;
 
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
-        if (OperatingSystem.IsLinux() && args is ["--toggle"])
+        if (!OperatingSystem.IsLinux())
         {
-            if (GlobalShowShortcut.TrySignal()) return;
-            args = [];
+            RunDesktop(args);
+            return 0;
         }
-        AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+
+        var toggle = args is ["--toggle"];
+        FileStream lease;
+        try
+        {
+            var path = LinuxUsageArchiveStore.StatePath(".desktop.lock");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            lease = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex)
+        {
+            if (GlobalShowShortcut.TrySignal(toggle)) return 0;
+            Console.Error.WriteLine($"Could not open LnxMon desktop state: {ex.Message}");
+            return 1;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Console.Error.WriteLine($"Could not open LnxMon desktop state: {ex.Message}");
+            return 1;
+        }
+
+        using (lease) RunDesktop(toggle ? [] : args);
+        return 0;
     }
+
+    private static void RunDesktop(string[] args) =>
+        AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 }
