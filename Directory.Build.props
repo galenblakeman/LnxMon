@@ -1,7 +1,7 @@
 <Project>
   <!-- Product metadata shared by every project. Bump Version for each release. -->
   <PropertyGroup>
-    <Version>6.1.0</Version>
+    <Version>6.1.1</Version>
     <Product>LnxMon</Product>
     <Authors>Galen Blakeman</Authors>
     <Company>Galen Blakeman</Company>
