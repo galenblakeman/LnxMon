@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MonCore.Linux;
 using NUnit.Framework;
 
@@ -6,10 +7,11 @@ namespace MonCore.Linux.Tests;
 [Platform(Include = "Linux")]
 public sealed class CliDashboardTests
 {
-    [Test]
-    public async Task WatchRendersViewsAndAppliesKeyboardCommands()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task WatchRendersViewsAndAppliesKeyboardCommands(bool color)
     {
-        var options = WatchOptions.Parse(["watch", "--no-settings", "--traffic"], color: false, ascii: true);
+        var options = WatchOptions.Parse(["watch", "--no-settings", "--traffic"], color: color, ascii: true);
         var terminal = new ScriptedTerminal();
         terminal.Add(ConsoleKey.Oem2, '/');
         terminal.Add(ConsoleKey.Z, 'z');
@@ -43,7 +45,8 @@ public sealed class CliDashboardTests
         terminal.Add(ConsoleKey.S);
         terminal.Add(ConsoleKey.R);
         terminal.Add(ConsoleKey.U);
-        terminal.Add(ConsoleKey.F6);
+        terminal.Add(ConsoleKey.F3);
+        terminal.Add(ConsoleKey.D1, '1');
         terminal.Add(ConsoleKey.R);
         terminal.Add(ConsoleKey.B);
         terminal.Add(ConsoleKey.F4);
@@ -61,13 +64,37 @@ public sealed class CliDashboardTests
         var inventory = new LinuxServiceInventoryResult(
             [new("fixture.service", "loaded", "active", "running", "Fixture service")], null);
         await new TerminalDashboard(options, terminal, (_, _) => Task.FromResult(inventory)).RunAsync(deadline.Token);
-        Assert.That(terminal.Frames, Has.Some.Contains("Filter: x"));
-        Assert.That(terminal.Frames, Has.Some.Contains("Workers on"));
-        Assert.That(terminal.Frames, Has.Some.Contains("fixture.service"));
-        Assert.That(terminal.Frames, Has.Some.Contains("[R] 1 min"));
-        Assert.That(terminal.Frames, Has.Some.Contains("History ·"));
-        Assert.That(terminal.Frames, Has.Some.Contains("[F5 Hardware]"));
-        Assert.That(terminal.Frames, Has.Some.Contains("Esc close"));
+        var plainFrames = terminal.Frames.Select(frame => Regex.Replace(frame, @"\x1b\[[0-9;]*m", "")).ToArray();
+        if (color)
+        {
+            Assert.That(terminal.Frames, Has.Some.Matches<string>(frame =>
+                Regex.IsMatch(frame, @"\x1b\[(?:1;44|1;38;2;230;237;243;48;2;38;79;120)m Hardware")));
+            Assert.That(terminal.Frames, Has.Some.Matches<string>(frame =>
+                Regex.IsMatch(frame, @"\x1b\[(?:36|38;2;0;216;219)mShift\+Tab\x1b\[0m")));
+            Assert.That(terminal.Frames, Has.Some.Matches<string>(frame =>
+                Regex.IsMatch(frame, @"\x1b\[(?:36|38;2;0;216;219)m\[R\]\x1b\[0m")));
+        }
+        else Assert.That(terminal.Frames, Is.EqualTo(plainFrames));
+
+        Assert.That(plainFrames, Has.Some.Matches<string>(frame =>
+            Regex.IsMatch(frame, $@"^\x1b\[HLnxMon \d[^\n]* · {Regex.Escape(Environment.MachineName)} · LIVE\x1b\[K\n> \[F1\] Processes")));
+        Assert.That(plainFrames, Has.Some.Contains("[1-6] sort  [/] filter  [Enter] details  [Space] pause  [?] help  [Q] quit"));
+        foreach (var columnOrder in new[]
+        {
+            @"Pin +Name +PID +\*?1 CPU +2 Resident +3 GPU +4 I/O +5 Threads +6 FDs",
+            @"Unit +\*?5 State +1 CPU +2 Resident +3 I/O",
+            @"App +5 TCP +6 UDP +\*1 RX/s +2 TX/s +3 Received +4 Sent +Endpoints",
+            @"4 Name +\*?1 CPU time +CPU share +2 Disk I/O +3 GPU time +5 Lifetimes +6 Last active +GPU share"
+        })
+            Assert.That(plainFrames, Has.Some.Matches<string>(frame => Regex.IsMatch(frame, columnOrder)));
+        Assert.That(plainFrames, Has.None.Contains("F6 RX/s"));
+        Assert.That(plainFrames, Has.Some.Contains("Filter: x"));
+        Assert.That(plainFrames, Has.Some.Contains("Workers on"));
+        Assert.That(plainFrames, Has.Some.Contains("fixture.service"));
+        Assert.That(plainFrames, Has.Some.Contains("[R] 1 min"));
+        Assert.That(plainFrames, Has.Some.Contains("History ·"));
+        Assert.That(plainFrames, Has.Some.Contains("> [F5] Hardware"));
+        Assert.That(plainFrames, Has.Some.Contains("[Esc] close"));
         Assert.That(terminal.Frames.Last(), Is.EqualTo("\u001b[?25h\u001b[?1049l"));
     }
 

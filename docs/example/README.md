@@ -85,7 +85,7 @@ In an interactive terminal, start on Connections with endpoint details enabled.
 lnxmon-cli watch --no-settings --tab connections --include-endpoints
 ```
 
-Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting and F6 to sort Connections by receive rate. Press R to select **1 min**. Compare **Received** and **Sent** with the period’s observed seconds while the workload runs. The rate columns still describe the displayed observation. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
+Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting and 1 to sort Connections by receive rate. Press R to select **1 min**. Compare **Received** and **Sent** with the period’s observed seconds while the workload runs. The rate columns still describe the displayed observation. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
 
 ## Record, inspect and export an incident
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using MonCore.Linux;
 using MonCore.Monitoring;
 
@@ -31,15 +32,24 @@ internal sealed class TerminalDashboard
 
     private static readonly Column[][] Columns =
     [
-        [new("Pin", 3, RightAligned: false), new("PID", 8), new("CPU", 9, 0), new("Resident", 11, 1),
-            new("GPU", 8, 3), new("I/O", 12, 2), new("Threads", 10, 4), new("FDs", 7, 5), new("Name", 0)],
-        [new("State", 13, 1, false), new("CPU", 9, 2), new("Resident", 11, 3), new("I/O", 12, 4), new("Unit", 0, 0)],
-        [new("App", 20, 1, false), new("Endpoints", 10, 0), new("RX/s", 12, WatchOptions.ReceiveRateSort),
-            new("TX/s", 12, 4), new("TCP", 7, 2), new("UDP", 7, 7), new("Received", 13, 5), new("Sent", 13, 6)],
-        [new("CPU time", 14, 0), new("CPU share", 9), new("Disk I/O", 13, 1), new("GPU time", 11, 2),
-            new("GPU share", 9), new("Lifetimes", 13, 4), new("Last active", 18, 5), new("Name", 0, 3)],
+        [new("Pin", 3, RightAligned: false), new("Name", 20, RightAligned: false), new("PID", 8),
+            new("CPU", 9, 0), new("Resident", 11, 1), new("GPU", 8, 3), new("I/O", 12, 2),
+            new("Threads", 10, 4), new("FDs", 7, 5)],
+        [new("Unit", 24, 0, false), new("State", 13, 1, false), new("CPU", 9, 2),
+            new("Resident", 11, 3), new("I/O", 12, 4)],
+        [new("App", 20, 1, false), new("TCP", 7, 2), new("UDP", 7, 7),
+            new("RX/s", 12, WatchOptions.ReceiveRateSort), new("TX/s", 12, 4),
+            new("Received", 13, 5), new("Sent", 13, 6), new("Endpoints", 10, 0)],
+        [new("Name", 20, 3, false), new("CPU time", 14, 0), new("CPU share", 9), new("Disk I/O", 13, 1),
+            new("GPU time", 11, 2), new("Lifetimes", 13, 4), new("Last active", 18, 5), new("GPU share", 9)],
         []
     ];
+
+    private static readonly string ProductName = "LnxMon " +
+        (typeof(TerminalDashboard).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? typeof(TerminalDashboard).Assembly.GetName().Version?.ToString(3));
+
+    private static readonly string HostName = Environment.MachineName;
 
     private const int MaxFrames = 1800;
     private const int MaxEntries = 500_000;
@@ -54,18 +64,20 @@ internal sealed class TerminalDashboard
     ];
     private static readonly string[] HelpLines =
     [
-        "F1–F5 / Tab: views   1–6: select sort",
-        "F6: Connections sorted by receive rate · R traffic period",
-        "S: cycle sort (Services: cycle status filter)",
-        "Up/Down / PgUp/PgDn: select  Enter: details",
-        "In details: arrows / PgUp/PgDn / Home/End scroll",
-        "Left/Right or H/L pan tables and details",
-        "[ ]: history   Alt+Left/Right: jump 60",
-        "Space: pause/live   Q: quit   Esc: close or clear filter",
-        "/: search · A: App Only · T: Top",
-        "Processes: G group · P pin · N pinned only",
-        "Services: S status · W workers · U manager · R refresh",
-        "Usage: U period   B: toggle TCP traffic"
+        "|F1–F5| / |Tab| / |Shift+Tab|: views   |1–6|: sort",
+        "Connections: |1| sort by RX/s · |R| traffic period",
+        "|S|: cycle sort (Services: cycle status filter)",
+        "|Up/Down| / |PgUp/PgDn| / |Home/End|: select",
+        "|Enter|: details · |?|: help · |Esc|: close or clear filter",
+        "Details/help: |Up/Down| / |PgUp/PgDn| / |Home/End| scroll",
+        "|Left/Right| or |H/L| pan tables and details",
+        "|[ ]|: history   |Alt+Left/Right|: jump 60",
+        "|Space|: pause/live   |Q|: quit",
+        "|/|: search · |Backspace|: delete search text",
+        "|A|: App Only · |T|: Top",
+        "Processes: |G| group · |P| pin · |N| pinned only",
+        "Services: |S| status · |W| workers · |U| manager · |R| refresh",
+        "Usage: |U| period   |B|: toggle TCP traffic"
     ];
 
     private static readonly int[] Limits = [0, 5, 10, 15, 20, 50];
@@ -292,10 +304,6 @@ internal sealed class TerminalDashboard
             case >= ConsoleKey.F1 and <= ConsoleKey.F5:
                 SwitchTab(key - ConsoleKey.F1);
                 break;
-            case ConsoleKey.F6:
-                SwitchTab(WatchOptions.ConnectionsTab);
-                SelectSort(0);
-                break;
             case ConsoleKey.Enter when _visibleRow is not null:
                 _detail = _visibleRow;
                 _detailOffset = _detailHorizontal = 0;
@@ -441,7 +449,7 @@ internal sealed class TerminalDashboard
 
     private void NavigateDetails(ConsoleKey key)
     {
-        var page = Math.Max(1, _terminal.Height - 3);
+        var page = Math.Max(1, _terminal.Height - 4);
         var lastPage = Math.Max(0, (_detail?.Details ?? HelpLines).Length - page);
         switch (key)
         {
@@ -502,49 +510,75 @@ internal sealed class TerminalDashboard
         if (width < _lastDrawWidth && Selection.Horizontal == 0)
             RevealSortColumn();
         _lastDrawWidth = width;
-        var title = "LnxMon   " + string.Join("   ", Tabs.Select((name, index) =>
-            index == _tab ? $"[F{index + 1} {name}]" : $"F{index + 1} {name}")) + "   F6 RX/s";
-        if (title.Length >= width)
-            title = $"LnxMon   [F{_tab + 1} {Tabs[_tab]}]   F6 RX/s";
-        var lines = new List<string> { _panels.Style(title, ResourcePanels.Heading) };
+        var tabs = Tabs.Select((name, index) =>
+            (Marker: index == _tab ? "> " : "  ", Key: $"[F{index + 1}]", Label: $" {name}")).ToArray();
+        IEnumerable<int> visibleTabs = tabs.Sum(tab => tab.Marker.Length + tab.Key.Length + tab.Label.Length) +
+            2 * (tabs.Length - 1) < width ? Enumerable.Range(0, tabs.Length) : [_tab];
+        var tabBar = string.Join("  ", visibleTabs.Select(index =>
+        {
+            var (marker, key, label) = tabs[index];
+            return _panels.Style(marker, ResourcePanels.Heading) +
+                _panels.Style(key, index == _tab ? ResourcePanels.SelectedKey : ResourcePanels.Key) +
+                _panels.Style(label, index == _tab ? ResourcePanels.Selected : ResourcePanels.Heading);
+        }));
+        var lines = new List<string> { "", tabBar };
+        lock (_gate)
+        {
+            var frame = _expired ? null : _selected ?? _frames.LastOrDefault();
+            lines[0] = Header(frame, width);
+            if (_detail is null && !_help)
+                DrawView(lines, frame, height, width);
+        }
         if (_detail is not null || _help)
         {
             var content = _detail?.Details ?? HelpLines;
-            var page = height - 3;
+            var page = height - 4;
             _detailOffset = Math.Clamp(_detailOffset, 0, Math.Max(0, content.Length - page));
-            _detailHorizontal = Math.Clamp(_detailHorizontal, 0, Math.Max(0, content.Max(line => line.Length) - width + 1));
-            lines.AddRange(content.Skip(_detailOffset).Take(page).Select(line => Slice(line, _detailHorizontal, width - 1)));
-            Render(lines, height, width, "Arrows/Pg scroll · ←/→ pan · Esc close");
+            _detailHorizontal = Math.Clamp(_detailHorizontal, 0, Math.Max(0, content.Max(line => _help ? line.Replace("|", "").Length : line.Length) - width + 1));
+            lines.AddRange(content.Skip(_detailOffset).Take(page).Select(line => _help
+                ? StyleKeys(line, _detailHorizontal, width - 1) : Slice(line, _detailHorizontal, width - 1)));
+            Render(lines, height, width, "|[Arrows/Pg]| scroll · |[←/→]| pan · |[Esc]| close");
             return;
         }
 
-        lock (_gate)
-            DrawView(lines, height, width);
-
-        Render(lines, height, width, _editing ? "Enter apply · Esc cancel" : "Tab views   / filter   ? keys   Space pause/live   Q quit");
+        var footer = _editing ? "|[Enter]| apply · |[Esc]| cancel" : width < 76
+            ? "|[Tab]| views  |[/]| filter  |[?]| help  |[Q]| quit"
+            : "|[1-6]| sort  |[/]| filter  |[Enter]| details  |[Space]| pause  |[?]| help  |[Q]| quit";
+        Render(lines, height, width, footer);
     }
 
-    private void DrawView(List<string> lines, int height, int width)
+    private string Header(Frame? frame, int width)
     {
-        var frame = _expired ? null : _selected ?? _frames.LastOrDefault();
+        var status = _expired ? "HISTORY EXPIRED" : _selected is not null ? "HISTORY" :
+            frame is null || frame.Sample.IsGap ? "WARMING UP" : "LIVE";
+        if (_selected is not null)
+            status += $" {_selected.Sample.Timestamp.ToLocalTime():T}";
+        var hostWidth = width - ProductName.Length - status.Length - 7;
+        var title = ProductName + (hostWidth > 0 ? " · " + Clean(HostName, hostWidth) : "") + " · ";
+        var color = !_expired && _selected is null && frame is { Sample.IsGap: false }
+            ? ResourcePanels.Live : ResourcePanels.Held;
+        return _panels.Style(title, ResourcePanels.Heading) +
+            _panels.Style(Clean(status, width - title.Length - 1), color);
+    }
+
+    private void DrawView(List<string> lines, Frame? frame, int height, int width)
+    {
         if (frame is null)
         {
             _visibleRow = null;
-            lines.Add(_expired ? "Selected observation was evicted. Press Space for Live." : "Waiting for samples…");
+            lines.Add(_expired ? StyleKeys("Selected observation was evicted. Press |Space| for Live.", 0, width - 1) : "Waiting for samples…");
             return;
         }
 
         var sample = frame.Sample;
-        var status = (_selected is not null ? "History" : sample.IsGap ? "Live · warming up" : "Live") +
-            $" {sample.Timestamp.ToLocalTime():T}";
-        var statusColor = _selected is not null || sample.IsGap ? ResourcePanels.Held : ResourcePanels.Live;
-        lines.Add(_panels.Style(status, statusColor));
         lines.AddRange(_panels.Draw(sample, _frames.Select(point => point.Sample).ToArray(), width - 1, height));
         if (_editing || !string.IsNullOrEmpty(_filters[_tab]) || _appsOnly[_tab])
         {
             var filter = _editing ? $"/{_query}_" :
                 string.IsNullOrEmpty(_filters[_tab]) ? "" : $"Filter: {_filters[_tab]}";
-            lines.Add(_appsOnly[_tab] ? $"App Only [A]  {filter}" : filter);
+            lines.Add(_appsOnly[_tab]
+                ? StyleKeys("App Only |[A]|  ", 0, width - 1) + Clean(filter, width - 1 - "App Only [A]  ".Length)
+                : filter);
         }
         var rows = _tab switch
         {
@@ -610,11 +644,27 @@ internal sealed class TerminalDashboard
     private static string Slice(string text, int offset, int width) =>
         offset >= text.Length ? "" : Clean(text.Substring(offset, Math.Min(width, text.Length - offset)), width);
 
+    // Pipes mark shortcut spans in the dashboard's own text. Clip visible text before styling.
+    private string StyleKeys(string text, int offset, int width)
+    {
+        var parts = text.Split('|');
+        var result = "";
+        for (var i = 0; i < parts.Length && width > 0; i++)
+        {
+            var part = Slice(parts[i], offset, width);
+            offset = Math.Max(0, offset - parts[i].Length);
+            if (part.Length == 0) continue;
+            result += _panels.Style(part, i % 2 == 0 ? ResourcePanels.Default : ResourcePanels.Key);
+            width -= part.Length;
+        }
+        return result;
+    }
+
     private void Render(List<string> lines, int height, int width, string footer)
     {
         if (lines.Count > height - 2) lines.RemoveRange(height - 2, lines.Count - height + 2);
         while (lines.Count < height - 2) lines.Add("");
-        lines.Add(_panels.Style(Clean(footer, width - 1), ResourcePanels.Key));
+        lines.Add(StyleKeys(footer, 0, width - 1));
         _terminal.Write("\u001b[H" + string.Join("\n", lines.Select(line =>
             (line.StartsWith("\u001b[", StringComparison.Ordinal) ? line : Clean(line, width - 1)) + "\u001b[K")) + "\u001b[J");
     }
@@ -655,9 +705,9 @@ internal sealed class TerminalDashboard
                 details.AddRange(members.Chunk(8).Select(group => "  " + string.Join(", ", group)));
             }
             object identity = _group && !string.IsNullOrEmpty(process.ImagePath) ? process.ImagePath : process.Identity;
-            return new Row(TableLine(Columns[0], pin, Count(reading.Pid), Percent(reading.CpuPercent),
+            return new Row(TableLine(Columns[0], pin, name, Count(reading.Pid), Percent(reading.CpuPercent),
                 Bytes(reading.ResidentBytes), Percent(reading.GpuPercent), ByteRate(reading.IoBytesPerSecond),
-                Count(reading.ThreadCount), Count(process.HandleCount), name), details.ToArray(), process, identity);
+                Count(reading.ThreadCount), Count(process.HandleCount)), details.ToArray(), process, identity);
         }).ToArray();
     }
 
@@ -670,7 +720,7 @@ internal sealed class TerminalDashboard
             LinuxServiceStatus.Failed => "Failed",
             _ => "All states"
         };
-        lines.Add($"[S] {status} · [W] Workers {(_serviceWorkers ? "on" : "off")}");
+        lines.Add(StyleKeys($"|[S]| {status} · |[W]| Workers {(_serviceWorkers ? "on" : "off")}", 0, _terminal.Width - 1));
         lines.Add(_userServices ? "Current-user systemd manager" : "System systemd manager");
         var at = _selected is null ? DateTimeOffset.UtcNow : sample.Timestamp;
         var item = _serviceHistory.LastOrDefault(row => row.User == _userServices && row.At <= at);
@@ -725,8 +775,8 @@ internal sealed class TerminalDashboard
             details.Add($"CPU {Percent(row.Totals?.ObservedCpuPercent)} · Resident {Bytes(row.Totals?.WorkingSetBytes)} · " +
                 $"I/O {ByteRate(row.Totals?.IoBytesPerSecond)}");
             var name = workers.Length > 0 ? $"{row.Service.Unit} (+{workers.Length})" : row.Service.Unit;
-            return new Row(TableLine(Columns[1], row.Service.Active, Percent(row.Totals?.ObservedCpuPercent),
-                Bytes(row.Totals?.WorkingSetBytes), ByteRate(row.Totals?.IoBytesPerSecond), name),
+            return new Row(TableLine(Columns[1], name, row.Service.Active, Percent(row.Totals?.ObservedCpuPercent),
+                Bytes(row.Totals?.WorkingSetBytes), ByteRate(row.Totals?.IoBytesPerSecond)),
                 details.ToArray(), Identity: row.Service.Unit);
         }).ToArray();
     }
@@ -741,10 +791,10 @@ internal sealed class TerminalDashboard
         var liveTrafficOff = _selected is null && !_monitoring.ProcessTraffic;
         var period = _trafficSeconds > 0 && traffic is { Available: true } ? TrafficPeriod(frame, traffic) : null;
         var periodStatus = FormatTrafficPeriod(period);
-        lines.Add($"[R] {periodStatus}");
+        lines.Add(StyleKeys($"|[R]| {periodStatus}", 0, _terminal.Width - 1));
         if (network is null || (!network.Available && !network.PartiallyAvailable && traffic?.Available != true))
         {
-            if (liveTrafficOff) lines.Add("TCP traffic is off · B enables");
+            if (liveTrafficOff) lines.Add(StyleKeys("TCP traffic is off · |B| enables", 0, _terminal.Width - 1));
             return [TextRow("Socket observations unavailable")];
         }
 
@@ -752,7 +802,7 @@ internal sealed class TerminalDashboard
         var socketState = !socketsAvailable ? "endpoint coverage unavailable" :
             network.Incomplete || network.PartiallyAvailable ? "partial endpoint coverage" : "observed endpoints";
         lines.Add(socketsAvailable ? $"{network.Connections.Count} endpoints · {socketState}" : socketState);
-        lines.Add(liveTrafficOff ? "TCP traffic is off · B enables" : traffic?.Available != true ? "TCP traffic unavailable" :
+        lines.Add(liveTrafficOff ? StyleKeys("TCP traffic is off · |B| enables", 0, _terminal.Width - 1) : traffic?.Available != true ? "TCP traffic unavailable" :
             $"TCP traffic: {traffic.ObservedSockets} sockets · {traffic.UnattributedSockets} unattributed" +
             (traffic.ScanIncomplete ? " · partial coverage" : ""));
         if (traffic?.Available != true) traffic = null;
@@ -859,8 +909,8 @@ internal sealed class TerminalDashboard
             var addresses = _options.IncludeEndpoints ? $"  {endpoint.LocalEndpoint} → {endpoint.RemoteEndpoint?.ToString() ?? "—"}" : "";
             details.Add($"PID {endpoint.ProcessId}  {endpoint.Protocol}  {state}{addresses}");
         }
-        return new Row(TableLine(Columns[WatchOptions.ConnectionsTab], app.Owner.Name, count, receive, send,
-            tcp, udp, received, sent), details.ToArray(), Identity: app.Owner.Key);
+        return new Row(TableLine(Columns[WatchOptions.ConnectionsTab], app.Owner.Name, tcp, udp, receive, send,
+            received, sent, count), details.ToArray(), Identity: app.Owner.Key);
     }
 
     private Row[] UsageRows(MonitorSample sample, List<string> lines)
@@ -890,7 +940,7 @@ internal sealed class TerminalDashboard
                 _historicalUsage = cached;
             }
             usage = cached.Ledger;
-            lines.Add($"History · {cached.ObservedSeconds:F0}/{period}s observed · U changes period");
+            lines.Add(StyleKeys($"History · {cached.ObservedSeconds:F0}/{period}s observed · |U| changes period", 0, _terminal.Width - 1));
         }
         var apps = usage.Apps;
         var busyTicks = usage.MachineBusyTicks;
@@ -914,7 +964,7 @@ internal sealed class TerminalDashboard
             var gpuShare = Percent(observedGpuSeconds > 0 ? 100 * app.GpuSeconds / observedGpuSeconds : null);
             var lifetimes = _selected is null ? $"{app.Lifetimes} ({app.Running})" : Count(app.Lifetimes);
             var lastActive = app.LastActive?.Timestamp.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "—";
-            return new Row(TableLine(Columns[3], cpu, cpuShare, disk, gpu, gpuShare, lifetimes, lastActive, app.Name),
+            return new Row(TableLine(Columns[3], app.Name, cpu, cpuShare, disk, gpu, lifetimes, lastActive, gpuShare),
                 [app.Name, $"CPU time {cpu} · CPU share {cpuShare} · Disk I/O {disk}", $"GPU time {gpu} · GPU share {gpuShare}",
                     $"Process lifetimes {lifetimes} · Last active {lastActive}"], Identity: app.Key);
         }).ToArray();

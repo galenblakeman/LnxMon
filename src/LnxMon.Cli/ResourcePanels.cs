@@ -10,11 +10,14 @@ internal sealed class ResourcePanels(bool color, bool ascii)
 
     public readonly record struct TerminalColor(string Rgb, string Indexed);
 
+    internal static readonly TerminalColor Default = new("0", "0");
     internal static readonly TerminalColor Heading = new("1;38;2;135;149;165", "1;36");
     internal static readonly TerminalColor Key = new("38;2;0;216;219", "36");
     internal static readonly TerminalColor Live = new("38;2;63;185;80", "32");
     internal static readonly TerminalColor Held = new("38;2;210;153;34", "33");
     internal static readonly TerminalColor Selected = new("1;38;2;230;237;243;48;2;38;79;120", "1;44");
+
+    internal static readonly TerminalColor SelectedKey = new("1;38;2;0;216;219;48;2;38;79;120", "1;36;44");
 
     private static readonly TerminalColor Cpu = new("38;2;253;108;15", "38;5;208");
     private static readonly TerminalColor Memory = new("38;2;17;149;253", "38;5;33");
