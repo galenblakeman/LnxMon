@@ -85,7 +85,7 @@ In an interactive terminal, start on Connections with endpoint details enabled.
 lnxmon-cli watch --no-settings --tab connections --include-endpoints
 ```
 
-Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting, F6 to sort Connections by receive rate, and R to choose the period for byte totals. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
+Press `/`, enter `example-load`, and press Enter to filter for the optional loopback workload described below. Press Enter again on the selected app to see its TCP and UDP endpoints. Press B to enable TCP accounting and F6 to sort Connections by receive rate. Press R to select **1 min**. Compare **Received** and **Sent** with the period’s observed seconds while the workload runs. The rate columns still describe the displayed observation. Use Tab or F1–F5 to switch views, 1–6 to select a sort, and `[` or `]` to inspect retained observations. Space toggles between the held observation and the live view. [Terminal keyboard reference](../CLI.md#interactive-monitor)
 
 ## Record, inspect and export an incident
 
@@ -112,7 +112,7 @@ With MCP registered, ask your agent to call `diagnose_system` with `symptom: cra
 
 ## Regenerate the screenshots
 
-The gallery shows LnxMon 6.0.0 on Linux x64 in an isolated X11 display. The activity was sampled from a real test host with a short demonstration workload. Screenshot readings and background process names vary by host. The screenshots illustrate the interface and workflow. Use [native verification](../PARITY.md#native-verification) for hardware acceptance results.
+The gallery was captured on Linux x64 in an isolated X11 display. The activity was sampled from a real test host with a short demonstration workload. Screenshot readings and background process names vary by host. The screenshots illustrate the interface and workflow. Use [native verification](../PARITY.md#native-verification) for hardware acceptance results.
 
 1. Build or extract the desktop and CLI programs. Open the desktop in a test Linux graphical session. Set `XDG_STATE_HOME` to a fresh temporary directory for the app launch if you want an empty history and default preferences.
 2. From the repository root, start the example workload under a recognizable process name. The script runs for 150 seconds by default and sends only loopback TCP traffic.

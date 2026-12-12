@@ -16,6 +16,7 @@
 | Look back at a spike | [History and Trends](APP.md#inspect-history-and-trends) | [Query saved evidence](CLI.md#query-saved-evidence) | [Check recorder coverage and history](MCP.md#saved-evidence) |
 | Keep the next occurrence | [Automatic captures](APP.md#capture-and-export-evidence) | [Record or watch](CLI.md#record-and-watch) | [Record or watch](MCP.md#record-and-watch) |
 | Find who is sending data | [Enable per-app TCP accounting](APP.md#enable-per-app-tcp-accounting) | [Monitor connections and traffic](CLI.md#monitor-connections-and-tcp-traffic) | [Request TCP evidence](MCP.md#live-tools) |
+| Compare intermittent network lag | [Run an ICMP probe in Trends](APP.md#inspect-history-and-trends) | [Compare TCP traffic windows](CLI.md#monitor-connections-and-tcp-traffic) | [Check saved resource trends](MCP.md#saved-evidence) |
 | Investigate a crash or watchdog failure | — | — | [Investigate a journal event](MCP.md#investigate-a-journal-event) |
 | Investigate an existing incident | [Reopen or export](APP.md#capture-and-export-evidence) | [Inspect, compare or export](CLI.md#query-saved-evidence) | [Read or compare](MCP.md#saved-evidence) |
 

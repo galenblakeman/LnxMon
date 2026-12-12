@@ -33,7 +33,7 @@ Detailed history is bounded and defaults to ten minutes. When **Keep history acr
 
 ### Enable per-app TCP accounting
 
-In **File → Preferences → Process Traffic**, select **Observe per-app network traffic** and save. In **Connections**, use the observed send and receive rates and totals together with the coverage indicator. Accounting uses consecutive TCP socket observations with verified owners. Short-lived or unreadable sockets can be missed. UDP and QUIC traffic are outside byte accounting, though UDP endpoints can appear. Totals start fresh when you re-enable monitoring.
+In **File → Preferences → Process Traffic**, select **Observe per-app network traffic** and save. In **Connections**, use the observed send and receive rates and totals together with the coverage indicator. Accounting uses consecutive TCP socket observations with verified owners. Short-lived or unreadable sockets can be missed. UDP and QUIC traffic are outside byte accounting, though UDP endpoints can appear. Totals start fresh when you re-enable monitoring. To change the terminal dashboard’s TCP byte totals to a recent window, use the [CLI Connections view](CLI.md#monitor-connections-and-tcp-traffic).
 
 ## Capture and export evidence
 

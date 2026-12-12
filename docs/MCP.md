@@ -59,7 +59,7 @@ A client using the common `mcpServers` layout can configure:
 
 The `system` and `process` fields in each performance bucket still show its last observation. Use the bucket's `metrics` and the response's `summary` for statistics across observations. Coverage is a fraction from 0 to 1. Gaps and unavailable readings contribute no observed time. A metric whose device changes reports `targetsChanged` and a null average.
 
-Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-active`. Session scope reads completed live observations in the current MCP connection, without starting another sample. Its totals cover observed intervals and skip overlapping intervals from concurrent requests.
+Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-active`. Session scope reads completed live observations in the current MCP connection, without starting another sample. Its totals cover observed intervals and skip overlapping intervals from concurrent requests. To examine a short traffic burst, request `get_process_network_traffic` with `durationSeconds: 10` and `sort: received`, then compare attributed bytes alongside the reported coverage.
 
 ## Saved evidence
 

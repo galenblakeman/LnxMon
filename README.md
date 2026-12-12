@@ -6,11 +6,12 @@ Find out what is slowing down your Linux system. LnxMon puts CPU, memory, disk, 
 
 ![LnxMon dashboard showing resource gauges, recent activity and a ranked demonstration process](docs/example/dashboard.png)
 
-## What’s new in 6.0.0
+## What’s new in 6.1.0
 
-- The terminal dashboard brings process, systemd service, connection, usage, hardware and TCP traffic views into one interactive monitor.
-- The local MCP server gives coding agents access to live samples, saved incidents and journal-backed crash and watchdog investigations.
-- Desktop Usage can query selected dates, and saved incidents show process activity alongside the resource timeline.
+- The desktop adds Small multiples and Compact layouts, an optional ICMP probe in Trends, and automatic capture rules for applications and systemd services.
+- The terminal Connections view combines owned endpoints and TCP traffic. Press R to show observed byte totals for the accounting run or the last 1, 5 or 30 minutes.
+- The MCP server adds performance buckets with per-metric coverage, calendar usage queries, and centered paging around the selected moment of a saved incident.
+- Hardware monitoring adds fan channel selection and shows supported AMD CPU temperatures and GPU clocks.
 
 ## Other platforms
 
