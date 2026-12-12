@@ -65,16 +65,7 @@ internal sealed class StdioServer
         var parameters = Field(message, "params");
         if (id.ValueKind == JsonValueKind.Undefined)
         {
-            if (method.GetString() == "notifications/cancelled")
-            {
-                var requestId = Field(parameters, "requestId");
-                lock (_gate)
-                {
-                    if (requestId.ValueKind is JsonValueKind.String or JsonValueKind.Number &&
-                        _calls.TryGetValue(requestId.GetRawText(), out var call))
-                        call.Stop.Cancel();
-                }
-            }
+            if (method.GetString() == "notifications/cancelled") CancelRequest(parameters);
             return;
         }
 
@@ -87,19 +78,7 @@ internal sealed class StdioServer
         switch (method.GetString())
         {
             case "initialize" when !_initialized:
-                var requested = Field(parameters, "protocolVersion");
-                if (requested.ValueKind != JsonValueKind.String)
-                {
-                    Error(id, -32602, "protocolVersion is required.");
-                    return;
-                }
-                _initialized = true;
-                Result(id, new
-                {
-                    ProtocolVersion = Protocols.Contains(requested.GetString()) ? requested.GetString() : LatestProtocol,
-                    Capabilities = new { Tools = new { ListChanged = false } },
-                    ServerInfo = new { Name = "lnxmon", Version = _version }
-                });
+                Initialize(id, parameters);
                 break;
             case "ping":
                 Result(id, new { });
@@ -113,6 +92,36 @@ internal sealed class StdioServer
             default:
                 Error(id, -32601, "Method unavailable.");
                 break;
+        }
+    }
+
+    private void Initialize(JsonElement id, JsonElement parameters)
+    {
+        var requested = Field(parameters, "protocolVersion");
+        if (requested.ValueKind != JsonValueKind.String)
+        {
+            Error(id, -32602, "protocolVersion is required.");
+            return;
+        }
+
+        var version = requested.GetString();
+        _initialized = true;
+        Result(id, new
+        {
+            ProtocolVersion = Protocols.Contains(version) ? version : LatestProtocol,
+            Capabilities = new { Tools = new { ListChanged = false } },
+            ServerInfo = new { Name = "lnxmon", Version = _version }
+        });
+    }
+
+    private void CancelRequest(JsonElement parameters)
+    {
+        var requestId = Field(parameters, "requestId");
+        if (requestId.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return;
+
+        lock (_gate)
+        {
+            if (_calls.TryGetValue(requestId.GetRawText(), out var call)) call.Stop.Cancel();
         }
     }
 
@@ -182,10 +191,18 @@ internal sealed class StdioServer
     {
         if (error is not null)
         {
-            Result(id, new { Content = new[] { new { Type = "text", Text = error } }, IsError = true });
+            Result(id, ToolError(error));
             return;
         }
 
+        Console.WriteLine(FormatToolResult(id, report!, tool));
+    }
+
+    private static object ToolError(string message) =>
+        new { Content = new[] { new { Type = "text", Text = message } }, IsError = true };
+
+    internal static string FormatToolResult(JsonElement id, object report, string? tool)
+    {
         var data = JsonSerializer.SerializeToNode(report, Json)!.AsObject();
         data["schemaVersion"] = 1;
         if (!data.ContainsKey("status"))
@@ -201,32 +218,33 @@ internal sealed class StdioServer
                 Jsonrpc = "2.0", Id = id,
                 Result = new { Content = content, StructuredContent = data, IsError = false }
             }, Json);
-            if (Encoding.UTF8.GetByteCount(message) <= MaximumToolResponseBytes)
-            {
-                Console.WriteLine(message);
-                return;
-            }
+            if (Encoding.UTF8.GetByteCount(message) <= MaximumToolResponseBytes) return message;
 
             if (rows is null || rows.Count <= 1)
             {
-                ToolResult(id, null, "The tool result exceeds the response size limit. Request fewer rows.");
-                return;
+                var error = ToolError("The tool result exceeds the response size limit. Request fewer rows.");
+                return JsonSerializer.Serialize(new { Jsonrpc = "2.0", Id = id, Result = error }, Json);
             }
 
-            var remove = Math.Max(1, rows.Count / 4);
-            var keepNewest = tool is "get_performance_history" or "get_resource_trends";
-            for (var index = 0; index < remove; index++)
-                rows.RemoveAt(keepNewest ? 0 : rows.Count - 1);
-            data["truncated"] = true;
-            if (data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
-            if (tool == "get_resource_trends")
-                data["nextBeforeUtc"] = rows[0]!["minuteUtc"]!.DeepClone();
-            if (data["offset"] is JsonValue offset)
-            {
-                var next = offset.GetValue<int>() + rows.Count;
-                data["hasMore"] = true;
-                data[tool == "read_incident_bundle" ? "nextStartIndex" : "nextOffset"] = next;
-            }
+            TrimRows(data, rows, tool);
+        }
+    }
+
+    private static void TrimRows(JsonObject data, JsonArray rows, string? tool)
+    {
+        var remove = Math.Max(1, rows.Count / 4);
+        var keepNewest = tool is "get_performance_history" or "get_resource_trends";
+        for (var index = 0; index < remove; index++)
+            rows.RemoveAt(keepNewest ? 0 : rows.Count - 1);
+        data["truncated"] = true;
+        if (data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
+        if (tool == "get_resource_trends")
+            data["nextBeforeUtc"] = rows[0]!["minuteUtc"]!.DeepClone();
+        if (data["offset"] is JsonValue offset)
+        {
+            var next = offset.GetValue<int>() + rows.Count;
+            data["hasMore"] = true;
+            data[tool == "read_incident_bundle" ? "nextStartIndex" : "nextOffset"] = next;
         }
     }
 

@@ -115,16 +115,14 @@ internal static class SavedTools
             ReadOnly: false)
     ];
 
+    private static readonly Dictionary<string, CaptureMetric> ThermalHistoryMetrics =
+        Enum.GetValues<CaptureMetric>().Where(ThermalMetrics.IsThermal)
+            .ToDictionary(metric => metric.ToString(), StringComparer.OrdinalIgnoreCase);
+
     private static CaptureMetric? HistoryMetric(string? name)
     {
         if (name is null) return null;
-        if (Enum.GetNames<CaptureMetric>().Contains(name, StringComparer.OrdinalIgnoreCase) &&
-            Enum.Parse<CaptureMetric>(name, ignoreCase: true) is var metric &&
-            (metric is CaptureMetric.Cpu or CaptureMetric.Memory or CaptureMetric.PrimaryDisk or CaptureMetric.SecondaryDisk
-                or CaptureMetric.Network or CaptureMetric.Gpu or CaptureMetric.PrimaryDiskLatency or CaptureMetric.SecondaryDiskLatency
-                || ThermalMetrics.IsThermal(metric)))
-            return metric;
-        return LinuxWatchOptions.ParseMetric(name);
+        return ThermalHistoryMetrics.TryGetValue(name, out var metric) ? metric : LinuxWatchOptions.ParseMetric(name);
     }
 
     private static string HistorySort(CaptureMetric? metric) => metric switch

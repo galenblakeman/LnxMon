@@ -101,9 +101,139 @@ public sealed class McpTests
             [new("startToken", "integer", 1, long.MaxValue, Required: true, DecimalString: true)]));
     }
 
+    [Test]
+    public async Task StdioSamplesAndReportsHistoryAndSessionUsage()
+    {
+        await ExerciseServer(async send =>
+        {
+            await send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
+            var badIdentity = await send("""
+                {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_performance_history","arguments":{"pid":1,"expectedStartToken":2}}}
+                """);
+            Assert.That(badIdentity.GetProperty("result").GetProperty("isError").GetBoolean(), Is.True);
+            var missingToken = await send("""
+                {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_performance_history","arguments":{"pid":1}}}
+                """);
+            Assert.That(missingToken.GetProperty("result").GetProperty("isError").GetBoolean(), Is.True);
+            var before = await send("""
+                {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_performance_history"}}
+                """);
+            Assert.That(Structured(before).GetProperty("status").GetString(), Is.EqualTo("notObserved"));
+            var sampled = await send("""
+                {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sample_performance","arguments":{"durationSeconds":1}}}
+                """);
+            Assert.That(Structured(sampled).GetProperty("samples").GetArrayLength(), Is.EqualTo(1));
+            var retained = await send("""
+                {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_performance_history","arguments":{"top":1}}}
+                """);
+            Assert.That(Structured(retained).GetProperty("observations").GetInt32(), Is.GreaterThan(0));
+            var absent = await send("""
+                {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_performance_history","arguments":{"pid":2147483647,"expectedStartToken":"2","expectedDomain":"UnixMicroseconds","endUtc":"2099-01-01T00:00:00Z"}}}
+                """);
+            Assert.That(Structured(absent).GetProperty("status").GetString(), Is.EqualTo("notObserved"));
+            var usage = await send("""
+                {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_usage","arguments":{"scope":"session"}}}
+                """);
+            Assert.That(Structured(usage).GetProperty("source").GetString(), Is.EqualTo("mcpSession"));
+        });
+    }
+
+    [Test]
+    public async Task EntryPointHandlesVersionUsageAndStdioEndOfFile()
+    {
+        var original = (Console.In, Console.Out, Console.Error);
+        using var input = new StringReader("");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        try
+        {
+            Console.SetIn(input);
+            Console.SetOut(output);
+            Console.SetError(error);
+            Assert.That(await McpProgram.Main(["--version"]), Is.Zero);
+            Assert.That(output.ToString().Trim(), Is.Not.Empty);
+            Assert.That(await McpProgram.Main(["--invalid"]), Is.EqualTo(2));
+            Assert.That(error.ToString(), Does.Contain("Usage: lnxmon-mcp"));
+            Assert.That(await McpProgram.Main([]), Is.EqualTo(OperatingSystem.IsLinux() ? 0 : 1));
+        }
+        finally
+        {
+            Console.SetIn(original.In);
+            Console.SetOut(original.Out);
+            Console.SetError(original.Error);
+        }
+    }
+
+    [Test]
+    public async Task StdioIgnoresNotificationsAndKeepsServingAfterCancellation()
+    {
+        await ExerciseServer(async (send, write) =>
+        {
+            Assert.That(ErrorCode(await send("[]")), Is.EqualTo(-32600));
+            const string initialize = """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+                """;
+            await send(initialize);
+            Assert.That(ErrorCode(await send(initialize)), Is.EqualTo(-32601));
+            await write("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
+            await write("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":null}}""");
+            await write("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"missing"}}""");
+            await write("""
+                {"jsonrpc":"2.0","id":"sample","method":"tools/call","params":{"name":"sample_performance","arguments":{"durationSeconds":60}}}
+                """);
+            await write("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"sample"}}""");
+            var ping = await send("""{"jsonrpc":"2.0","id":2,"method":"ping"}""");
+            Assert.That(ping.GetProperty("id").GetInt32(), Is.EqualTo(2));
+            Assert.That(ping.GetProperty("result").EnumerateObject(), Is.Empty);
+        });
+    }
+
+    [Test]
+    [Platform(Include = "Linux")]
+    public async Task StdioStartsAndStopsAnIncidentWatch()
+    {
+        var folder = Directory.CreateTempSubdirectory("lnxmon-mcp-watch-");
+        try
+        {
+            await ExerciseServer(async send =>
+            {
+                await send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
+                string Start(int id) => JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0", id, method = "tools/call",
+                    @params = new
+                    {
+                        name = "start_incident_watch",
+                        arguments = new { folder = folder.FullName, metric = "cpu", threshold = 100, holdSeconds = 30 }
+                    }
+                });
+                Assert.That(Structured(await send(Start(2))).GetProperty("status").GetString(), Is.EqualTo("running"));
+                var duplicate = await send(Start(3));
+                Assert.That(duplicate.GetProperty("result").GetProperty("isError").GetBoolean(), Is.True);
+                Assert.That(duplicate.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString(),
+                    Does.Contain("already active"));
+
+                var stop = await send("""
+                    {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop_incident_watch"}}
+                    """);
+                Assert.That(Structured(stop).GetProperty("active").GetBoolean(), Is.False);
+                Assert.That(Structured(stop).GetProperty("status").GetString(), Is.EqualTo("stopped"));
+                Assert.That(Structured(stop).GetProperty("savedCount").GetInt32(), Is.Zero);
+            });
+            Assert.That(folder.EnumerateFileSystemInfos(), Is.Empty);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    private static JsonElement Structured(JsonElement response) =>
+        response.GetProperty("result").GetProperty("structuredContent");
+
     private static int ErrorCode(JsonElement response) => response.GetProperty("error").GetProperty("code").GetInt32();
 
-    private static async Task ExerciseServer(Func<Func<string, Task<JsonElement>>, Task> test)
+    private static Task ExerciseServer(Func<Func<string, Task<JsonElement>>, Task> test) =>
+        ExerciseServer((send, _) => test(send));
+
+    private static async Task ExerciseServer(Func<Func<string, Task<JsonElement>>, Func<string, ValueTask>, Task> test)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var requests = Channel.CreateUnbounded<string>();
@@ -120,7 +250,7 @@ public sealed class McpTests
                 await requests.Writer.WriteAsync(request, timeout.Token);
                 using var response = JsonDocument.Parse(await responses.Reader.ReadAsync(timeout.Token));
                 return response.RootElement.Clone();
-            });
+            }, request => requests.Writer.WriteAsync(request, timeout.Token));
         }
         finally
         {

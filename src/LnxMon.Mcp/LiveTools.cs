@@ -41,23 +41,7 @@ internal static class LiveTools
                     throw new ArgumentException("Select a disk ID returned by get_monitored_devices.");
                 var sample = (await LinuxLiveReports.SampleAsync(1, ct,
                     devices: new SamplingOptions(PrimaryDrive: disk))).Latest;
-                var resources = sample.Resources;
-                var gpu = sample.IsGap ? null : resources.GpuThermals.FirstOrDefault();
-                var latency = sample.IsGap ? null : resources.DiskResponseSeconds * 1000;
-                var diskTemperature = sample.IsGap ? null : resources.DiskTemperatureCelsius;
-                var cpuTemperature = sample.IsGap ? null : resources.CpuTemperature?.Celsius;
-                return new
-                {
-                    TimestampUtc = sample.Timestamp,
-                    Status = latency is null && diskTemperature is null && cpuTemperature is null &&
-                        gpu?.TemperatureCelsius is null ? "unavailable" : "ok",
-                    Disk = new { Id = disk ?? resources.DiskName, LatencyMilliseconds = latency,
-                        TemperatureCelsius = diskTemperature },
-                    Cpu = new { TemperatureCelsius = cpuTemperature, resources.CpuPerformanceLimitPercent },
-                    Gpu = gpu is null ? null : new { gpu.AdapterId, gpu.Name, gpu.TemperatureCelsius, gpu.WarningCelsius,
-                        WarningReached = gpu.TemperatureCelsius is { } temperature && gpu.WarningCelsius is { } warning
-                            ? temperature >= warning : (bool?)null }
-                };
+                return ResourceHealth(sample, disk);
             }),
         new("list_processes", "Rank observed Linux processes. CPU is percent of the whole machine.",
             [new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
@@ -113,68 +97,8 @@ internal static class LiveTools
         new("list_services", "List observed systemd services from the system or current-user manager.",
             [new("user", "boolean"), new("filter", "string", MaxLength: 256), Limit,
                 new("sort", "string", Choices: ["cpu", "memory", "io", "name"]), new("includeWorkers", "boolean")],
-            async (a, ct) =>
-            {
-                var user = a.Bool("user");
-                var result = await LinuxServiceInventory.ReadAsync(user, ct);
-                var filter = a.String("filter") ?? "";
-                var sort = a.String("sort");
-                var matches = result.Services.Where(service => service.Unit.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                    service.Description.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
-                var workers = a.OptionalBool("includeWorkers");
-                var sample = sort is "cpu" or "memory" or "io" || workers is not null;
-                var window = sample && matches.Any(service => service.MainProcess is not null)
-                    ? await recent.SampleAsync(sort is "cpu" or "io" ? 5 : 1, ct) : null;
-                var latest = window?.Latest.Processes.ToDictionary(process => process.Identity);
-                var groups = workers != false && latest is not null
-                    ? latest.Keys.Select(identity => (Identity: identity, Group: LinuxServiceInventory.ReadUnifiedProcessGroup(identity)))
-                        .Where(row => row.Group is not null).ToArray() : [];
-                var rows = matches.Select(service =>
-                {
-                    var main = service.MainProcess is { } identity ? latest?.GetValueOrDefault(identity) : null;
-                    var root = main is not null ? groups.FirstOrDefault(row => row.Identity == main.Identity).Group : null;
-                    // Match the manager's verified main-process cgroup and all descendants of this unit.
-                    var unitRoot = root is null ? null : ServiceGroupRoot(root, service.Unit);
-                    var members = unitRoot is not null ? groups.Where(row => row.Group == unitRoot ||
-                        row.Group!.StartsWith(unitRoot + "/", StringComparison.Ordinal)).Select(row => row.Identity).ToHashSet() :
-                        main is null ? [] : new HashSet<ProcessLifetimeIdentity> { main.Identity };
-                    var samples = window?.Samples.Skip(1).Where(reading => !reading.IsGap && reading.IntervalSeconds > 0);
-                    var observations = samples?.Select(reading => (reading.IntervalSeconds,
-                        Processes: reading.Processes.Where(process => members.Contains(process.Identity)).ToArray())).ToArray() ?? [];
-                    var current = latest?.Values.Where(process => members.Contains(process.Identity)).ToArray() ?? [];
-                    return new
-                    {
-                        service.Unit, service.Load, service.Active, service.Sub, service.Description,
-                        service.Enablement, service.MainProcess,
-                        MetricsScope = unitRoot is null ? "mainProcess" : "observedCgroupProcesses",
-                        WorkersAvailable = unitRoot is not null,
-                        MetadataTruncated = current.Length > 200,
-                        Workers = unitRoot is null ? null : current.Where(process => process.Identity != main!.Identity)
-                            .Take(200).Select(LinuxLiveReports.Process).ToArray(),
-                        Metrics = current.Length == 0 ? null : new
-                        {
-                            Cpu = ObservedAverage(observations, process => process.ObservedCpuPercent),
-                            ResidentBytes = current.All(process => process.WorkingSetBytes is not null)
-                                ? current.Sum(process => (double)process.WorkingSetBytes!.Value) : (double?)null,
-                            Io = ObservedAverage(observations, process => process.IoBytesPerSecond)
-                        }
-                    };
-                }).ToArray();
-                var ordered = sort switch
-                {
-                    "cpu" => rows.OrderByDescending(row => row.Metrics?.Cpu),
-                    "memory" => rows.OrderByDescending(row => row.Metrics?.ResidentBytes),
-                    "io" => rows.OrderByDescending(row => row.Metrics?.Io),
-                    "name" => rows.OrderBy(row => row.Unit, StringComparer.OrdinalIgnoreCase),
-                    _ => rows.AsEnumerable()
-                };
-                return new
-                {
-                    Scope = user ? "user" : "system", result.Available, result.Error, result.Warning,
-                    IncludeWorkers = workers ?? true, WorkersAvailable = rows.Any(row => row.WorkersAvailable),
-                    Matched = matches.Length, Services = ordered.Take(a.Int("limit") ?? 50).ToArray()
-                };
-            }),
+            (a, ct) => ListServices(a, ct, LinuxServiceInventory.ReadAsync,
+                (seconds, token) => recent.SampleAsync(seconds, token), LinuxServiceInventory.ReadUnifiedProcessGroup)),
         new("get_usage", "Collect app usage over a fresh 1–60 second window or read observed MCP session totals.",
             [Integer("durationSeconds", 1, 60), Limit, new("filter", "string", MaxLength: 256),
                 UsageSort, new("scope", "string", Choices: ["window", "session"])],
@@ -211,6 +135,93 @@ internal static class LiveTools
                     pid, token, domain);
             })
     ];
+
+    internal static object ResourceHealth(MonitorSample sample, string? disk)
+    {
+        var resources = sample.Resources;
+        var gpu = sample.IsGap ? null : resources.GpuThermals.FirstOrDefault();
+        var latency = sample.IsGap ? null : resources.DiskResponseSeconds * 1000;
+        var diskTemperature = sample.IsGap ? null : resources.DiskTemperatureCelsius;
+        var cpuTemperature = sample.IsGap ? null : resources.CpuTemperature?.Celsius;
+        return new
+        {
+            TimestampUtc = sample.Timestamp,
+            Status = latency is null && diskTemperature is null && cpuTemperature is null &&
+                gpu?.TemperatureCelsius is null ? "unavailable" : "ok",
+            Disk = new { Id = disk ?? resources.DiskName, LatencyMilliseconds = latency,
+                TemperatureCelsius = diskTemperature },
+            Cpu = new { TemperatureCelsius = cpuTemperature, resources.CpuPerformanceLimitPercent },
+            Gpu = gpu is null ? null : new { gpu.AdapterId, gpu.Name, gpu.TemperatureCelsius, gpu.WarningCelsius,
+                WarningReached = gpu.TemperatureCelsius is { } temperature && gpu.WarningCelsius is { } warning
+                    ? temperature >= warning : (bool?)null }
+        };
+    }
+
+    internal static async Task<object> ListServices(ToolArguments a, CancellationToken ct,
+        Func<bool, CancellationToken, Task<LinuxServiceInventoryResult>> readInventory,
+        Func<int, CancellationToken, Task<LinuxLiveWindow>> sampleResources,
+        Func<ProcessLifetimeIdentity, string?> readGroup)
+    {
+        var user = a.Bool("user");
+        var result = await readInventory(user, ct);
+        var filter = a.String("filter") ?? "";
+        var sort = a.String("sort");
+        var matches = result.Services.Where(service => service.Unit.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+            service.Description.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var workers = a.OptionalBool("includeWorkers");
+        var sample = sort is "cpu" or "memory" or "io" || workers is not null;
+        var window = sample && matches.Any(service => service.MainProcess is not null)
+            ? await sampleResources(sort is "cpu" or "io" ? 5 : 1, ct) : null;
+        var latest = window?.Latest.Processes.ToDictionary(process => process.Identity);
+        var groups = workers != false && latest is not null
+            ? latest.Keys.Select(identity => (Identity: identity, Group: readGroup(identity)))
+                .Where(row => row.Group is not null).ToArray() : [];
+        var rows = matches.Select(service =>
+        {
+            var main = service.MainProcess is { } identity ? latest?.GetValueOrDefault(identity) : null;
+            var root = main is not null ? groups.FirstOrDefault(row => row.Identity == main.Identity).Group : null;
+            // Match the manager's verified main-process cgroup and all descendants of this unit.
+            var unitRoot = root is null ? null : ServiceGroupRoot(root, service.Unit);
+            var members = unitRoot is not null ? groups.Where(row => row.Group == unitRoot ||
+                row.Group!.StartsWith(unitRoot + "/", StringComparison.Ordinal)).Select(row => row.Identity).ToHashSet() :
+                main is null ? [] : new HashSet<ProcessLifetimeIdentity> { main.Identity };
+            var samples = window?.Samples.Skip(1).Where(reading => !reading.IsGap && reading.IntervalSeconds > 0);
+            var observations = samples?.Select(reading => (reading.IntervalSeconds,
+                Processes: reading.Processes.Where(process => members.Contains(process.Identity)).ToArray())).ToArray() ?? [];
+            var current = latest?.Values.Where(process => members.Contains(process.Identity)).ToArray() ?? [];
+            return new
+            {
+                service.Unit, service.Load, service.Active, service.Sub, service.Description,
+                service.Enablement, service.MainProcess,
+                MetricsScope = unitRoot is null ? "mainProcess" : "observedCgroupProcesses",
+                WorkersAvailable = unitRoot is not null,
+                MetadataTruncated = current.Length > 200,
+                Workers = unitRoot is null ? null : current.Where(process => process.Identity != main!.Identity)
+                    .Take(200).Select(LinuxLiveReports.Process).ToArray(),
+                Metrics = current.Length == 0 ? null : new
+                {
+                    Cpu = ObservedAverage(observations, process => process.ObservedCpuPercent),
+                    ResidentBytes = current.All(process => process.WorkingSetBytes is not null)
+                        ? current.Sum(process => (double)process.WorkingSetBytes!.Value) : (double?)null,
+                    Io = ObservedAverage(observations, process => process.IoBytesPerSecond)
+                }
+            };
+        }).ToArray();
+        var ordered = sort switch
+        {
+            "cpu" => rows.OrderByDescending(row => row.Metrics?.Cpu),
+            "memory" => rows.OrderByDescending(row => row.Metrics?.ResidentBytes),
+            "io" => rows.OrderByDescending(row => row.Metrics?.Io),
+            "name" => rows.OrderBy(row => row.Unit, StringComparer.OrdinalIgnoreCase),
+            _ => rows.AsEnumerable()
+        };
+        return new
+        {
+            Scope = user ? "user" : "system", result.Available, result.Error, result.Warning,
+            IncludeWorkers = workers ?? true, WorkersAvailable = rows.Any(row => row.WorkersAvailable),
+            Matched = matches.Length, Services = ordered.Take(a.Int("limit") ?? 50).ToArray()
+        };
+    }
 
     private static string? ServiceGroupRoot(string path, string unit)
     {
