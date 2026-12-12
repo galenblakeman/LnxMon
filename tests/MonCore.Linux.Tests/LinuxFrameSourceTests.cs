@@ -10,6 +10,26 @@ namespace MonCore.Linux.Tests;
 [TestFixture]
 public sealed class LinuxFrameSourceTests
 {
+    [TestCase(1, TcpState.Established)]
+    [TestCase(2, TcpState.SynSent)]
+    [TestCase(3, TcpState.SynReceived)]
+    [TestCase(4, TcpState.FinWait1)]
+    [TestCase(5, TcpState.FinWait2)]
+    [TestCase(6, TcpState.TimeWait)]
+    [TestCase(7, TcpState.Closed)]
+    [TestCase(8, TcpState.CloseWait)]
+    [TestCase(9, TcpState.LastAck)]
+    [TestCase(10, TcpState.Listen)]
+    [TestCase(11, TcpState.Closing)]
+    [TestCase(255, null)]
+    public void ProcfsTcpStateCodesDecodeWithoutDroppingUnknownStates(int code, TcpState? expected)
+    {
+        var line = $"0: 0100007F:0050 00000000:0000 {code:X2} 0 0 0 0 0 123";
+        Assert.That(LinuxConnectionsReader.TryParse(line, TransportProtocol.Tcp, false, out var socket), Is.True);
+        Assert.That(socket, Is.Not.Null);
+        Assert.That(socket!.State, Is.EqualTo(expected));
+    }
+
     [Test]
     public void ProcfsSocketRowsDecodeBothAddressFamilies()
     {
@@ -128,6 +148,54 @@ public sealed class LinuxFrameSourceTests
     }
 
     [Test]
+    [Platform(Include = "Linux")]
+    public void ConnectionScanDeduplicatesDescriptorsAndRejectsChangedProcessIdentity()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        fixture.WriteSocketTables();
+        fixture.AddSocketDescriptors("/fixture/worker");
+        var process = new RawProcess(42, 1, "worker", 2_000_000, 50, 0, 1, 0, "/fixture/worker", null);
+
+        var owned = fixture.ReadConnections(process);
+        Assert.That(owned.Connections.Single().Identity?.StartToken, Is.EqualTo(process.StartMicroseconds));
+        Assert.That(owned.UnavailableSockets, Is.Zero);
+        Assert.That(owned.Incomplete, Is.False);
+
+        var changed = fixture.ReadConnections(process with { ExecutablePath = "/fixture/old-worker" });
+        Assert.That(changed.Connections, Is.Empty);
+        Assert.That(changed.UnavailableProcesses, Is.EqualTo(1));
+        Assert.That(changed.UnavailableSockets, Is.EqualTo(1));
+        Assert.That(changed.Incomplete, Is.True);
+    }
+
+    [Test]
+    [Platform(Include = "Linux")]
+    public void ProcessParsingDistinguishesMissingOptionalFilesFromMalformedStat()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        fixture.AddSocketDescriptors("/fixture/worker");
+        using var source = fixture.CreateSource(() => new LinuxMonitoringOptions { CollectFileDescriptorCounts = true });
+
+        var complete = source.Capture(new SamplingOptions()).Full.Processes.Single();
+        Assert.That(complete.HandleCount, Is.EqualTo(2));
+        Assert.That(complete.ImagePath, Is.EqualTo("/fixture/worker"));
+        Assert.That(complete.ThreadCount, Is.EqualTo(2));
+
+        fixture.RemoveProcessFile("io");
+        fixture.RemoveProcessDescriptors();
+        var partial = source.Capture(new SamplingOptions()).Full.Processes.Single();
+        Assert.That(partial.HandleCount, Is.Null);
+        Assert.That(partial.IoBytesPerSecond, Is.Null);
+
+        fixture.ReplaceProcessStat("42 (worker) S");
+        var malformed = source.Capture(new SamplingOptions()).Full;
+        Assert.That(malformed.Processes, Is.Empty);
+        Assert.That(malformed.UnavailableProcesses, Is.EqualTo(1));
+    }
+
+    [Test]
     public void NativeProcfsProducesACompleteInterval()
     {
         if (!OperatingSystem.IsLinux()) Assert.Ignore("Requires Linux procfs.");
@@ -159,6 +227,7 @@ public sealed class LinuxFrameSourceTests
             Assert.That(first.Processes.Single().ObservedCpuPercent, Is.Null);
             Assert.That(first.Resources.UsedMemoryBytes, Is.EqualTo(512UL * 1024));
             Assert.That(first.Resources.DiskReadBytesPerSecond, Is.Null);
+            Assert.That(first.Resources.DiskBytesPerSecond, Is.Null);
             Assert.That(first.Resources.DiskResponseSeconds, Is.Null);
             Assert.That(first.Resources.CpuKernelPercent, Is.Null);
             Assert.That(first.Resources.ReceivedBytesSinceStart, Is.Zero);
@@ -179,6 +248,8 @@ public sealed class LinuxFrameSourceTests
             Assert.That(process.Name, Is.EqualTo("worker) special"));
             Assert.That(process.WorkingSetBytes, Is.EqualTo((ulong)Environment.SystemPageSize * 3));
             Assert.That(second.Resources.DiskReadBytesPerSecond, Is.GreaterThan(0));
+            Assert.That(second.Resources.DiskBytesPerSecond,
+                Is.EqualTo(second.Resources.DiskReadBytesPerSecond + second.Resources.DiskWriteBytesPerSecond));
             Assert.That(second.Resources.DiskResponseSeconds, Is.EqualTo(0.003).Within(0.000001));
             Assert.That(second.Resources.DiskQueueLength, Is.GreaterThan(0));
             Assert.That(second.Resources.ReceiveBytesPerSecond, Is.GreaterThan(0));
@@ -207,10 +278,24 @@ public sealed class LinuxFrameSourceTests
             Assert.That(second.Processes.Single().IoBytesPerSecond, Is.Null);
             Assert.That(second.Resources.DiskReadBytesPerSecond, Is.Null);
             Assert.That(second.Resources.ReceiveBytesPerSecond, Is.Null);
+            Assert.That(second.Resources.ReceivedBytesSinceStart, Is.Zero);
         });
 
         source.Reset();
         Assert.That(source.Capture(new SamplingOptions()).Full.TotalCpuPercent, Is.Null);
+    }
+
+    [Test]
+    public void CompressedMemoryCombinesZswapAndValidZramAllocations()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        using var source = fixture.CreateSource();
+        Assert.That(source.Capture(new SamplingOptions()).Full.Resources.CompressionStoreBytes, Is.Null);
+        fixture.AddCompressedMemory(0, "0 0 invalid");
+        Assert.That(source.Capture(new SamplingOptions()).Full.Resources.CompressionStoreBytes, Is.Zero);
+        fixture.AddCompressedMemory(5, "24000 13000 4096", "1000 500 1024", "invalid");
+        Assert.That(source.Capture(new SamplingOptions()).Full.Resources.CompressionStoreBytes, Is.EqualTo(10240UL));
     }
 
     [Test]
@@ -315,6 +400,16 @@ public sealed class LinuxFrameSourceTests
         var day = DateOnly.FromDateTime(next.Timestamp.UtcDateTime);
         Assert.That(restored.Query(day, day).Period.Apps.Single().GpuSeconds, Is.EqualTo(0.04).Within(0.000001));
 
+        fixture.Write(112, 112, 16, 200, 100, 100);
+        fixture.WriteGpuClient(110_000_000);
+        Assert.That(source.Capture(options).Full.Processes.Single().GpuPercent, Is.Null);
+
+        fixture.Write(114, 114, 17, 200, 100, 100);
+        fixture.WriteGpuClient(125_000_000);
+        var resumed = source.Capture(options).Full;
+        Assert.That(resumed.Processes.Single().GpuPercent * resumed.IntervalSeconds / 100,
+            Is.EqualTo(0.01).Within(0.000001));
+
         fixture.Write(120, 120, 1, 201, 100, 100);
         fixture.WriteGpuClient(130_000_000);
         Assert.That(source.Capture(options).Full.Processes.Single().GpuPercent, Is.Null);
@@ -335,6 +430,9 @@ public sealed class LinuxFrameSourceTests
         Assert.That(source.MeterReadings!.NetworkSelection, Is.EqualTo("Default route"));
 
         fixture.WriteDefaultRoutes(("eth0", 5), ("wlan0", 10));
+        fixture.AppendIpv4Routes(
+            "wlan0 00000000 0100007F 0201 0 0 1 00000000", // Rejected even though it has a lower metric.
+            "wlan0 00000000 0100007F 0001 0 0 invalid 00000000");
         var switched = source.Capture(options).Full.Resources;
         Assert.That(switched.NetworkId, Is.EqualTo("eth0"));
         Assert.That(switched.ReceiveBytesPerSecond, Is.Null);
@@ -379,6 +477,16 @@ public sealed class LinuxFrameSourceTests
             File.WriteAllText(Path.Combine(network.FullName, "speed"), "1000\n");
         }
 
+        public void AddCompressedMemory(ulong zswapKiB, params string[] zramStats)
+        {
+            File.AppendAllText(Path.Combine(Proc, "meminfo"), $"Zswap: {zswapKiB} kB\n");
+            for (var index = 0; index < zramStats.Length; index++)
+            {
+                var disk = Directory.CreateDirectory(Path.Combine(Sys, "block", $"zram{index}"));
+                File.WriteAllText(Path.Combine(disk.FullName, "mm_stat"), zramStats[index]);
+            }
+        }
+
         public void AddNetworkCounter(string id, ulong received) =>
             File.AppendAllText(Path.Combine(Proc, "net", "dev"),
                 $"{id}: {received} 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0\n");
@@ -387,6 +495,9 @@ public sealed class LinuxFrameSourceTests
             File.WriteAllLines(Path.Combine(Proc, "net", "route"),
                 routes.Select(route => $"{route.Interface}\t00000000\t0100007F\t0003\t0\t0\t{route.Metric}\t00000000"));
 
+        public void AppendIpv4Routes(params string[] routes) =>
+            File.AppendAllLines(Path.Combine(Proc, "net", "route"), routes);
+
         public void WriteIpv6Default(string? id)
         {
             const string zero = "00000000000000000000000000000000";
@@ -394,7 +505,13 @@ public sealed class LinuxFrameSourceTests
                 $"{zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000000 00000000 00000003 {id}\n");
         }
 
-        public LinuxFrameSource CreateSource() => new(Proc, Sys, 100);
+        public LinuxFrameSource CreateSource(Func<LinuxMonitoringOptions>? monitoring = null) => new(Proc, Sys, 100, monitoring);
+
+        public void ReplaceProcessStat(string content) => File.WriteAllText(Path.Combine(Proc, "42", "stat"), content);
+
+        public void RemoveProcessFile(string name) => File.Delete(Path.Combine(Proc, "42", name));
+
+        public void RemoveProcessDescriptors() => Directory.Delete(Path.Combine(Proc, "42", "fd"), recursive: true);
 
         public string UsagePath => Path.Combine(_root, "usage.json");
 
@@ -415,6 +532,19 @@ public sealed class LinuxFrameSourceTests
             File.WriteAllText(Path.Combine(info, "4"), text);
         }
 
+
+        public void AddSocketDescriptors(string executable)
+        {
+            var process = Path.Combine(Proc, "42");
+            var descriptors = Directory.CreateDirectory(Path.Combine(process, "fd"));
+            File.CreateSymbolicLink(Path.Combine(process, "exe"), executable);
+            File.CreateSymbolicLink(Path.Combine(descriptors.FullName, "3"), "socket:[123]");
+            File.CreateSymbolicLink(Path.Combine(descriptors.FullName, "4"), "socket:[123]");
+        }
+
+        public NetworkConnectionsFrame ReadConnections(RawProcess process) =>
+            new LinuxConnectionsReader(Proc, 100).Read(
+                new Dictionary<int, RawProcess> { [process.Pid] = process }, 0, new LinuxMonitoringOptions());
 
         public void WriteSocketTables()
         {

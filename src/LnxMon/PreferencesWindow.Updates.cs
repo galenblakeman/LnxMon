@@ -8,13 +8,7 @@ public partial class PreferencesWindow
         Func<Task> check, Func<Uri?> release)
     {
         InstalledVersion.Text = version;
-        UpdateSource.Text = packageManager ?? (hasFeed ? "GitHub stable releases" : "Source build");
-        GitHubUpdateControls.IsVisible = packageManager is null && hasFeed;
-        ManagedUpdateStatus.IsVisible = !GitHubUpdateControls.IsVisible;
-        ManagedUpdateStatus.Text = packageManager is null
-            ? "This build has no public release feed. Rebuild from the latest source to update."
-            : $"Use {packageManager} to check for and install LnxMon updates.";
-        AutomaticUpdates.IsChecked = GitHubUpdateControls.IsVisible && automatic;
+        ApplyUpdateSource(packageManager, hasFeed, automatic);
         CheckUpdates.Click += async (_, _) => await check();
         ViewRelease.Click += async (_, _) =>
         {
@@ -22,6 +16,19 @@ public partial class PreferencesWindow
                 UpdateStatus.Text = "Could not open the release page in your browser.";
         };
     }
+
+    private void ApplyUpdateSource(string? packageManager, bool hasFeed, bool automatic)
+    {
+        UpdateSource.Text = packageManager ?? (hasFeed ? "GitHub stable releases" : "Source build");
+        GitHubUpdateControls.IsVisible = packageManager is null && hasFeed;
+        ManagedUpdateStatus.IsVisible = !GitHubUpdateControls.IsVisible;
+        ManagedUpdateStatus.Text = ManagedUpdateMessage(packageManager);
+        AutomaticUpdates.IsChecked = GitHubUpdateControls.IsVisible && automatic;
+    }
+
+    private static string ManagedUpdateMessage(string? packageManager) => packageManager is null
+        ? "This build has no public release feed. Rebuild from the latest source to update."
+        : $"Use {packageManager} to check for and install LnxMon updates.";
 
     internal void SetUpdateStatus(string status, bool checking, bool releaseAvailable)
     {

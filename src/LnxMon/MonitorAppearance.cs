@@ -43,32 +43,43 @@ internal sealed record MonitorAppearance(int Theme = 0, int Palette = 0,
     internal MonitorAppearance Normalize()
     {
         var library = NamedChartPalette.Normalize(Library);
-        var custom = Palette == CustomIndex && library.Any(palette => palette.Id == CustomId) ? CustomId : null;
-        var index = custom is not null ? CustomIndex :
-            Palette >= 0 && Palette < AppearanceCatalog.Presets.Length && AppearanceCatalog.Presets[Palette] is not null ? Palette : 0;
+        var custom = SelectedCustomPalette(library);
         return this with
         {
             Theme = Math.Clamp(Theme, 0, ThemeNames.Length - 1),
-            Palette = index,
+            Palette = NormalizedPalette(custom),
             Gauge = Enum.IsDefined(Gauge) ? Gauge : GaugePresentation.Bowl,
             Temperature = Enum.IsDefined(Temperature) ? Temperature : TemperatureUnit.Celsius,
-            Peak = Peak is 1 or 2 or 5 or 10 ? Peak : 2,
+            Peak = NormalizePeak(Peak),
             Library = library,
             CustomId = custom
         };
     }
 
+    private Guid? SelectedCustomPalette(NamedChartPalette[] library) =>
+        Palette == CustomIndex && library.Any(palette => palette.Id == CustomId) ? CustomId : null;
+
+    private int NormalizedPalette(Guid? custom)
+    {
+        if (custom is not null) return CustomIndex;
+        return AppearanceCatalog.Presets.ElementAtOrDefault(Palette) is not null ? Palette : AppearanceCatalog.ClassicPaletteIndex;
+    }
+
+    private static int NormalizePeak(int peak) => peak is 1 or 2 or 5 or 10 ? peak : 2;
+
     internal PaletteColors OriginalColors(bool dark)
     {
-        if (Palette == CustomIndex && Library?.FirstOrDefault(entry => entry.Id == CustomId) is { } custom)
-            return custom.Colors;
+        if (CustomPaletteColors() is { } custom) return custom;
         var preset = AppearanceCatalog.Presets[Palette] ?? AppearanceCatalog.Presets[0]!;
         return dark ? preset.Dark : preset.Light;
     }
 
+    private PaletteColors? CustomPaletteColors() =>
+        Palette == CustomIndex ? Library?.FirstOrDefault(entry => entry.Id == CustomId)?.Colors : null;
+
     internal void ApplySurfaces(IResourceDictionary resources, bool dark)
     {
-        var finish = Theme >= 3 ? AppearanceCatalog.Finishes[Theme - 3] : dark ? DefaultDark : DefaultLight;
+        var finish = SurfaceFinish(dark);
         string[] values =
         [
             finish.Panel, finish.Surface, finish.Chrome, finish.Header, finish.Plot, finish.Search,
@@ -77,19 +88,26 @@ internal sealed record MonitorAppearance(int Theme = 0, int Palette = 0,
         for (var index = 0; index < SurfaceKeys.Length; index++)
             resources[SurfaceKeys[index]] = new SolidColorBrush(Color.Parse(values[index]));
 
-        var accent = finish.UiAccent ?? (dark
-            ? (Palette == CustomIndex ? AppearanceCatalog.Presets[AppearanceCatalog.ClassicPaletteIndex]!.Dark : OriginalColors(true)).Cpu
-            : "#1469B5");
-        var accentColor = Color.Parse(accent);
+        var accentColor = Color.Parse(finish.UiAccent ?? DefaultTabAccent(dark));
         if (dark && finish.UiAccent is null)
             accentColor = FitContrast(accentColor, Color.Parse(finish.Panel), Color.Parse(finish.Plot), dark);
         resources["TabItemHeaderSelectedPipeFill"] = new SolidColorBrush(accentColor);
     }
 
+    private AppearanceCatalog.Finish SurfaceFinish(bool dark) =>
+        Theme >= 3 ? AppearanceCatalog.Finishes[Theme - 3] : dark ? DefaultDark : DefaultLight;
+
+    private string DefaultTabAccent(bool dark)
+    {
+        if (!dark) return "#1469B5";
+        return (Palette == CustomIndex ? AppearanceCatalog.Presets[AppearanceCatalog.ClassicPaletteIndex]!.Dark
+            : OriginalColors(true)).Cpu;
+    }
+
     internal void ApplyPalette(Control control)
     {
         var dark = control.ActualThemeVariant == ThemeVariant.Dark;
-        var finish = Theme >= 3 ? AppearanceCatalog.Finishes[Theme - 3] : dark ? DefaultDark : DefaultLight;
+        var finish = SurfaceFinish(dark);
         var colors = OriginalColors(dark).ToArray();
         control.Resources["MonitorSeriesPatterns"] = AppearanceCatalog.Presets[Palette]?.Name is
             "Colorblind" or "High-Contrast";

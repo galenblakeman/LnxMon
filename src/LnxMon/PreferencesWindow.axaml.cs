@@ -205,18 +205,21 @@ public partial class PreferencesWindow : Window
                 resource is IBrush brush)
                 gauge.Accent = brush;
             gauge.SetPresentation(appearance.Gauge, compact: false);
-            var peak = Math.Min(1, reading + (appearance.Peak switch
-            {
-                1 => 0.08,
-                2 => 0.12,
-                5 => 0.18,
-                _ => 0.22
-            }));
+            var peak = PreviewPeak(reading, appearance.Peak);
             gauge.Update(reading, peak, $"{reading * 100:F1}%", "", $"{peak * 100:F1}%", null);
         }
         PreviewChart.TemperatureUnit = appearance.Temperature;
         PreviewChart.InvalidateVisual();
     }
+
+    private static double PreviewPeak(double reading, int minutes) =>
+        Math.Min(1, reading + (minutes switch
+        {
+            1 => 0.08,
+            2 => 0.12,
+            5 => 0.18,
+            _ => 0.22
+        }));
 
     private (MeterGauge, double) PreviewGauge(string name, double reading)
     {
@@ -255,23 +258,25 @@ public partial class PreferencesWindow : Window
 
     internal void UpdateReadings(MonitorSample sample, LinuxMeterReadings? readings, TcpTrafficSnapshot? traffic)
     {
-        var resources = sample.Resources;
         UpdateMonitoringReadings(sample, readings, traffic);
-        UpdateDeviceReadings(resources, readings);
-        if (SensorsPage.IsVisible)
-        {
-            var unit = SelectedTemperatureUnit;
-            var cpu = TemperatureDisplay.Format(resources.CpuTemperature?.Celsius, unit);
-            var gpu = TemperatureDisplay.Format(resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius, unit);
-            var disk = TemperatureDisplay.Format(resources.DiskTemperatureCelsius, unit);
-            var second = TemperatureDisplay.Format(resources.SecondaryDiskTemperatureCelsius, unit);
-            HardwareReadings.Text = SensorsEnabled.IsChecked == true
-                ? $"CPU {cpu} · GPU {gpu} · Disk 1 {disk} · Disk 2 {second}"
-                : "Temperature and fan sampling disabled.";
-            ProcessorReadings.Text = sample.LogicalProcessorPercents is { Count: > 0 } processors
-                ? "Logical CPUs  " + string.Join("   ", processors.Select((percent, index) => $"{index + 1}: {Percent(percent)}"))
-                : "Logical CPU readings unavailable";
-        }
+        UpdateDeviceReadings(sample.Resources, readings);
+        if (SensorsPage.IsVisible) UpdateSensorReadings(sample);
+    }
+
+    private void UpdateSensorReadings(MonitorSample sample)
+    {
+        var resources = sample.Resources;
+        var unit = SelectedTemperatureUnit;
+        var cpu = TemperatureDisplay.Format(resources.CpuTemperature?.Celsius, unit);
+        var gpu = TemperatureDisplay.Format(resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius, unit);
+        var disk = TemperatureDisplay.Format(resources.DiskTemperatureCelsius, unit);
+        var second = TemperatureDisplay.Format(resources.SecondaryDiskTemperatureCelsius, unit);
+        HardwareReadings.Text = SensorsEnabled.IsChecked == true
+            ? $"CPU {cpu} · GPU {gpu} · Disk 1 {disk} · Disk 2 {second}"
+            : "Temperature and fan sampling disabled.";
+        ProcessorReadings.Text = sample.LogicalProcessorPercents is { Count: > 0 } processors
+            ? "Logical CPUs  " + string.Join("   ", processors.Select((percent, index) => $"{index + 1}: {Percent(percent)}"))
+            : "Logical CPU readings unavailable";
     }
 
     private void Commit()

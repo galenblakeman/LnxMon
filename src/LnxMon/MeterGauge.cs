@@ -88,28 +88,42 @@ public sealed class MeterGauge : Border
     internal void Update(double? fraction, double? peakFraction, string value, string detail, string? peakLabel, MeterPeak? peak, MonitorSample? sample = null)
     {
         _marks.SetValue(fraction, peakFraction);
-        if (_reading != value)
-        {
-            _reading = value;
-            var space = value.LastIndexOf(' ');
-            var separator = space >= 0 ? space : value.EndsWith('%') ? value.Length - 1 : -1;
-            _numberText = separator < 0 ? value : value[..separator];
-            _unitText = separator < 0 ? "" : " " + value[separator..].Trim();
-            FitReadout();
-        }
+        UpdateReading(value);
         _detail.Text = detail;
-        if (_peakLabel != peakLabel)
-        {
-            _peakLabel = peakLabel;
-            FitPeak();
-        }
+        UpdatePeakLabel(peakLabel);
         _lastPeak = peak;
         _lastSample = sample;
-        var description = $"{Title}: {value}" + (detail.Length == 0 ? "" : $" · {detail}") +
-            (peak is null ? "" : $" · Peak over {peak.Minutes} min: {peak.Reading}");
-        AutomationProperties.SetName(this, description);
+        AutomationProperties.SetName(this, ReadingDescription(value, detail, peak));
         if (_toolTip is not null && ToolTip.GetIsOpen(this)) RefreshDetails();
     }
+
+    private void UpdateReading(string value)
+    {
+        if (_reading == value) return;
+
+        _reading = value;
+        var separator = ReadoutSeparator(value);
+        _numberText = separator < 0 ? value : value[..separator];
+        _unitText = separator < 0 ? "" : " " + value[separator..].Trim();
+        FitReadout();
+    }
+
+    private static int ReadoutSeparator(string value)
+    {
+        var space = value.LastIndexOf(' ');
+        return space >= 0 ? space : value.EndsWith('%') ? value.Length - 1 : -1;
+    }
+
+    private void UpdatePeakLabel(string? peakLabel)
+    {
+        if (_peakLabel == peakLabel) return;
+        _peakLabel = peakLabel;
+        FitPeak();
+    }
+
+    private string ReadingDescription(string value, string detail, MeterPeak? peak) =>
+        $"{Title}: {value}" + (detail.Length == 0 ? "" : $" · {detail}") +
+        (peak is null ? "" : $" · Peak over {peak.Minutes} min: {peak.Reading}");
 
     internal void EnableDetails(string definition, Func<MonitorSample, MeterDetails> provider)
     {
@@ -142,30 +156,56 @@ public sealed class MeterGauge : Border
         _toolTip?.Show(Title, Accent, _reading, details, _lastPeak);
     }
 
+    private sealed record GaugeLayout(string Rows, int ValueRow, int? MarkRow, int TextColumn = 0, int MarkSpan = 1);
+
+    private static readonly GaugeLayout StandardLayout = new("20,*,23", 1, 1);
+    private static readonly GaugeLayout ArcLayout = new("20,*,17", 1, 1);
+    private static readonly GaugeLayout LowerBarLayout = new("20,*,19,8", 1, 3);
+    private static readonly Dictionary<GaugePresentation, GaugeLayout> Layouts = new()
+    {
+        [GaugePresentation.Bowl] = ArcLayout,
+        [GaugePresentation.SegmentedArc] = ArcLayout,
+        [GaugePresentation.Needle] = new("20,*,23,17", 2, 1),
+        [GaugePresentation.LeftBar] = new("20,*,23", 1, 0, TextColumn: 1, MarkSpan: 3),
+        [GaugePresentation.BottomBar] = LowerBarLayout,
+        [GaugePresentation.SegmentedBar] = LowerBarLayout,
+        [GaugePresentation.None] = new("20,*,23", 1, null)
+    };
+
     private void BuildLayout()
     {
         _layout.Children.Clear();
-        var arc = _style.IsArc();
-        var left = _style == GaugePresentation.LeftBar;
-        var lower = _style is GaugePresentation.BottomBar or GaugePresentation.SegmentedBar;
-        var needle = _style == GaugePresentation.Needle;
-        _layout.ColumnDefinitions = new ColumnDefinitions(left ? "18,*" : "*");
-        _layout.RowDefinitions = new RowDefinitions(needle ? "20,*,23,17" :
-            arc ? "20,*,17" : lower ? "20,*,19,8" : "20,*,23");
-        _value.HorizontalAlignment = arc ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        _value.VerticalAlignment = arc && !needle ? VerticalAlignment.Bottom : VerticalAlignment.Center;
-        _value.Margin = arc && !needle ? new Thickness(0, 0, 0, 4) : default;
-        _detail.TextAlignment = arc ? TextAlignment.Center : TextAlignment.Left;
-        _detail.FontSize = _compact ? 11 : arc ? 12 : 13;
-        Add(_heading, 0, left ? 1 : 0);
-        if (_style != GaugePresentation.None)
+        var layout = Layouts.GetValueOrDefault(_style, StandardLayout);
+        _layout.ColumnDefinitions = new ColumnDefinitions(layout.TextColumn == 0 ? "*" : "18,*");
+        _layout.RowDefinitions = new RowDefinitions(layout.Rows);
+        ApplyTextAlignment();
+        Add(_heading, 0, layout.TextColumn);
+        if (layout.MarkRow is { } markRow)
         {
-            Add(_marks, lower ? 3 : left ? 0 : 1, 0);
-            Grid.SetRowSpan(_marks, left ? 3 : 1);
+            Add(_marks, markRow, 0);
+            Grid.SetRowSpan(_marks, layout.MarkSpan);
         }
-        Add(_value, needle ? 2 : 1, left ? 1 : 0);
-        Add(_detail, needle ? 3 : 2, left ? 1 : 0);
+        Add(_value, layout.ValueRow, layout.TextColumn);
+        Add(_detail, layout.ValueRow + 1, layout.TextColumn);
     }
+
+    private void ApplyTextAlignment()
+    {
+        var arc = _style.IsArc();
+        var dropValue = arc && _style != GaugePresentation.Needle;
+        _value.HorizontalAlignment = arc ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        ApplyValueVerticalAlignment(dropValue);
+        _detail.TextAlignment = arc ? TextAlignment.Center : TextAlignment.Left;
+        _detail.FontSize = DetailFontSize(arc);
+    }
+
+    private void ApplyValueVerticalAlignment(bool dropValue)
+    {
+        _value.VerticalAlignment = dropValue ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        _value.Margin = dropValue ? new Thickness(0, 0, 0, 4) : default;
+    }
+
+    private int DetailFontSize(bool arc) => _compact ? 11 : arc ? 12 : 13;
 
     private void Add(Control control, int row, int column)
     {
@@ -178,22 +218,27 @@ public sealed class MeterGauge : Border
     {
         var width = Bounds.Width - Padding.Left - Padding.Right;
         var available = width - (_style == GaugePresentation.LeftBar ? 24 : 0);
-        var size = _compact ? 20 : _style.IsArc() || width < 145 ? 22 : 27;
+        var size = ReadoutFontSize(width);
         const double unitSize = 13;
-        var scale = 1d;
-        if (available > 0)
-        {
-            var face = new Typeface(_value.FontFamily, _value.FontStyle, _value.FontWeight);
-            double Width(string text, double fontSize) => new FormattedText(text, CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight, face, fontSize, Accent ?? Brushes.Gray).Width;
-            var desired = Width(_numberText, size) + Width(_unitText, unitSize);
-            if (desired > 0) scale = Math.Min(1, available / desired);
-        }
+        var scale = ReadoutScale(available, size, unitSize);
         _number.Text = _numberText;
         _number.FontSize = size * scale;
         _unit.Text = _unitText;
         _unit.FontSize = unitSize * scale;
         FitPeak();
+    }
+
+    private int ReadoutFontSize(double width) => _compact ? 20 : _style.IsArc() || width < 145 ? 22 : 27;
+
+    private double ReadoutScale(double available, double size, double unitSize)
+    {
+        if (!(available > 0)) return 1d;
+
+        var face = new Typeface(_value.FontFamily, _value.FontStyle, _value.FontWeight);
+        double Width(string text, double fontSize) => new FormattedText(text, CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight, face, fontSize, Accent ?? Brushes.Gray).Width;
+        var desired = Width(_numberText, size) + Width(_unitText, unitSize);
+        return desired > 0 ? Math.Min(1, available / desired) : 1d;
     }
 
     private void FitPeak()
@@ -207,13 +252,16 @@ public sealed class MeterGauge : Border
             new Typeface(_name.FontFamily), _name.FontSize, Accent ?? Brushes.Gray).Width;
         _peak.MaxWidth = Math.Max(8, Math.Min(width * 0.48, width - title - 17));
         _peak.FontSize = width < 114 ? 9 : 10;
-        var label = _peakLabel!.Replace(" ", "", StringComparison.Ordinal);
-        if (_peak.MaxWidth < 43)
-        {
-            label = label.Replace("KiB/s", "K", StringComparison.Ordinal)
-                .Replace("MiB/s", "M", StringComparison.Ordinal)
-                .Replace("GiB/s", "G", StringComparison.Ordinal);
-        }
-        _peak.Text = label;
+        _peak.Text = PeakText(_peakLabel!, _peak.MaxWidth);
+    }
+
+    private static string PeakText(string label, double width)
+    {
+        var text = label.Replace(" ", "", StringComparison.Ordinal);
+        if (!(width < 43)) return text;
+
+        return text.Replace("KiB/s", "K", StringComparison.Ordinal)
+            .Replace("MiB/s", "M", StringComparison.Ordinal)
+            .Replace("GiB/s", "G", StringComparison.Ordinal);
     }
 }

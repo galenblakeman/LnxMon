@@ -55,31 +55,37 @@ internal static class LinuxTcpDiagnostics
             if (Poll(ref poll, 1, Math.Max(1, (int)remaining.TotalMilliseconds)) <= 0) return false;
             var read = Receive(fd, buffer, (nuint)buffer.Length, 0x20); // MSG_TRUNC reports full datagram size
             if (read <= 0 || read > buffer.Length) return false;
-            var data = buffer.AsSpan(0, (int)read);
-            while (data.Length >= 16)
-            {
-                var length = BinaryPrimitives.ReadUInt32LittleEndian(data);
-                if (length < 16 || length > data.Length) return false;
-                var type = BinaryPrimitives.ReadUInt16LittleEndian(data[4..]);
-                var flags = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
-                var messageSequence = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
-                if (messageSequence == sequence)
-                {
-                    if ((flags & DumpInterrupted) != 0 || type == Error) return false;
-                    if (type == Done)
-                        return length == 16 || length >= 20 && BinaryPrimitives.ReadInt32LittleEndian(data[16..]) == 0;
-                    if (type == DiagByFamily && TryReadSocket(data[16..(int)length], family, out var socket))
-                    {
-                        if (sockets.Count >= MaximumSockets) return false;
-                        sockets[socket.Inode] = socket;
-                    }
-                }
-                var aligned = ((int)length + 3) & ~3;
-                if (aligned > data.Length) break;
-                data = data[aligned..];
-            }
+            if (ReadDatagram(buffer.AsSpan(0, (int)read), sequence, family, sockets) is { } complete)
+                return complete;
         }
         return false;
+    }
+
+    internal static bool? ReadDatagram(ReadOnlySpan<byte> data, uint sequence, byte family, Dictionary<ulong, TcpSocketCounters> sockets)
+    {
+        while (data.Length >= 16)
+        {
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(data);
+            if (length < 16 || length > data.Length) return false;
+            var type = BinaryPrimitives.ReadUInt16LittleEndian(data[4..]);
+            var flags = BinaryPrimitives.ReadUInt16LittleEndian(data[6..]);
+            var messageSequence = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
+            if (messageSequence == sequence)
+            {
+                if ((flags & DumpInterrupted) != 0 || type == Error) return false;
+                if (type == Done)
+                    return length == 16 || length >= 20 && BinaryPrimitives.ReadInt32LittleEndian(data[16..]) == 0;
+                if (type == DiagByFamily && TryReadSocket(data[16..(int)length], family, out var socket))
+                {
+                    if (sockets.Count >= MaximumSockets) return false;
+                    sockets[socket.Inode] = socket;
+                }
+            }
+            var aligned = ((int)length + 3) & ~3;
+            if (aligned > data.Length) break;
+            data = data[aligned..];
+        }
+        return null;
     }
 
     internal static bool TryReadSocket(ReadOnlySpan<byte> data, byte family, out TcpSocketCounters socket)

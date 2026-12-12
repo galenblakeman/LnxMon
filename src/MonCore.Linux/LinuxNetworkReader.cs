@@ -103,22 +103,27 @@ internal sealed class LinuxNetworkReader(string procRoot, string sysRoot)
         foreach (var line in ReadLines(file))
         {
             var fields = Fields(line);
-            var isDefault = ipv6
-                ? fields.Length >= 10 && fields[0] == "00000000000000000000000000000000" && fields[1] == "00" && fields[3] == "00"
-                : fields.Length >= 8 && fields[1] == "00000000" && fields[7] == "00000000";
-            if (!isDefault) continue;
+            if (!IsDefaultRoute(fields, ipv6)) continue;
             var id = fields[ipv6 ? 9 : 0];
-            if (candidates.ContainsKey(id)
-                && uint.TryParse(fields[ipv6 ? 8 : 3], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var flags)
-                && (flags & (RouteUp | RouteReject)) == RouteUp
-                && uint.TryParse(fields[ipv6 ? 5 : 6], ipv6 ? NumberStyles.HexNumber : NumberStyles.Integer,
-                    CultureInfo.InvariantCulture, out var metric))
+            if (candidates.ContainsKey(id) && RouteMetric(fields, ipv6) is { } metric)
                 routes.Add((id, metric));
         }
 
         if (routes.Count == 0) return [];
         var bestMetric = routes.Min(route => route.Metric);
         return routes.Where(route => route.Metric == bestMetric).Select(route => route.Id).ToArray();
+    }
+
+    private static bool IsDefaultRoute(string[] fields, bool ipv6) => ipv6
+        ? fields.Length >= 10 && fields[0] == "00000000000000000000000000000000" && fields[1] == "00" && fields[3] == "00"
+        : fields.Length >= 8 && fields[1] == "00000000" && fields[7] == "00000000";
+
+    private static uint? RouteMetric(string[] fields, bool ipv6)
+    {
+        if (!uint.TryParse(fields[ipv6 ? 8 : 3], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var flags) ||
+            (flags & (RouteUp | RouteReject)) != RouteUp) return null;
+        return uint.TryParse(fields[ipv6 ? 5 : 6], ipv6 ? NumberStyles.HexNumber : NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var metric) ? metric : null;
     }
 
     private bool IsUsable(string id)

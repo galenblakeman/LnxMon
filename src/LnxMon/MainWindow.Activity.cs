@@ -41,6 +41,8 @@ public partial class MainWindow
     private int _startupSource;
     private bool _switchingActivity;
     private readonly Dictionary<ComboBox, bool> _sortAscending = [];
+    private readonly Dictionary<string, ComboBox> _activitySortBoxes = new(StringComparer.Ordinal);
+    private readonly Dictionary<ActivityTab, (ListBox Rows, Action Refresh)> _activityViews = [];
     private bool _replacingActivityRows;
     private readonly Dictionary<ListBox, object> _activitySelections = [];
     private ProcessRow? _selectedProcessRow;
@@ -53,6 +55,17 @@ public partial class MainWindow
 
     private void InitializeActivity()
     {
+        _activityViews.Add(ActivityTab.Process, (ProcessList, ShowProcesses));
+        _activityViews.Add(ActivityTab.Jobs, (ServicesList, ShowServices));
+        _activityViews.Add(ActivityTab.Connections, (ConnectionSummaryList, ShowConnections));
+        _activityViews.Add(ActivityTab.Usage, (UsageList, ShowUsage));
+        _activityViews.Add(ActivityTab.Startup, (StartupList, ShowStartup));
+        _activitySortBoxes.Add("process", ProcessSortBox);
+        _activitySortBoxes.Add("jobs", JobSortBox);
+        _activitySortBoxes.Add("connections", ConnectionSortBox);
+        _activitySortBoxes.Add("endpoints", EndpointSortBox);
+        _activitySortBoxes.Add("usage", UsageSortBox);
+        _activitySortBoxes.Add("startup", StartupSortBox);
         ServiceActionStatus.PropertyChanged += (_, change) =>
         {
             if (change.Property == TextBlock.TextProperty)
@@ -98,7 +111,7 @@ public partial class MainWindow
                      ConnectionPeriodBox, ConnectionViewBox, ConnectionProtocolBox, EndpointSortBox, UsageSortBox, UsagePeriodBox,
                      StartupSourceBox, StartupStateBox, StartupSortBox })
             box.SelectedIndex = 0;
-        foreach (var sort in new[] { ProcessSortBox, JobSortBox, ConnectionSortBox, EndpointSortBox, UsageSortBox, StartupSortBox })
+        foreach (var sort in _activitySortBoxes.Values)
         {
             _sortAscending[sort] = IsTextSort(sort, sort.SelectedIndex);
             sort.SelectionChanged += (_, _) => OnActivitySortChanged(sort);
@@ -203,74 +216,106 @@ public partial class MainWindow
 
     private void RefreshActivityRows(ActivityTab tab)
     {
-        switch (tab)
-        {
-            case ActivityTab.Process: ShowProcesses(); break;
-            case ActivityTab.Jobs: ShowServices(); break;
-            case ActivityTab.Connections: ShowConnections(); break;
-            case ActivityTab.Usage: ShowUsage(); break;
-            case ActivityTab.Startup: ShowStartup(); break;
-        }
+        if (_activityViews.TryGetValue(tab, out var view)) view.Refresh();
     }
 
-    private ListBox ActiveActivityList => CurrentActivity switch
+    private ListBox ActiveActivityList
     {
-        ActivityTab.Process => ProcessList,
-        ActivityTab.Jobs => ServicesList,
-        ActivityTab.Connections => _connectionView == 2 ? ConnectionsList : ConnectionSummaryList,
-        ActivityTab.Usage => UsageList,
-        _ => StartupList
-    };
+        get
+        {
+            var tab = CurrentActivity;
+            if (tab == ActivityTab.Connections && _connectionView == 2) return ConnectionsList;
+            return _activityViews.TryGetValue(tab, out var view) ? view.Rows : StartupList;
+        }
+    }
 
     private sealed record RowAction(string Label, Action Invoke, bool Enabled = true, bool InMore = false);
 
     private void OnActivityContextRequested(object? sender, ContextRequestedEventArgs args)
     {
         if (sender is not ListBox list || list != ActiveActivityList) return;
+        if (SelectActivityContextRow(list, args) is not { } selected) return;
+
+        var placement = args.TryGetPosition(list, out _) ? PlacementMode.Pointer : PlacementMode.Bottom;
+        CreateActivityContextMenu(selected, placement).Open(list);
+        args.Handled = true;
+    }
+
+    private object? SelectActivityContextRow(ListBox list, ContextRequestedEventArgs args)
+    {
         var origin = args.Source as Visual;
-        var container = origin as ListBoxItem ?? origin?.FindAncestorOfType<ListBoxItem>();
-        if (container?.DataContext is { } row && list.Items.Contains(row))
+        var container = FindActivityRowContainer(origin);
+        if (ActivityRowInList(list, container) is { } row)
             list.SelectedItem = row;
         else if (args.TryGetPosition(list, out _))
-            return;
+            return null;
 
-        if ((list.SelectedItem ?? SelectedActivityRow) is not { } selected) return;
-        var actions = ActivityActions(selected);
-        var menu = new ContextMenu
-        {
-            Placement = args.TryGetPosition(list, out _) ? PlacementMode.Pointer : PlacementMode.Bottom,
-            ItemsSource = actions.Select(action =>
-            {
-                var item = new MenuItem { Header = action.Label, IsEnabled = action.Enabled };
-                item.Click += (_, _) => action.Invoke();
-                return item;
-            }).ToArray()
-        };
-        menu.Open(list);
-        args.Handled = true;
+        return list.SelectedItem ?? SelectedActivityRow;
+    }
+
+    private static object? ActivityRowInList(ListBox list, ListBoxItem? container) =>
+        container?.DataContext is { } row && list.Items.Contains(row) ? row : null;
+
+    private static ListBoxItem? FindActivityRowContainer(Visual? origin) =>
+        origin as ListBoxItem ?? origin?.FindAncestorOfType<ListBoxItem>();
+
+    private ContextMenu CreateActivityContextMenu(object selected, PlacementMode placement) => new()
+    {
+        Placement = placement,
+        ItemsSource = ActivityActions(selected).Select(CreateActivityMenuItem).ToArray()
+    };
+
+    private static MenuItem CreateActivityMenuItem(RowAction action)
+    {
+        var item = new MenuItem { Header = action.Label, IsEnabled = action.Enabled };
+        item.Click += (_, _) => action.Invoke();
+        return item;
     }
 
     private void RefreshActivityActions()
     {
         if (_replacingActivityRows || ActivitySelectionText is null) return;
         var row = SelectedActivityRow;
+        UpdateActivitySelection(row);
+        RebuildActivityActions(row is null ? [] : ActivityActions(row));
+    }
+
+    private void UpdateActivitySelection(object? row)
+    {
         var details = row is null ? [] : ActivityDetails(row).Split('\n', 3);
-        ActivitySelectionTitle.Text = row is null
-            ? $"Select a {CurrentActivity switch { ActivityTab.Process => "process", ActivityTab.Jobs => "job", ActivityTab.Connections => "connection", ActivityTab.Usage => "usage entry", _ => "startup entry" }}"
-            : details[0];
-        ActivitySelectionText.Text = row switch
-        {
-            ProcessRow process => process.Subtitle,
-            ServiceRow service => $"{service.State} · {service.Subtitle}",
-            ConnectionSummary connection => $"{connection.Subtitle} · {connection.Tcp} TCP · {connection.Udp} UDP",
-            _ => details.ElementAtOrDefault(1)
-        };
+        ActivitySelectionTitle.Text = row is null ? ActivitySelectionPrompt() : details[0];
+        ActivitySelectionText.Text = ActivitySelectionSubtitle(row, details);
         ActivitySelectionText.IsVisible = !string.IsNullOrEmpty(ActivitySelectionText.Text);
-        ActivitySelectionState.Text = row is ProcessRow processRow
-            ? processRow.State is { } state && state != PinnedProcessState.Present
-                ? state.ToString() : _selectedMoment is null ? "Live" : "Capture" : "";
+        ActivitySelectionState.Text = ActivityRowState(row);
         ActivitySelectionStateBadge.IsVisible = !_activityActionsCollapsed && row is ProcessRow;
-        var actions = row is null ? [] : ActivityActions(row);
+    }
+
+    private string ActivitySelectionPrompt() => CurrentActivity switch
+    {
+        ActivityTab.Process => "Select a process",
+        ActivityTab.Jobs => "Select a job",
+        ActivityTab.Connections => "Select a connection",
+        ActivityTab.Usage => "Select a usage entry",
+        _ => "Select a startup entry"
+    };
+
+    private static string? ActivitySelectionSubtitle(object? row, string[] details) => row switch
+    {
+        ProcessRow process => process.Subtitle,
+        ServiceRow service => $"{service.State} · {service.Subtitle}",
+        ConnectionSummary connection => $"{connection.Subtitle} · {connection.Tcp} TCP · {connection.Udp} UDP",
+        _ => details.ElementAtOrDefault(1)
+    };
+
+    private string ActivityRowState(object? row)
+    {
+        if (row is not ProcessRow process) return "";
+        if (process.State is { } state && state != PinnedProcessState.Present) return state.ToString();
+        return _selectedMoment is null ? "Live" : "Capture";
+    }
+
+    private void RebuildActivityActions(RowAction[] actions)
+    {
         var signature = actions.Select(action => (action.Label, action.Enabled, action.InMore)).ToArray();
         if (_displayedActions.SequenceEqual(signature)) return;
 
@@ -279,47 +324,55 @@ public partial class MainWindow
         var more = new MenuFlyout { Placement = PlacementMode.Top };
         for (var index = 0; index < actions.Length; index++)
         {
-            var actionIndex = index;
             var action = actions[index];
             if (action.InMore)
-            {
-                if (more.Items.Count == 0)
-                {
-                    var moreButton = MakeActivityButton("More ▾");
-                    moreButton.Flyout = more;
-                    ActivityActionButtons.Children.Add(moreButton);
-                }
-                var item = new MenuItem { Header = action.Label, IsEnabled = action.Enabled };
-                item.Click += (_, _) => InvokeDisplayedAction(actionIndex);
-                more.Items.Add(item);
-                continue;
-            }
-            if (action.Label == "End process…")
-                ActivityActionButtons.Children.Add(new Border { Classes = { "activityActionDivider" } });
-            var button = MakeActivityButton(action.Label);
-            button.IsEnabled = action.Enabled;
-            button.Click += (_, _) => InvokeDisplayedAction(actionIndex);
-            ActivityActionButtons.Children.Add(button);
+                AddOverflowActivityAction(more, action, index);
+            else
+                AddInlineActivityAction(action, index);
         }
         ArrangeActivityActions();
     }
 
+    private void AddOverflowActivityAction(MenuFlyout more, RowAction action, int index)
+    {
+        if (more.Items.Count == 0)
+        {
+            var moreButton = MakeActivityButton("More ▾");
+            moreButton.Flyout = more;
+            ActivityActionButtons.Children.Add(moreButton);
+        }
+        var item = new MenuItem { Header = action.Label, IsEnabled = action.Enabled };
+        item.Click += (_, _) => InvokeDisplayedAction(index);
+        more.Items.Add(item);
+    }
+
+    private void AddInlineActivityAction(RowAction action, int index)
+    {
+        if (action.Label == "End process…")
+            ActivityActionButtons.Children.Add(new Border { Classes = { "activityActionDivider" } });
+        var button = MakeActivityButton(action.Label);
+        button.IsEnabled = action.Enabled;
+        button.Click += (_, _) => InvokeDisplayedAction(index);
+        ActivityActionButtons.Children.Add(button);
+    }
+
+    private static readonly Dictionary<string, MonitorIcon> ActivityIcons = new(StringComparer.Ordinal)
+    {
+        ["Properties"] = MonitorIcon.Information,
+        ["Copy details"] = MonitorIcon.Copy,
+        ["More ▾"] = MonitorIcon.More,
+        ["End process…"] = MonitorIcon.Close,
+        ["Start"] = MonitorIcon.Play,
+        ["Stop"] = MonitorIcon.Stop,
+        ["Restart"] = MonitorIcon.Refresh,
+        ["Open file location"] = MonitorIcon.Open,
+        ["Endpoints"] = MonitorIcon.Network,
+        ["Show in Processes"] = MonitorIcon.Information,
+    };
+
     private static Button MakeActivityButton(string label)
     {
-        var icon = label switch
-        {
-            "Properties" => MonitorIcon.Information,
-            "Copy details" => MonitorIcon.Copy,
-            "More ▾" => MonitorIcon.More,
-            "End process…" => MonitorIcon.Close,
-            "Start" => MonitorIcon.Play,
-            "Stop" => MonitorIcon.Stop,
-            "Restart" => MonitorIcon.Refresh,
-            "Open file location" => MonitorIcon.Open,
-            "Endpoints" => MonitorIcon.Network,
-            "Show in Processes" => MonitorIcon.Information,
-            _ => MonitorIcon.None
-        };
+        var icon = ActivityIcons.GetValueOrDefault(label, MonitorIcon.None);
         var button = MonitorButton.Create(icon, label, danger: label == "End process…");
         button.Classes.Add("activityAction");
         return button;
@@ -332,21 +385,10 @@ public partial class MainWindow
         if (index < actions.Length && actions[index].Enabled) actions[index].Invoke();
     }
 
-    private ComboBox? SortBox(string key) => key switch
-    {
-        "process" => ProcessSortBox,
-        "jobs" => JobSortBox,
-        "connections" => ConnectionSortBox,
-        "endpoints" => EndpointSortBox,
-        "usage" => UsageSortBox,
-        "startup" => StartupSortBox,
-        _ => null
-    };
-
     private (ComboBox Box, int Index)? SortTarget(string? tag)
     {
         var parts = tag?.Split(':', 2);
-        return parts is { Length: 2 } && int.TryParse(parts[1], out var index) && SortBox(parts[0]) is { } box
+        return parts is { Length: 2 } && int.TryParse(parts[1], out var index) && _activitySortBoxes.TryGetValue(parts[0], out var box)
             ? (box, index) : null;
     }
 
@@ -402,23 +444,31 @@ public partial class MainWindow
         if (_animatingActivityActions) return;
         _animatingActivityActions = true;
         var collapsing = !_activityActionsCollapsed;
-        try
-        {
-            if (collapsing) await SlideActivityActionsAsync(0, ActivityActionsLayout.Bounds.Height, 140);
-            if (_stopping.IsCancellationRequested) return;
-            _activityActionsCollapsed = collapsing;
-            UpdateActivityActionLayout();
-            SavePreferences();
-            if (!collapsing && ToggleActivityActions.IsFocused)
-                ActivityActionButtons.Children.OfType<Button>().FirstOrDefault(button => button.IsEnabled)?.Focus();
-            await SlideActivityActionsAsync(collapsing ? 26 : 54, 0, collapsing ? 100 : 140);
-        }
+        try { await AnimateActivityActionsAsync(collapsing); }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
         finally
         {
             ActivityActionsLayout.RenderTransform = null;
             _animatingActivityActions = false;
         }
+    }
+
+    private async Task AnimateActivityActionsAsync(bool collapsing)
+    {
+        if (collapsing) await SlideActivityActionsAsync(0, ActivityActionsLayout.Bounds.Height, 140);
+        if (_stopping.IsCancellationRequested) return;
+
+        _activityActionsCollapsed = collapsing;
+        UpdateActivityActionLayout();
+        SavePreferences();
+        RestoreExpandedActionFocus(collapsing);
+        await SlideActivityActionsAsync(collapsing ? 26 : 54, 0, collapsing ? 100 : 140);
+    }
+
+    private void RestoreExpandedActionFocus(bool collapsing)
+    {
+        if (!collapsing && ToggleActivityActions.IsFocused)
+            ActivityActionButtons.Children.OfType<Button>().FirstOrDefault(button => button.IsEnabled)?.Focus();
     }
 
     private Task SlideActivityActionsAsync(double from, double to, int milliseconds)
@@ -468,64 +518,89 @@ public partial class MainWindow
     {
         var details = new RowAction("Properties", async () => await ShowActivityTextAsync("Row properties", ActivityDetails(row)));
         var copy = new RowAction("Copy details", async () => await CopyActivityDetailsAsync(row), Clipboard is not null);
-        return row switch
-        {
-            ProcessRow process =>
-            [
-                details, copy,
-                new(process.Pinned ? "Unpin" : "Pin", () => ToggleProcessPin(process), InMore: true),
-                new("Show in Connections", () => ShowActivityPath(ActivityTab.Connections, process.Usage.ImagePath),
-                    (_openedIncident is null || _openedConnections.Length > 0) && process.Usage.ImagePath.Length > 0, InMore: true),
-                new("Show in Usage", () => ShowActivityPath(ActivityTab.Usage, process.Usage.ImagePath),
-                    process.Usage.ImagePath.Length > 0, InMore: true),
-                RevealAction(process.Usage.ImagePath, inMore: true),
-                new("End process…", async () => await EndProcessAsync(process), CanEndProcess(process))
-            ],
-            ConnectionSummary summary =>
-            [
-                details, copy,
-                new("Show in Processes", () => ShowActivityProcess(summary.Owner), summary.Owner is not null),
-                new("Endpoints", () => OpenConnectionEndpoints(summary)),
-                new(summary.Pinned ? "Unpin" : "Pin", () => ToggleConnectionPin(summary), summary.CanPin, InMore: true)
-            ],
-            ConnectionRow endpoint =>
-            [
-                details, copy,
-                new("Show in Processes", () => ShowActivityProcess(endpoint.Owner), endpoint.Owner is not null)
-            ],
-            ServiceRow { Worker: not null } worker =>
-            [
-                details, copy,
-                new("Show in Processes", () => ShowActivityProcess(worker.Worker))
-            ],
-            ServiceRow service when service.Service is not null =>
-            [
-                details, copy,
-                new("Start", async () => await RunServiceActionAsync(LinuxServiceAction.Start, service), CanControlService(service)),
-                new("Stop", async () => await RunServiceActionAsync(LinuxServiceAction.Stop, service), CanControlService(service)),
-                new("Restart", async () => await RunServiceActionAsync(LinuxServiceAction.Restart, service), CanControlService(service)),
-                new(service.Pinned ? "Unpin" : "Pin", () => ToggleServicePin(service), InMore: true),
-                new(service.Expanded ? "Collapse workers" : "Expand workers", () => ToggleServiceWorkers(service), service.HasWorkers, InMore: true),
-                new("Show in Processes", () => ShowActivityProcess(service.Process), service.Process is not null, InMore: true)
-            ],
-            UsageRow usage =>
-            [
-                details, copy, RevealAction(usage.Path, inMore: false),
-                new("Show in Processes", () => ShowActivityPath(ActivityTab.Process, usage.Path), usage.Path.Length > 0, InMore: true)
-            ],
-            StartupRow startup =>
-            [
-                details, copy, RevealAction(startup.Path, inMore: false),
-                new("Copy command", async () => await CopyActivityTextAsync(startup.Command), Clipboard is not null && startup.Command.Length > 0, InMore: true)
-            ],
-            _ => [details, copy]
-        };
+        return [details, copy, .. RowSpecificActions(row)];
     }
 
+    private RowAction[] RowSpecificActions(object row)
+    {
+        if (row is ProcessRow process) return ProcessActions(process);
+        if (row is ServiceRow service) return ServiceActions(service);
+        if (row is ConnectionSummary summary) return ConnectionSummaryActions(summary);
+        return OtherRowActions(row);
+    }
+
+    private RowAction[] OtherRowActions(object row) => row switch
+    {
+        ConnectionRow endpoint => [ShowProcessAction(endpoint.Owner)],
+        UsageRow usage =>
+        [
+            RevealAction(usage.Path, inMore: false),
+            new("Show in Processes", () => ShowActivityPath(ActivityTab.Process, usage.Path), usage.Path.Length > 0, InMore: true)
+        ],
+        StartupRow startup =>
+        [
+            RevealAction(startup.Path, inMore: false),
+            new("Copy command", async () => await CopyActivityTextAsync(startup.Command), Clipboard is not null && startup.Command.Length > 0, InMore: true)
+        ],
+        _ => []
+    };
+
+    private RowAction[] ProcessActions(ProcessRow process)
+    {
+        var path = process.Usage.ImagePath;
+        return
+        [
+            new(PinActionLabel(process.Pinned), () => ToggleProcessPin(process), InMore: true),
+            new("Show in Connections", () => ShowActivityPath(ActivityTab.Connections, path), CanShowProcessConnections(path), InMore: true),
+            new("Show in Usage", () => ShowActivityPath(ActivityTab.Usage, path), path.Length > 0, InMore: true),
+            RevealAction(path, inMore: true),
+            new("End process…", async () => await EndProcessAsync(process), CanEndProcess(process))
+        ];
+    }
+
+    private bool CanShowProcessConnections(string path) =>
+        (_openedIncident is null || _openedConnections.Length > 0) && path.Length > 0;
+
+    private RowAction[] ConnectionSummaryActions(ConnectionSummary summary) =>
+    [
+        ShowProcessAction(summary.Owner),
+        new("Endpoints", () => OpenConnectionEndpoints(summary)),
+        new(PinActionLabel(summary.Pinned), () => ToggleConnectionPin(summary), summary.CanPin, InMore: true)
+    ];
+
+    private RowAction[] ServiceActions(ServiceRow service)
+    {
+        if (service.Worker is { } worker) return [ShowProcessAction(worker)];
+        if (service.Service is null) return [];
+
+        return
+        [
+            SystemdAction("Start", LinuxServiceAction.Start, service),
+            SystemdAction("Stop", LinuxServiceAction.Stop, service),
+            SystemdAction("Restart", LinuxServiceAction.Restart, service),
+            new(PinActionLabel(service.Pinned), () => ToggleServicePin(service), InMore: true),
+            new(service.Expanded ? "Collapse workers" : "Expand workers", () => ToggleServiceWorkers(service), service.HasWorkers, InMore: true),
+            ShowProcessAction(service.Process, inMore: true)
+        ];
+    }
+
+    private RowAction ShowProcessAction(ProcessUsage? process, bool inMore = false) =>
+        new("Show in Processes", () => ShowActivityProcess(process), process is not null, InMore: inMore);
+
+    private RowAction SystemdAction(string label, LinuxServiceAction action, ServiceRow service) =>
+        new(label, async () => await RunServiceActionAsync(action, service), CanControlService(service));
+
+    private static string PinActionLabel(bool pinned) => pinned ? "Unpin" : "Pin";
+
     private bool CanEndProcess(ProcessRow row) =>
-        OperatingSystem.IsLinux() && _selectedMoment is null && _openedIncident is null &&
-        GroupProcessesBox.IsChecked != true && row.Usage.ProcessId > 1 &&
-        row.Usage.ProcessId != Environment.ProcessId && row.State is null or PinnedProcessState.Present;
+        OperatingSystem.IsLinux() && IsLiveIndividualProcessView() && CanEndProcessRow(row);
+
+    private bool IsLiveIndividualProcessView() =>
+        _selectedMoment is null && _openedIncident is null && GroupProcessesBox.IsChecked != true;
+
+    private static bool CanEndProcessRow(ProcessRow row) =>
+        row.Usage.ProcessId > 1 && row.Usage.ProcessId != Environment.ProcessId &&
+        row.State is null or PinnedProcessState.Present;
 
     private async Task EndProcessAsync(ProcessRow row)
     {
@@ -567,19 +642,27 @@ public partial class MainWindow
     }
 
     private RowAction RevealAction(string path, bool inMore) =>
-        new("Open file location", async () =>
+        new("Open file location", async () => await RevealFolderAsync(path), Path.IsPathFullyQualified(path), inMore);
+
+    private async Task RevealFolderAsync(string path)
+    {
+        try
         {
-            try
-            {
-                if (Path.GetDirectoryName(path) is { } parent && Directory.Exists(parent) &&
-                    await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(parent))) return;
-                await ShowActivityTextAsync("Open file location", "The containing folder is unavailable.");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                await ShowActivityTextAsync("Open file location", ex.Message);
-            }
-        }, Path.IsPathFullyQualified(path), inMore);
+            if (await TryOpenContainingFolderAsync(path)) return;
+            await ShowActivityTextAsync("Open file location", "The containing folder is unavailable.");
+        }
+        catch (Exception ex) when (IsRevealFolderError(ex))
+        {
+            await ShowActivityTextAsync("Open file location", ex.Message);
+        }
+    }
+
+    private async Task<bool> TryOpenContainingFolderAsync(string path) =>
+        Path.GetDirectoryName(path) is { } parent && Directory.Exists(parent) &&
+        await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(parent));
+
+    private static bool IsRevealFolderError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or InvalidOperationException;
 
     private void ShowActivityPath(ActivityTab tab, string path)
     {
@@ -618,12 +701,22 @@ public partial class MainWindow
     private static string ActivityDetails(object row) => row switch
     {
         ProcessRow p => $"{p.Usage.Name}\n{p.Subtitle} · CPU {p.Cpu} · GPU {p.Gpu} · Memory {p.Memory} · I/O {p.Io} · Threads {p.Threads}\n{p.Usage.ImagePath}",
-        ServiceRow { Worker: { } worker } j => $"{j.Name}\n{j.Subtitle}\n{j.Unit}\nCPU {j.Cpu} · Memory {j.Memory} · I/O {j.Io}\n{worker.ImagePath}",
-        ServiceRow j => $"{j.Unit}\n{j.State} · {j.Kind}\n{j.Subtitle}\n{j.Description}\nCPU {j.Cpu} · Memory {j.Memory} · I/O {j.Io}",
-        ConnectionRow c => $"{c.Process} · PID {c.Pid}\n{c.Protocol} · {c.Local} → {c.Remote} · {c.State}",
-        ConnectionSummary c => $"{c.Name}\n{c.Subtitle}\n{c.Tcp} TCP · {c.Udp} UDP observed endpoints · Last seen {c.LastSeen}\nTCP sent {c.SentRate} · {c.SentTotal} observed\nTCP received {c.ReceivedRate} · {c.ReceivedTotal} observed",
+        ServiceRow job => ServiceDetails(job),
         UsageRow u => $"{u.Name}\n{u.Path}\nCPU time {u.Cpu} · Share {u.Share} · GPU engine time {u.GpuTime} · GPU share {u.GpuShare} · I/O {u.Io}\nProcesses {u.Processes} · Last active {u.LastActive}",
         StartupRow s => $"{s.Name}\n{s.State} · {s.Scope}\n{s.Details}\n{s.Command}\n{s.Path}",
+        _ => ConnectionDetails(row)
+    };
+
+    private static string ServiceDetails(ServiceRow row) => row switch
+    {
+        ServiceRow { Worker: { } worker } j => $"{j.Name}\n{j.Subtitle}\n{j.Unit}\nCPU {j.Cpu} · Memory {j.Memory} · I/O {j.Io}\n{worker.ImagePath}",
+        var j => $"{j.Unit}\n{j.State} · {j.Kind}\n{j.Subtitle}\n{j.Description}\nCPU {j.Cpu} · Memory {j.Memory} · I/O {j.Io}",
+    };
+
+    private static string ConnectionDetails(object row) => row switch
+    {
+        ConnectionRow c => $"{c.Process} · PID {c.Pid}\n{c.Protocol} · {c.Local} → {c.Remote} · {c.State}",
+        ConnectionSummary c => $"{c.Name}\n{c.Subtitle}\n{c.Tcp} TCP · {c.Udp} UDP observed endpoints · Last seen {c.LastSeen}\nTCP sent {c.SentRate} · {c.SentTotal} observed\nTCP received {c.ReceivedRate} · {c.ReceivedTotal} observed",
         _ => ""
     };
 
@@ -658,24 +751,22 @@ public partial class MainWindow
     private async Task CopyUsageAsync()
     {
         if (Clipboard is not { } clipboard) return;
-        var headings = new List<string>();
-        if (_usagePeriod != 0 && UsageDatePicker.SelectedDate is { } end)
-        {
-            var start = end.AddDays(_usagePeriod == 2 ? -6 : 0);
-            headings.Add($"Usage · {start:d} – {end:d} · {UsageStatusText.Text}");
-        }
-        headings.Add("App\tCPU time\tShare\tI/O\tProcesses\tLast active\tGPU engine time\tGPU share\tPath");
-        var rows = UsageList.Items.OfType<UsageRow>().Select(row =>
-            string.Join('	', row.Name, row.Cpu, row.Share, row.Io, row.Processes, row.LastActive, row.GpuTime, row.GpuShare, row.Path));
         try
         {
-            await clipboard.SetTextAsync(string.Join(Environment.NewLine,
-                new[] { "App	CPU time	Share	I/O	Processes	Last active	GPU engine time	GPU share	Path" }.Concat(rows)));
+            await clipboard.SetTextAsync(UsageClipboardText());
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        catch (Exception ex) when (IsClipboardError(ex))
         {
             UsageStatusText.Text = $"Could not copy usage: {ex.Message}";
         }
+    }
+
+    private string UsageClipboardText()
+    {
+        const string header = "App\tCPU time\tShare\tI/O\tProcesses\tLast active\tGPU engine time\tGPU share\tPath";
+        var rows = UsageList.Items.OfType<UsageRow>().Select(row =>
+            string.Join('\t', row.Name, row.Cpu, row.Share, row.Io, row.Processes, row.LastActive, row.GpuTime, row.GpuShare, row.Path));
+        return string.Join(Environment.NewLine, rows.Prepend(header));
     }
 
     private Task CopyActivityDetailsAsync(object row) => CopyActivityTextAsync(ActivityDetails(row));
@@ -686,11 +777,14 @@ public partial class MainWindow
         {
             if (Clipboard is { } clipboard) await clipboard.SetTextAsync(text);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        catch (Exception ex) when (IsClipboardError(ex))
         {
             StatusText.Text = $"Could not copy row details: {ex.Message}";
         }
     }
+
+    private static bool IsClipboardError(Exception error) =>
+        error is IOException or InvalidOperationException or TimeoutException;
 
     private async Task ShowActivityTextAsync(string title, string text)
     {

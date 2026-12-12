@@ -47,70 +47,104 @@ internal sealed class LinuxTcpTraffic
         var elapsed = (timestamp - previousTimestamp) / (double)Stopwatch.Frequency;
         var continuous = previousTimestamp != 0 && elapsed is > 0 and <= 5;
         _lastTimestamp = timestamp;
-        var observed = new Dictionary<ulong, Observed>();
-        var processRates = new Dictionary<Owner, TcpTrafficBytes>();
-        var appRates = new Dictionary<string, TcpTrafficBytes>(StringComparer.Ordinal);
-        var missing = 0;
-        var limited = false;
-        var discontinuity = false;
+        var interval = new TrafficInterval(continuous);
         foreach (var socket in sockets)
         {
             if (socket.Protocol != TransportProtocol.Tcp || socket.Remote is null) continue;
-            if (!owners.TryGetValue(socket.Inode, out var opening) || opening.Count != 1 ||
-                !dump.Sockets.TryGetValue(socket.Inode, out var counters) ||
-                !counters.Local.Equals(socket.Local) || !counters.Remote.Equals(socket.Remote))
+            if (MatchSocket(socket, dump, owners) is not { } match)
             {
-                missing++;
+                interval.Missing++;
                 continue;
             }
-
-            var owner = Owner.From(opening[0]);
-            if ((!_processTotals.ContainsKey(owner) && _processTotals.Count >= MaximumTrackedOwners) ||
-                (!_appTotals.ContainsKey(owner.Path) && _appTotals.Count >= MaximumTrackedOwners))
-            {
-                limited = true;
-                missing++;
-                continue;
-            }
-
-            _processTotals.TryAdd(owner, default);
-            _appTotals.TryAdd(owner.Path, default);
-            var bytes = new TcpTrafficBytes(counters.Sent, counters.Received);
-            if (!observed.TryAdd(counters.Cookie, new Observed(owner, socket.Inode, bytes))) continue;
-            if (!continuous || !_previous.TryGetValue(counters.Cookie, out var old) || old.Owner != owner ||
-                old.Inode != socket.Inode || bytes.Sent < old.Bytes.Sent || bytes.Received < old.Bytes.Received)
-            {
-                discontinuity = true;
-                continue;
-            }
-            var delta = new TcpTrafficBytes(bytes.Sent - old.Bytes.Sent, bytes.Received - old.Bytes.Received);
-            _processTotals[owner] += delta;
-            _appTotals[owner.Path] += delta;
-            processRates[owner] = processRates.GetValueOrDefault(owner) + delta;
-            appRates[owner.Path] = appRates.GetValueOrDefault(owner.Path) + delta;
+            TrackSocket(socket.Inode, match.Owner, match.Counters, interval);
         }
 
-        var disappeared = _previous.Keys.Any(cookie => !observed.ContainsKey(cookie));
-        _previous = observed;
+        var disappeared = _previous.Keys.Any(cookie => !interval.Observed.ContainsKey(cookie));
+        _previous = interval.Observed;
+        var (byProcess, byApp) = ProjectReadings(owners, interval, elapsed);
+        var available = dump.Ipv4Complete || dump.Ipv6Complete || dump.Sockets.Count != 0;
+        return new TcpTrafficSnapshot(available, interval.Observed.Count, interval.Missing,
+            ownerScanIncomplete || interval.Limited || !dump.Ipv4Complete || !dump.Ipv6Complete, byProcess, byApp)
+        {
+            ObservedAt = timestamp,
+            IntervalStart = continuous ? previousTimestamp : null,
+            IntervalIncomplete = interval.Discontinuity || disappeared
+        };
+    }
+
+    private sealed class TrafficInterval(bool continuous)
+    {
+        internal bool Continuous { get; } = continuous;
+        internal readonly Dictionary<ulong, Observed> Observed = [];
+        internal readonly Dictionary<Owner, TcpTrafficBytes> ProcessDeltas = [];
+        internal readonly Dictionary<string, TcpTrafficBytes> AppDeltas = new(StringComparer.Ordinal);
+        internal int Missing;
+        internal bool Limited;
+        internal bool Discontinuity;
+    }
+
+    private static (Owner Owner, TcpSocketCounters Counters)? MatchSocket(SocketRecord socket, TcpDiagnosticsDump dump,
+        Dictionary<ulong, List<RawProcess>> owners)
+    {
+        if (!owners.TryGetValue(socket.Inode, out var opening) || opening.Count != 1 ||
+            !dump.Sockets.TryGetValue(socket.Inode, out var counters) ||
+            !counters.Local.Equals(socket.Local) || !counters.Remote.Equals(socket.Remote)) return null;
+        return (Owner.From(opening[0]), counters);
+    }
+
+    private void TrackSocket(ulong inode, Owner owner, TcpSocketCounters counters, TrafficInterval interval)
+    {
+        if (!CanTrackOwner(owner))
+        {
+            interval.Limited = true;
+            interval.Missing++;
+            return;
+        }
+
+        _processTotals.TryAdd(owner, default);
+        _appTotals.TryAdd(owner.Path, default);
+        var observed = new Observed(owner, inode, new TcpTrafficBytes(counters.Sent, counters.Received));
+        if (!interval.Observed.TryAdd(counters.Cookie, observed)) return;
+        if (ReadDelta(counters.Cookie, observed, interval.Continuous) is not { } delta)
+        {
+            interval.Discontinuity = true;
+            return;
+        }
+
+        _processTotals[owner] += delta;
+        _appTotals[owner.Path] += delta;
+        interval.ProcessDeltas[owner] = interval.ProcessDeltas.GetValueOrDefault(owner) + delta;
+        interval.AppDeltas[owner.Path] = interval.AppDeltas.GetValueOrDefault(owner.Path) + delta;
+    }
+
+    private bool CanTrackOwner(Owner owner) =>
+        (_processTotals.Count < MaximumTrackedOwners || _processTotals.ContainsKey(owner)) &&
+        (_appTotals.Count < MaximumTrackedOwners || _appTotals.ContainsKey(owner.Path));
+
+    private TcpTrafficBytes? ReadDelta(ulong cookie, Observed current, bool continuous)
+    {
+        if (!continuous || !_previous.TryGetValue(cookie, out var old) || old.Owner != current.Owner ||
+            old.Inode != current.Inode || current.Bytes.Sent < old.Bytes.Sent || current.Bytes.Received < old.Bytes.Received)
+            return null;
+        return new TcpTrafficBytes(current.Bytes.Sent - old.Bytes.Sent, current.Bytes.Received - old.Bytes.Received);
+    }
+
+    private (Dictionary<ProcessLifetimeIdentity, TcpTrafficReading> ByProcess, Dictionary<string, TcpTrafficReading> ByApp)
+        ProjectReadings(Dictionary<ulong, List<RawProcess>> owners, TrafficInterval interval, double elapsed)
+    {
         var byProcess = new Dictionary<ProcessLifetimeIdentity, TcpTrafficReading>();
         var byApp = new Dictionary<string, TcpTrafficReading>(StringComparer.Ordinal);
         foreach (var process in owners.Values.SelectMany(list => list).DistinctBy(process => process.Pid))
         {
             var owner = Owner.From(process);
             if (_processTotals.TryGetValue(owner, out var processTotal))
-                byProcess[owner.Identity] = Read(processTotal, processRates.TryGetValue(owner, out var processDelta) ? processDelta : null, elapsed);
+                byProcess[owner.Identity] = Read(processTotal,
+                    interval.ProcessDeltas.TryGetValue(owner, out var processDelta) ? processDelta : null, elapsed);
             if (!byApp.ContainsKey(owner.Path) && _appTotals.TryGetValue(owner.Path, out var appTotal))
-                byApp[owner.Path] = Read(appTotal, appRates.TryGetValue(owner.Path, out var appDelta) ? appDelta : null, elapsed);
+                byApp[owner.Path] = Read(appTotal,
+                    interval.AppDeltas.TryGetValue(owner.Path, out var appDelta) ? appDelta : null, elapsed);
         }
-
-        var available = dump.Ipv4Complete || dump.Ipv6Complete || dump.Sockets.Count != 0;
-        return new TcpTrafficSnapshot(available, observed.Count, missing,
-            ownerScanIncomplete || limited || !dump.Ipv4Complete || !dump.Ipv6Complete, byProcess, byApp)
-        {
-            ObservedAt = timestamp,
-            IntervalStart = continuous ? previousTimestamp : null,
-            IntervalIncomplete = discontinuity || disappeared
-        };
+        return (byProcess, byApp);
     }
 
     private static TcpTrafficReading Read(TcpTrafficBytes total, TcpTrafficBytes? delta, double elapsed) =>

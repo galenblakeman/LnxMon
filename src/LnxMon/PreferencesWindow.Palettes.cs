@@ -26,10 +26,7 @@ public partial class PreferencesWindow
         PaletteChoice.ItemTemplate = new FuncDataTemplate<PaletteOption>((option, _) =>
         {
             if (option is null) return new TextBlock();
-            var preset = AppearanceCatalog.Presets[option.Index] ?? AppearanceCatalog.Presets[0]!;
-            var colors = _customPalettes.FirstOrDefault(entry => entry.Id == option.Id)?.Colors
-                ?? (ActualThemeVariant == ThemeVariant.Dark ? preset.Dark : preset.Light);
-            return PaletteSwatches(option.Name, colors);
+            return PaletteSwatches(option.Name, PaletteOptionColors(option));
         });
         CustomPaletteList.ItemTemplate = new FuncDataTemplate<NamedChartPalette>((entry, _) =>
             PaletteSwatches(entry.Name, entry.Colors));
@@ -48,14 +45,7 @@ public partial class PreferencesWindow
         {
             if (CustomPaletteList.SelectedItem is NamedChartPalette entry) RefreshPaletteLibrary(MonitorAppearance.CustomIndex, entry.Id);
         };
-        DeletePaletteButton.Click += (_, _) =>
-        {
-            if (CustomPaletteList.SelectedItem is not NamedChartPalette entry) return;
-            var active = PaletteChoice.SelectedItem as PaletteOption;
-            _customPalettes.Remove(entry);
-            RefreshPaletteLibrary(active?.Id == entry.Id ? 0 : active?.Index ?? 0, active?.Id == entry.Id ? null : active?.Id);
-            PaletteStatus.Text = $"“{entry.Name}” will be removed when you save Preferences.";
-        };
+        DeletePaletteButton.Click += (_, _) => DeleteSelectedPalette();
         ImportPalettesButton.Click += async (_, _) => await ImportPalettesAsync();
         ExportPalettesButton.Click += async (_, _) => await ExportPalettesAsync(_customPalettes.ToArray());
         ExportPaletteButton.Click += async (_, _) =>
@@ -63,6 +53,25 @@ public partial class PreferencesWindow
             if (CustomPaletteList.SelectedItem is NamedChartPalette entry) await ExportPalettesAsync([entry]);
         };
         RefreshPaletteLibrary(appearance.Palette, appearance.CustomId, refreshPreview: false);
+    }
+
+    private PaletteColors PaletteOptionColors(PaletteOption option)
+    {
+        var preset = AppearanceCatalog.Presets[option.Index] ?? AppearanceCatalog.Presets[0]!;
+        return _customPalettes.FirstOrDefault(entry => entry.Id == option.Id)?.Colors
+            ?? (ActualThemeVariant == ThemeVariant.Dark ? preset.Dark : preset.Light);
+    }
+
+    private void DeleteSelectedPalette()
+    {
+        if (CustomPaletteList.SelectedItem is not NamedChartPalette entry) return;
+        var active = PaletteChoice.SelectedItem as PaletteOption;
+        _customPalettes.Remove(entry);
+        if (active is { } selection && selection.Id != entry.Id)
+            RefreshPaletteLibrary(selection.Index, selection.Id);
+        else
+            RefreshPaletteLibrary(0, null);
+        PaletteStatus.Text = $"“{entry.Name}” will be removed when you save Preferences.";
     }
 
     private static Control PaletteSwatches(string name, PaletteColors colors)
@@ -150,21 +159,45 @@ public partial class PreferencesWindow
 
     private async Task EditPaletteAsync(NamedChartPalette? source = null, bool duplicate = false)
     {
-        if ((source is null || duplicate) && _customPalettes.Count >= NamedChartPalette.Limit) return;
+        if (!CanEditPalette(source, duplicate)) return;
+
+        var editor = CreatePaletteEditor(source, duplicate);
+        var saved = await editor.ShowDialog<NamedChartPalette?>(this);
+        if (saved is not null) ApplyEditedPalette(saved);
+    }
+
+    private bool CanEditPalette(NamedChartPalette? source, bool duplicate) =>
+        (source is not null && !duplicate) || _customPalettes.Count < NamedChartPalette.Limit;
+
+    private PaletteEditorWindow CreatePaletteEditor(NamedChartPalette? source, bool duplicate)
+    {
         var appearance = SelectedAppearance();
         var dark = ActualThemeVariant == ThemeVariant.Dark;
+        var (id, name, taken) = PaletteEditorIdentity(source, duplicate);
         var colors = source?.Colors ?? appearance.OriginalColors(dark);
-        var id = duplicate ? Guid.NewGuid() : source?.Id ?? Guid.NewGuid();
-        var taken = _customPalettes.Where(entry => entry.Id != id).Select(entry => entry.Name).ToArray();
-        var name = duplicate ? NamedChartPalette.UniqueName(source!.Name, taken) : source?.Name ?? "";
-        var editor = new PaletteEditorWindow(duplicate ? "Duplicate palette" : source is null ? "New palette" : "Edit palette",
-            name, colors, id, taken)
+        var editor = new PaletteEditorWindow(PaletteEditorTitle(source, duplicate), name, colors, id, taken)
         {
             RequestedThemeVariant = ActualThemeVariant
         };
         appearance.ApplySurfaces(editor.Resources, dark);
-        var saved = await editor.ShowDialog<NamedChartPalette?>(this);
-        if (saved is null) return;
+        return editor;
+    }
+
+    private (Guid Id, string Name, string[] Taken) PaletteEditorIdentity(NamedChartPalette? source, bool duplicate)
+    {
+        var id = duplicate ? Guid.NewGuid() : source?.Id ?? Guid.NewGuid();
+        var taken = _customPalettes.Where(entry => entry.Id != id).Select(entry => entry.Name).ToArray();
+        return (id, PaletteEditorName(source, duplicate, taken), taken);
+    }
+
+    private static string PaletteEditorName(NamedChartPalette? source, bool duplicate, string[] taken) =>
+        duplicate ? NamedChartPalette.UniqueName(source!.Name, taken) : source?.Name ?? "";
+
+    private static string PaletteEditorTitle(NamedChartPalette? source, bool duplicate) =>
+        duplicate ? "Duplicate palette" : source is null ? "New palette" : "Edit palette";
+
+    private void ApplyEditedPalette(NamedChartPalette saved)
+    {
         _customPalettes.RemoveAll(entry => entry.Id == saved.Id);
         _customPalettes.Add(saved);
         RefreshPaletteLibrary(MonitorAppearance.CustomIndex, saved.Id);
@@ -181,19 +214,27 @@ public partial class PreferencesWindow
                 FileTypeFilter = [PaletteFile]
             });
             if (files.Count == 0) return;
-            var path = files[0].TryGetLocalPath() ?? throw new InvalidDataException("Choose a local palette file.");
-            var imported = await ChartPaletteFile.ReadAsync(path, _customPalettes);
-            if (_customPalettes.Count + imported.Length > NamedChartPalette.Limit)
-                throw new InvalidDataException("The palette library is full.");
-            _customPalettes.AddRange(imported);
-            RefreshPaletteLibrary(MonitorAppearance.CustomIndex, imported[0].Id);
-            PaletteStatus.Text = $"Imported {imported.Length} palette(s). Save Preferences to keep them.";
+            await ImportPaletteFileAsync(files[0]);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch (Exception ex) when (IsPaletteFileError(ex))
         {
             PaletteStatus.Text = $"Could not import palettes: {ex.Message}";
         }
     }
+
+    private async Task ImportPaletteFileAsync(IStorageFile file)
+    {
+        var path = file.TryGetLocalPath() ?? throw new InvalidDataException("Choose a local palette file.");
+        var imported = await ChartPaletteFile.ReadAsync(path, _customPalettes);
+        if (_customPalettes.Count + imported.Length > NamedChartPalette.Limit)
+            throw new InvalidDataException("The palette library is full.");
+        _customPalettes.AddRange(imported);
+        RefreshPaletteLibrary(MonitorAppearance.CustomIndex, imported[0].Id);
+        PaletteStatus.Text = $"Imported {imported.Length} palette(s). Save Preferences to keep them.";
+    }
+
+    private static bool IsPaletteFileError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException;
 
     private async Task ExportPalettesAsync(NamedChartPalette[] palettes)
     {
@@ -211,7 +252,7 @@ public partial class PreferencesWindow
             await ChartPaletteFile.WriteAsync(path, palettes);
             PaletteStatus.Text = $"Exported {palettes.Length} palette(s).";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch (Exception ex) when (IsPaletteFileError(ex))
         {
             PaletteStatus.Text = $"Could not export palettes: {ex.Message}";
         }

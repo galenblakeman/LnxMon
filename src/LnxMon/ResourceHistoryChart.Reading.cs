@@ -38,19 +38,25 @@ public sealed partial class ResourceHistoryChart
         if (_samples.Count == 0) return null;
 
         var x = position - plot.X;
-        var duration = (WindowEnd ?? _samples[^1].Timestamp) - (WindowStart ?? _samples[0].Timestamp);
-        var distance = duration.TotalSeconds > 0
-            ? plot.Width * 2 / duration.TotalSeconds
-            : plot.Width;
+        var distance = ReadingHitTolerance(plot.Width);
         MonitorSample? nearest = null;
         for (var index = 0; index < _samples.Count; index++)
         {
             var offset = Math.Abs(X(index, plot.Width) - x);
-            if (offset > distance || (nearest is not null && offset == distance)) continue;
+            if (!IsCloserReading(offset, distance, nearest)) continue;
             nearest = _samples[index];
             distance = offset;
         }
         return nearest;
+    }
+
+    private static bool IsCloserReading(double offset, double distance, MonitorSample? nearest) =>
+        !(offset > distance || (nearest is not null && offset == distance));
+
+    private double ReadingHitTolerance(double plotWidth)
+    {
+        var duration = ChartWindowSpan();
+        return duration.TotalSeconds > 0 ? plotWidth * 2 / duration.TotalSeconds : plotWidth;
     }
 
     private void ShowReading(MonitorSample? sample, Series? processor)
@@ -69,6 +75,22 @@ public sealed partial class ResourceHistoryChart
     {
         var card = new StackPanel { Spacing = 8, MaxWidth = 340 };
         var report = new List<string>();
+        AddReadingHeading(card, report, sample);
+        if (sample is null || sample.IsGap)
+        {
+            card.Children.Add(Caption(NoSample));
+            report.Add(NoSample);
+        }
+        else
+        {
+            card.Children.Add(CreateReadingGrid(sample, processor, report));
+        }
+        card.Children.Add(CreateReadingFooter(report, sample is not null));
+        return card;
+    }
+
+    private static void AddReadingHeading(StackPanel card, List<string> report, MonitorSample? sample)
+    {
         card.Children.Add(new TextBlock
         {
             Text = sample is null ? "Chart readings" : $"Snapshot · {sample.Timestamp.ToLocalTime():T}",
@@ -81,73 +103,25 @@ public sealed partial class ResourceHistoryChart
             card.Children.Add(Caption(sample.Timestamp.ToLocalTime().ToString("D")));
             report.Add($"LnxMon Snapshot · {sample.Timestamp.ToLocalTime():G}");
         }
+    }
 
-        if (sample is null || sample.IsGap)
-        {
-            card.Children.Add(Caption(NoSample));
-            report.Add(NoSample);
-            AddActions();
-            return card;
-        }
-
+    private UniformGrid CreateReadingGrid(MonitorSample sample, Series? processor, List<string> report)
+    {
         var resources = sample.Resources;
         var readings = new UniformGrid { Columns = 2 };
-        card.Children.Add(readings);
         AddReading("CPU", Percent(sample.TotalCpuPercent), "MonitorCpu");
         AddReading("Memory", Percent(resources.MemoryPercent), "MonitorMemory");
         AddReading("GPU", Percent(resources.GpuPercent), "MonitorGpu");
         AddReading(Device("Network", resources.NetworkName), Rate(TotalNetworkRate()), "MonitorNetwork",
-            $"↓ {Rate(resources.ReceiveBytesPerSecond)}   ↑ {Rate(resources.SendBytesPerSecond)}" +
-            (resources.NetworkPercent is { } utilization ? $"\n{Percent(utilization)} of link" : ""));
+            NetworkReadingDetail(resources));
         AddReading(Device("Disk", resources.DiskName), Percent(resources.DiskActivePercent), "MonitorDisk",
-            resources.DiskBytesPerSecond is { } diskRate ? Rate(diskRate) : null);
+            DiskReadingRate(resources.DiskBytesPerSecond));
         if (!string.IsNullOrWhiteSpace(resources.SecondaryDiskName))
             AddReading(Device("Disk", resources.SecondaryDiskName), Percent(resources.SecondaryDiskActivePercent),
-                "MonitorSecondDisk", resources.SecondaryDiskBytesPerSecond is { } secondDiskRate ? Rate(secondDiskRate) : null);
+                "MonitorSecondDisk", DiskReadingRate(resources.SecondaryDiskBytesPerSecond));
         if (processor is not null) AddSeries(processor);
         foreach (var detail in _readingDetails) AddSeries(detail);
-        AddActions();
-        return card;
-
-        void AddActions()
-        {
-            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-            var copy = new Button { Content = "Copy Snapshot", IsEnabled = sample is not null && clipboard is not null };
-            copy.Classes.Add("monitorControl");
-            var live = new Button { Content = "Return to live" };
-            live.Classes.Add("monitorControl");
-            var status = Caption("");
-            status.IsVisible = false;
-            copy.Click += async (_, _) =>
-            {
-                if (clipboard is null) return;
-                try
-                {
-                    await clipboard.SetTextAsync(string.Join(Environment.NewLine, report));
-                    status.Text = "Snapshot copied.";
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException)
-                {
-                    status.Text = "Could not copy the snapshot.";
-                }
-                status.IsVisible = true;
-            };
-            live.Click += (_, _) =>
-            {
-                _readingFlyout?.Hide();
-                LiveRequested?.Invoke();
-                Focus();
-            };
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copy, live } };
-            var footer = new Border
-            {
-                BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(0, 7, 0, 0),
-                Child = new StackPanel { Spacing = 4, Children = { actions, status } }
-            };
-            footer.Bind(Border.BorderBrushProperty, this.GetResourceObservable("MonitorDivider"));
-            card.Children.Add(footer);
-        }
+        return readings;
 
         double? TotalNetworkRate() => resources is { ReceiveBytesPerSecond: { } receive, SendBytesPerSecond: { } send }
             ? receive + send : resources.ReceiveBytesPerSecond ?? resources.SendBytesPerSecond;
@@ -175,13 +149,63 @@ public sealed partial class ResourceHistoryChart
             report.Add(detail is null ? $"{label}: {value}" : $"{label}: {value}{Environment.NewLine}{detail}");
         }
 
-        static TextBlock Caption(string text) => new()
-        {
-            Text = text, FontSize = 11, TextWrapping = TextWrapping.Wrap
-        };
-
-        static string Percent(double? value) => value is { } number ? $"{number:0.0}%" : "Unavailable";
-        static string Rate(double? value) => value is { } number ? ChartAxes.Format(ChartUnit.Throughput, number) : "Unavailable";
-        static string Device(string label, string name) => string.IsNullOrWhiteSpace(name) ? label : $"{label} ({name})";
     }
+
+    private static bool IsReadingClipboardError(Exception error) =>
+        error is InvalidOperationException or IOException or TimeoutException;
+
+    private Control CreateReadingFooter(List<string> report, bool canCopy)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        var copy = new Button { Content = "Copy Snapshot", IsEnabled = canCopy && clipboard is not null };
+        copy.Classes.Add("monitorControl");
+        var live = new Button { Content = "Return to live" };
+        live.Classes.Add("monitorControl");
+        var status = Caption("");
+        status.IsVisible = false;
+        copy.Click += async (_, _) =>
+        {
+            if (clipboard is null) return;
+            try
+            {
+                await clipboard.SetTextAsync(string.Join(Environment.NewLine, report));
+                status.Text = "Snapshot copied.";
+            }
+            catch (Exception ex) when (IsReadingClipboardError(ex))
+            {
+                status.Text = "Could not copy the snapshot.";
+            }
+            status.IsVisible = true;
+        };
+        live.Click += (_, _) =>
+        {
+            _readingFlyout?.Hide();
+            LiveRequested?.Invoke();
+            Focus();
+        };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { copy, live } };
+        var footer = new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 7, 0, 0),
+            Child = new StackPanel { Spacing = 4, Children = { actions, status } }
+        };
+        footer.Bind(Border.BorderBrushProperty, this.GetResourceObservable("MonitorDivider"));
+        return footer;
+    }
+
+    private static string NetworkReadingDetail(ResourceSample resources) =>
+        $"↓ {Rate(resources.ReceiveBytesPerSecond)}   ↑ {Rate(resources.SendBytesPerSecond)}" +
+        (resources.NetworkPercent is { } utilization ? $"\n{Percent(utilization)} of link" : "");
+
+    private static string? DiskReadingRate(double? value) => value is { } rate ? Rate(rate) : null;
+
+    private static TextBlock Caption(string text) => new()
+    {
+        Text = text, FontSize = 11, TextWrapping = TextWrapping.Wrap
+    };
+
+    private static string Percent(double? value) => value is { } number ? $"{number:0.0}%" : "Unavailable";
+    private static string Rate(double? value) => value is { } number ? ChartAxes.Format(ChartUnit.Throughput, number) : "Unavailable";
+    private static string Device(string label, string name) => string.IsNullOrWhiteSpace(name) ? label : $"{label} ({name})";
 }

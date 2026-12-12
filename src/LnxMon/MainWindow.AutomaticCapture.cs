@@ -22,6 +22,7 @@ public partial class MainWindow
         internal int Cooldown { get; } = cooldown;
         internal CaptureRules Rules { get; set; } = NewCaptureRules(option, cooldown);
         internal string? Device { get; set; }
+        internal Func<MonitorSample, string?>? SelectDevice { get; } = LinuxIncidentRecording.CaptureDeviceSelector(option.Metric);
         private MonitorSample? _peak;
         private double _peakValue;
         private int _consecutive;
@@ -33,40 +34,65 @@ public partial class MainWindow
 
         internal (MonitorSample Peak, double Value)? ObserveTarget(MonitorSample sample, double? value, ProcessLifetimeIdentity? host)
         {
-            if (_targetHost != host || _lastObservation is { } last &&
-                (sample.Timestamp <= last || sample.Timestamp - last > TimeSpan.FromSeconds(2.5)))
+            ObserveTargetContinuity(sample.Timestamp, host);
+            if (BreaksTargetStreak(sample, value))
             {
-                _consecutive = _below = 0;
-                _peak = null;
-            }
-            _targetHost = host;
-            _lastObservation = sample.Timestamp;
-            if (sample.IsGap || value is null || value <= Option.Threshold)
-            {
-                _consecutive = 0;
-                _peak = null;
-                var margin = Math.Min(5, Option.Threshold / 2);
-                _below = !sample.IsGap && value < Option.Threshold - margin ? _below + 1 : 0;
-                if (_below >= Option.Seconds) _ready = true;
+                ObserveBelowThreshold(sample, value);
                 return null;
             }
+
             _below = 0;
             if (!_ready) return null;
+            return ObserveAboveThreshold(sample, value!.Value);
+        }
+
+        private void ObserveTargetContinuity(DateTimeOffset timestamp, ProcessLifetimeIdentity? host)
+        {
+            if (_targetHost != host || HasObservationDiscontinuity(timestamp))
+            {
+                ResetTargetPeak();
+                _below = 0;
+            }
+            _targetHost = host;
+            _lastObservation = timestamp;
+        }
+
+        private bool HasObservationDiscontinuity(DateTimeOffset timestamp) =>
+            _lastObservation is { } last && (timestamp <= last || timestamp - last > TimeSpan.FromSeconds(2.5));
+
+        private bool BreaksTargetStreak(MonitorSample sample, double? value) =>
+            sample.IsGap || value is null || value <= Option.Threshold;
+
+        private void ObserveBelowThreshold(MonitorSample sample, double? value)
+        {
+            ResetTargetPeak();
+            var margin = Math.Min(5, Option.Threshold / 2);
+            _below = !sample.IsGap && value < Option.Threshold - margin ? _below + 1 : 0;
+            if (_below >= Option.Seconds) _ready = true;
+        }
+
+        private (MonitorSample Peak, double Value)? ObserveAboveThreshold(MonitorSample sample, double value)
+        {
             if (_peak is null || value > _peakValue)
             {
                 _peak = sample;
-                _peakValue = value.Value;
+                _peakValue = value;
             }
             if (++_consecutive < Option.Seconds || sample.Timestamp - _lastCapture < TimeSpan.FromSeconds(Cooldown))
                 return null;
+
             var result = (_peak, _peakValue);
             _lastCapture = sample.Timestamp;
             _ready = false;
-            _consecutive = 0;
-            _peak = null;
+            ResetTargetPeak();
             return result;
         }
 
+        private void ResetTargetPeak()
+        {
+            _consecutive = 0;
+            _peak = null;
+        }
     }
 
     private void ApplyCaptureOptions(IEnumerable<AutomaticCaptureOption>? options, CaptureReportOptions? report)
@@ -79,13 +105,18 @@ public partial class MainWindow
         _armedCaptures = _captureOptions.Where(option => option.Enabled && _captureReport.Enabled)
             .Select(option => _armedCaptures.FirstOrDefault(armed => armed.Option == option && armed.Cooldown == _captureReport.Cooldown)
                 ?? new ArmedCapture(option, _captureReport.Cooldown)).ToArray();
+        SetCaptureStatus(CaptureWatchStatus());
+    }
+
+    private string CaptureWatchStatus()
+    {
         var status = _armedCaptures.Length switch
         {
             0 => "Automatic captures are off.",
             1 => "Watching one rule.",
             _ => $"Watching {_armedCaptures.Length} rules."
         };
-        SetCaptureStatus(_latestCaptureAt is { } time ? $"{status} Latest capture at {time:t}." : status);
+        return _latestCaptureAt is { } time ? $"{status} Latest capture at {time:t}." : status;
     }
 
     private static CaptureRules NewCaptureRules(AutomaticCaptureOption option, int cooldown) =>
@@ -96,34 +127,37 @@ public partial class MainWindow
         if (_session is not { } session || _armedCaptures.Length == 0) return;
         foreach (var armed in _armedCaptures)
         {
-            var option = armed.Option;
-            var device = option.Metric switch
-            {
-                CaptureMetric.PrimaryDisk or CaptureMetric.PrimaryDiskLatency or CaptureMetric.PrimaryDiskTemperature => sample.Resources.DiskName,
-                CaptureMetric.SecondaryDisk or CaptureMetric.SecondaryDiskLatency or CaptureMetric.SecondaryDiskTemperature => sample.Resources.SecondaryDiskName,
-                CaptureMetric.Network => sample.Resources.NetworkId,
-                CaptureMetric.Gpu or CaptureMetric.GpuTemperature => sample.Resources.GpuId,
-                _ => null
-            };
-            if (option.Setting.IsTargeted)
-            {
-                ProcessLifetimeIdentity? host = option.Setting.IsService && Environment.TickCount64 < _captureJobsValidUntil &&
-                    _captureJobHosts.TryGetValue(option.Target, out var identity) ? identity : null;
-                var value = TargetValue(option, sample, host);
-                if (armed.ObserveTarget(sample, value, host) is { } target)
-                    SaveCapture(session, sample, target.Peak, option, target.Value, option.Target, null);
-                continue;
-            }
-
-            if (device != armed.Device)
-            {
-                armed.Rules = NewCaptureRules(option, armed.Cooldown);
-                armed.Device = device;
-            }
-            var matches = armed.Rules.Observe(sample);
-            if (matches.FirstOrDefault() is { } fired)
-                SaveCapture(session, sample, fired.Peak, option, fired.PeakValue, device ?? "", fired.Process);
+            if (armed.Option.Setting.IsTargeted)
+                ObserveTargetCapture(session, sample, armed);
+            else
+                ObserveResourceCapture(session, sample, armed);
         }
+    }
+
+    private void ObserveTargetCapture(MonitorSession session, MonitorSample sample, ArmedCapture armed)
+    {
+        var option = armed.Option;
+        var host = CaptureTargetHost(option);
+        var value = TargetValue(option, sample, host);
+        if (armed.ObserveTarget(sample, value, host) is { } target)
+            SaveCapture(session, sample, target.Peak, option, target.Value, option.Target, null);
+    }
+
+    private ProcessLifetimeIdentity? CaptureTargetHost(AutomaticCaptureOption option) =>
+        option.Setting.IsService && Environment.TickCount64 < _captureJobsValidUntil &&
+        _captureJobHosts.TryGetValue(option.Target, out var identity) ? identity : null;
+
+    private void ObserveResourceCapture(MonitorSession session, MonitorSample sample, ArmedCapture armed)
+    {
+        var option = armed.Option;
+        var device = armed.SelectDevice?.Invoke(sample);
+        if (device != armed.Device)
+        {
+            armed.Rules = NewCaptureRules(option, armed.Cooldown);
+            armed.Device = device;
+        }
+        if (armed.Rules.Observe(sample).FirstOrDefault() is { } fired)
+            SaveCapture(session, sample, fired.Peak, option, fired.PeakValue, device ?? "", fired.Process);
     }
 
     private void SaveCapture(MonitorSession session, MonitorSample sample, MonitorSample peak, AutomaticCaptureOption option,
@@ -131,13 +165,7 @@ public partial class MainWindow
     {
         RecordCaptureMarker(sample);
         var retainedPeak = session.History.Samples.Any(item => item.MonotonicTimestamp == peak.MonotonicTimestamp) ? peak : sample;
-        var timelineMetric = option.Metric switch
-        {
-            CaptureMetric.Process or CaptureMetric.ApplicationCpu or CaptureMetric.ServiceCpu => CaptureMetric.Cpu,
-            CaptureMetric.ApplicationMemory or CaptureMetric.ServiceMemory => CaptureMetric.Memory,
-            CaptureMetric.ApplicationNetwork or CaptureMetric.ServiceNetwork => CaptureMetric.Network,
-            _ => option.Metric
-        };
+        var timelineMetric = LinuxIncidentRecording.TimelineMetric(option.Metric);
         var recording = LinuxIncidentRecording.Capture(session, retainedPeak, timelineMetric) with
         {
             Trigger = new IncidentTrigger(option.Metric, option.Threshold, option.Seconds, value, target, process?.Identity, process?.Name)
@@ -161,27 +189,42 @@ public partial class MainWindow
     private double? TargetValue(AutomaticCaptureOption option, MonitorSample sample, ProcessLifetimeIdentity? host)
     {
         var setting = option.Setting;
-        ProcessUsage[] processes;
-        if (setting.IsService)
-        {
-            if (host is null) return null;
-            processes = sample.Processes.Where(process => process.Identity == host).ToArray();
-        }
-        else processes = sample.Processes.Where(process => process.ImagePath.Equals(option.Target, StringComparison.Ordinal)).ToArray();
+        var processes = TargetProcesses(setting, option.Target, sample, host);
         if (processes.Length == 0) return null;
-        if (setting.IsMemory) return processes.All(process => process.WorkingSetBytes is not null)
-            ? processes.Sum(process => (double)process.WorkingSetBytes.GetValueOrDefault()) / 1_048_576 : null;
-        if (!setting.IsNetwork)
-            return processes.All(process => process.ObservedCpuPercent is not null)
-                ? processes.Sum(process => process.CpuPercent) * (sample.LogicalProcessorPercents?.Count ?? Environment.ProcessorCount)
-                : null;
+        if (setting.IsMemory) return TargetMemory(processes);
+        if (setting.IsNetwork) return TargetNetwork(option, sample, processes[0].Identity);
+        return TargetCpu(sample, processes);
+    }
 
-        var capture = _session?.Connections.Latest;
-        if (capture?.Sample.MonotonicTimestamp != sample.MonotonicTimestamp ||
-            CurrentTraffic(capture.Connections) is not { Available: true } traffic) return null;
+    private static ProcessUsage[] TargetProcesses(CaptureRuleSetting setting, string target, MonitorSample sample,
+        ProcessLifetimeIdentity? host)
+    {
         if (!setting.IsService)
-            return TrafficMbps(traffic.ByApp.GetValueOrDefault(option.Target));
-        return TrafficMbps(traffic.ByProcess.GetValueOrDefault(processes[0].Identity));
+            return sample.Processes.Where(process => process.ImagePath.Equals(target, StringComparison.Ordinal)).ToArray();
+        return host is null ? [] : sample.Processes.Where(process => process.Identity == host).ToArray();
+    }
+
+    private static double? TargetMemory(ProcessUsage[] processes) =>
+        processes.All(process => process.WorkingSetBytes is not null)
+            ? processes.Sum(process => (double)process.WorkingSetBytes.GetValueOrDefault()) / 1_048_576 : null;
+
+    private static double? TargetCpu(MonitorSample sample, ProcessUsage[] processes) =>
+        processes.All(process => process.ObservedCpuPercent is not null)
+            ? processes.Sum(process => process.CpuPercent) * (sample.LogicalProcessorPercents?.Count ?? Environment.ProcessorCount)
+            : null;
+
+    private double? TargetNetwork(AutomaticCaptureOption option, MonitorSample sample, ProcessLifetimeIdentity identity)
+    {
+        if (TrafficForCaptureSample(sample) is not { Available: true } traffic) return null;
+        return option.Setting.IsService
+            ? TrafficMbps(traffic.ByProcess.GetValueOrDefault(identity))
+            : TrafficMbps(traffic.ByApp.GetValueOrDefault(option.Target));
+    }
+
+    private TcpTrafficSnapshot? TrafficForCaptureSample(MonitorSample sample)
+    {
+        var capture = _session?.Connections.Latest;
+        return capture?.Sample.MonotonicTimestamp == sample.MonotonicTimestamp ? CurrentTraffic(capture.Connections) : null;
     }
 
     private static double? TrafficMbps(TcpTrafficReading? traffic) =>
@@ -199,37 +242,41 @@ public partial class MainWindow
         if (!OperatingSystem.IsLinux()) return;
         try
         {
-            var file = await Task.Run(() =>
-            {
-                if (!OperatingSystem.IsLinux()) throw new InvalidDataException("Automatic capture requires Linux.");
-                var folder = report.SaveFolder;
-                Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                if (Directory.EnumerateFiles(folder, "Auto-*.lnxincident").Take(20).Count() >= 20)
-                    throw new InvalidDataException("The automatic capture folder already contains 20 files.");
-                var filename = $"Auto-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.lnxincident";
-                var path = Path.Combine(folder, filename);
-                DesktopIncidentFile.Save(path, recording, activity, overwrite: false);
-                return path;
-            });
+            var file = await Task.Run(() => SaveAutomaticCapture(recording, activity, report.SaveFolder));
             var savedAt = DateTimeOffset.Now;
             _latestCaptureAt = savedAt;
             SetCaptureStatus($"Capture saved at {savedAt:t}.");
             await RememberIncidentAsync(file);
-            if (report.Notify && File.Exists("/usr/bin/notify-send"))
-            {
-                try
-                {
-                    using var notification = Process.Start(new ProcessStartInfo("/usr/bin/notify-send")
-                    { UseShellExecute = false, ArgumentList = { "LnxMon", "Automatic capture saved" } });
-                }
-                catch (System.ComponentModel.Win32Exception) { }
-            }
+            if (report.Notify) NotifyAutomaticCaptureSaved();
             await RefreshSavedIncidentsAsync();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (IsArchiveFileError(ex))
         {
             SetCaptureStatus($"Automatic capture failed: {ex.Message}");
         }
+    }
+
+    private static string SaveAutomaticCapture(IncidentRecording recording, IncidentActivity activity, string folder)
+    {
+        if (!OperatingSystem.IsLinux()) throw new InvalidDataException("Automatic capture requires Linux.");
+        Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (Directory.EnumerateFiles(folder, "Auto-*.lnxincident").Take(20).Count() >= 20)
+            throw new InvalidDataException("The automatic capture folder already contains 20 files.");
+        var filename = $"Auto-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.lnxincident";
+        var path = Path.Combine(folder, filename);
+        DesktopIncidentFile.Save(path, recording, activity, overwrite: false);
+        return path;
+    }
+
+    private static void NotifyAutomaticCaptureSaved()
+    {
+        if (!File.Exists("/usr/bin/notify-send")) return;
+        try
+        {
+            using var notification = Process.Start(new ProcessStartInfo("/usr/bin/notify-send")
+            { UseShellExecute = false, ArgumentList = { "LnxMon", "Automatic capture saved" } });
+        }
+        catch (System.ComponentModel.Win32Exception) { }
     }
 
     private async Task OpenLatestCaptureAsync()
@@ -241,7 +288,7 @@ public partial class MainWindow
             if (path is null) ShowHistoryNotice("No automatic captures saved.");
             else await OpenIncidentFileAsync(path);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsIncidentIndexIoError(ex))
         {
             ShowHistoryNotice($"Automatic captures unavailable: {ex.Message}");
         }

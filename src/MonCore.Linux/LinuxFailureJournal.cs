@@ -15,24 +15,41 @@ public static class LinuxFailureJournal
     private const int EventLimit = 1000;
     private const string OutputFields = "MESSAGE_ID,_EXE,_PID,_SYSTEMD_UNIT,UNIT,USER_UNIT,UNIT_RESULT," +
         "COREDUMP_EXE,COREDUMP_COMM,COREDUMP_UNIT,COREDUMP_USER_UNIT,COREDUMP_SIGNAL,COREDUMP_TIMESTAMP";
-    private enum FailureKind { Crash, Freeze }
+    internal enum FailureKind { Crash, Freeze }
 
-    public static async Task<object> ListAsync(int days, string? filter, int limit, CancellationToken token)
+    public static Task<object> ListAsync(int days, string? filter, int limit, CancellationToken token) =>
+        ListAsync(days, filter, limit, token, null, null);
+
+    internal static async Task<object> ListAsync(int days, string? filter, int limit, CancellationToken token,
+        Func<string, string[], CancellationToken, Task<CommandResult>>? read, Func<string>? readCoreDumpHandler)
+    {
+        ValidateListRange(days, limit);
+        var now = DateTimeOffset.UtcNow;
+        return Project(await ReadAsync(now.AddDays(-days), now, filter, null, limit, token, read, readCoreDumpHandler),
+            includeNames: true);
+    }
+
+    private static void ValidateListRange(int days, int limit)
     {
         if (days is < 1 or > 90 || limit is < 1 or > 100)
             throw new ArgumentException("Specify 1–90 days and 1–100 failure groups.");
-        var now = DateTimeOffset.UtcNow;
-        return Project(await ReadAsync(now.AddDays(-days), now, filter, null, limit, token), includeNames: true);
     }
 
     internal static async Task<FailureSearch> DiagnoseAsync(string symptom, DateTimeOffset? time, string? application,
-        CancellationToken token)
+        CancellationToken token, Func<string, string[], CancellationToken, Task<CommandResult>>? read = null,
+        Func<string>? readCoreDumpHandler = null)
     {
-        var now = DateTimeOffset.UtcNow;
-        if (time < now.AddDays(-90) || time > now.AddSeconds(15))
+        var (start, end) = DiagnosisWindow(time, DateTimeOffset.UtcNow);
+        return await ReadAsync(start, end, application, symptom == "crash" ? FailureKind.Crash : FailureKind.Freeze,
+            20, token, read, readCoreDumpHandler);
+    }
+
+    private static (DateTimeOffset Start, DateTimeOffset End) DiagnosisWindow(DateTimeOffset? time, DateTimeOffset now)
+    {
+        if (time is not { } center) return (now.AddDays(-30), now);
+        if (center < now.AddDays(-90) || center > now.AddSeconds(15))
             throw new ArgumentException("Diagnosis timestamp must be within the past 90 days.");
-        return await ReadAsync(time?.AddSeconds(-15) ?? now.AddDays(-30), time?.AddSeconds(15) ?? now,
-            application, symptom == "crash" ? FailureKind.Crash : FailureKind.Freeze, 20, token);
+        return (center.AddSeconds(-15), center.AddSeconds(15));
     }
 
     internal static object Project(FailureSearch search, bool includeNames) => new
@@ -55,27 +72,50 @@ public static class LinuxFailureJournal
         }).ToArray()
     };
 
-    private static async Task<FailureSearch> ReadAsync(DateTimeOffset start, DateTimeOffset end, string? filter,
-        FailureKind? kind, int limit, CancellationToken token)
+    internal static async Task<FailureSearch> ReadAsync(DateTimeOffset start, DateTimeOffset end, string? filter,
+        FailureKind? kind, int limit, CancellationToken token,
+        Func<string, string[], CancellationToken, Task<CommandResult>>? read = null,
+        Func<string>? readCoreDumpHandler = null)
     {
-        var scopes = await Task.WhenAll(ReadScopeAsync("system", start, end, kind, token),
-            ReadScopeAsync("user", start, end, kind, token));
-        var handler = ReadCoreDumpHandler();
+        var scopes = await Task.WhenAll(ReadScopeAsync("system", start, end, kind, token, read),
+            ReadScopeAsync("user", start, end, kind, token, read));
+        return SummarizeSearch(start, end, filter, kind, limit, scopes, (readCoreDumpHandler ?? ReadCoreDumpHandler)());
+    }
+
+    private static FailureSearch SummarizeSearch(DateTimeOffset start, DateTimeOffset end, string? filter,
+        FailureKind? kind, int limit, ScopeResult[] scopes, string handler)
+    {
         var events = scopes.SelectMany(scope => scope.Events).DistinctBy(entry => entry.Cursor).ToArray();
         var groups = Group(events, filter);
         var coverage = scopes.Select(scope => scope.Coverage).ToArray();
-        var available = coverage.Any(scope => scope.Status != "unavailable" && scope.WindowOverlapsVisibleBounds) &&
-            (kind != FailureKind.Crash || handler != "other" || events.Length > 0);
-        var status = groups.Length > 0 ? "ok" : available ? "notObserved" : "unavailable";
+        var status = SearchStatus(groups.Length, coverage, kind, handler, events.Length);
         return new(status, start, end, groups.Sum(group => group.Count), groups.Length,
             groups.Length > limit || coverage.Any(scope => scope.EventLimitReached),
             groups.Take(limit).ToArray(), coverage, handler);
     }
 
-    private static async Task<ScopeResult> ReadScopeAsync(string scope, DateTimeOffset start,
-        DateTimeOffset end, FailureKind? kind, CancellationToken token)
+    private static string SearchStatus(int groups, JournalCoverage[] coverage, FailureKind? kind, string handler, int events)
     {
-        var format = "yyyy-MM-dd HH:mm:ss.ffffff 'UTC'";
+        if (groups > 0) return "ok";
+        var visible = coverage.Any(scope => scope.Status != "unavailable" && scope.WindowOverlapsVisibleBounds);
+        var canObserve = kind != FailureKind.Crash || handler != "other" || events > 0;
+        return visible && canObserve ? "notObserved" : "unavailable";
+    }
+
+    internal static async Task<ScopeResult> ReadScopeAsync(string scope, DateTimeOffset start,
+        DateTimeOffset end, FailureKind? kind, CancellationToken token,
+        Func<string, string[], CancellationToken, Task<CommandResult>>? read = null)
+    {
+        read ??= RunAsync;
+        var results = await Task.WhenAll(
+            read(scope, ScanArguments(start, end, kind), token),
+            read(scope, ["--list-boots"], token));
+        return SummarizeScope(scope, start, end, results[0], results[1]);
+    }
+
+    private static string[] ScanArguments(DateTimeOffset start, DateTimeOffset end, FailureKind? kind)
+    {
+        const string format = "yyyy-MM-dd HH:mm:ss.ffffff 'UTC'";
         var matches = kind switch
         {
             FailureKind.Crash => new[] { $"MESSAGE_ID={CoredumpId}" },
@@ -84,26 +124,41 @@ public static class LinuxFailureJournal
         };
         // Coredump processing can write the journal record after the process failed.
         var journalEnd = kind == FailureKind.Freeze ? end : end.AddMinutes(5);
-        var scan = RunAsync(scope, ["--output=json", $"--output-fields={OutputFields}", $"--lines={EventLimit + 1}",
+        return ["--output=json", $"--output-fields={OutputFields}", $"--lines={EventLimit + 1}",
             $"--since={start.ToString(format, CultureInfo.InvariantCulture)}",
-            $"--until={journalEnd.ToString(format, CultureInfo.InvariantCulture)}", .. matches], token);
-        var bounds = RunAsync(scope, ["--list-boots"], token);
-        await Task.WhenAll(scan, bounds);
-        var result = await scan;
-        var boots = await bounds;
+            $"--until={journalEnd.ToString(format, CultureInfo.InvariantCulture)}", .. matches];
+    }
+
+    private static ScopeResult SummarizeScope(string scope, DateTimeOffset start, DateTimeOffset end,
+        CommandResult scan, CommandResult boots)
+    {
         var (oldest, newest) = VisibleBounds(boots.Output);
-        var lines = result.Output?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        var lines = scan.Output?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
         var limited = lines.Length > EventLimit;
         var parsed = lines.TakeLast(EventLimit).Select(Parse).OfType<FailureEvent>().ToArray();
         var events = parsed.Where(entry => entry.At >= start && entry.At <= end).ToArray();
-        var skipped = Math.Min(lines.Length, EventLimit) - parsed.Length;
+        var candidates = Math.Min(lines.Length, EventLimit);
+        var skipped = candidates - parsed.Length;
         var overlaps = events.Length > 0 || (oldest <= end && newest >= start);
-        var reason = result.Error ?? boots.Error ?? (oldest is null ? "noVisibleJournalBounds" :
-            oldest > end ? "retentionStartsAfterWindow" : newest < start ? "visibleJournalEndsBeforeWindow" :
-            oldest > start ? "retentionStartsWithinWindow" : null);
-        var status = result.Output is null || (oldest is null && lines.Length == 0) ? "unavailable" :
-            reason is not null || limited || skipped > 0 ? "partial" : "visible";
-        return new(new(scope, status, reason, oldest, newest, overlaps, limited, Math.Min(lines.Length, EventLimit), skipped), events);
+        var reason = scan.Error ?? boots.Error ?? RetentionReason(oldest, newest, start, end);
+        var status = ScopeStatus(scan.Output, oldest, candidates, reason, limited, skipped);
+        return new(new(scope, status, reason, oldest, newest, overlaps, limited, candidates, skipped), events);
+    }
+
+    private static string? RetentionReason(DateTimeOffset? oldest, DateTimeOffset? newest,
+        DateTimeOffset start, DateTimeOffset end)
+    {
+        if (oldest is null) return "noVisibleJournalBounds";
+        if (oldest > end) return "retentionStartsAfterWindow";
+        if (newest < start) return "visibleJournalEndsBeforeWindow";
+        return oldest > start ? "retentionStartsWithinWindow" : null;
+    }
+
+    private static string ScopeStatus(string? output, DateTimeOffset? oldest, int candidates, string? reason,
+        bool limited, int skipped)
+    {
+        if (output is null || (oldest is null && candidates == 0)) return "unavailable";
+        return reason is not null || limited || skipped > 0 ? "partial" : "visible";
     }
 
     internal static FailureEvent? Parse(string line)
@@ -116,35 +171,50 @@ public static class LinuxFailureJournal
             var timestamp = Timestamp(Field(row, "__REALTIME_TIMESTAMP"));
             if (cursor is null || timestamp is null) return null;
             var reporter = Path.GetFileName(Field(row, "_EXE"));
-            var reporterUnit = Field(row, "_SYSTEMD_UNIT");
-            switch (Field(row, "MESSAGE_ID"))
+            return Field(row, "MESSAGE_ID") switch
             {
-                case CoredumpId when reporter == "systemd-coredump" ||
-                    reporterUnit is not null && reporterUnit.StartsWith("systemd-coredump@", StringComparison.Ordinal) &&
-                    reporterUnit.EndsWith(".service", StringComparison.Ordinal):
-                    var executable = Field(row, "COREDUMP_EXE");
-                    var name = Path.GetFileName(executable ?? Field(row, "COREDUMP_COMM"));
-                    var unit = Field(row, "COREDUMP_USER_UNIT") ?? Field(row, "COREDUMP_UNIT");
-                    if (!int.TryParse(Field(row, "COREDUMP_SIGNAL"), NumberStyles.None, CultureInfo.InvariantCulture,
-                        out var signal) || signal is < 1 or > 64) return null;
-                    var crashTime = Timestamp(Field(row, "COREDUMP_TIMESTAMP"));
-                    // Preserve journal time if dump metadata is absent or implausible.
-                    var delay = timestamp - crashTime;
-                    var at = delay >= -TimeSpan.FromSeconds(1) && delay <= TimeSpan.FromMinutes(5)
-                        ? crashTime!.Value : timestamp.Value;
-                    return new(cursor, "crash", "systemdCoredump", executable ?? name ?? unit ?? "", name, unit, signal, at);
-                case UnitFailureId when Field(row, "UNIT_RESULT") == "watchdog" &&
-                    (reporter == "systemd" || Field(row, "_PID") == "1"):
-                    var userUnit = Field(row, "USER_UNIT");
-                    var service = userUnit ?? Field(row, "UNIT");
-                    if (service is null || !service.EndsWith(".service", StringComparison.Ordinal)) return null;
-                    return new(cursor, "freeze", "systemdWatchdog", (userUnit is null ? "system:" : "user:") + service,
-                        null, service, null, timestamp.Value);
-                default:
-                    return null;
-            }
+                CoredumpId when IsCoredumpReporter(row, reporter) => ParseCrash(row, cursor, timestamp.Value),
+                UnitFailureId when IsWatchdogReporter(row, reporter) => ParseWatchdog(row, cursor, timestamp.Value),
+                _ => null
+            };
         }
         catch (JsonException) { return null; }
+    }
+
+    private static bool IsCoredumpReporter(JsonElement row, string? reporter) =>
+        reporter == "systemd-coredump" ||
+        Field(row, "_SYSTEMD_UNIT") is { } unit && unit.StartsWith("systemd-coredump@", StringComparison.Ordinal) &&
+        unit.EndsWith(".service", StringComparison.Ordinal);
+
+    private static bool IsWatchdogReporter(JsonElement row, string? reporter) =>
+        Field(row, "UNIT_RESULT") == "watchdog" && (reporter == "systemd" || Field(row, "_PID") == "1");
+
+    private static FailureEvent? ParseCrash(JsonElement row, string cursor, DateTimeOffset timestamp)
+    {
+        var executable = Field(row, "COREDUMP_EXE");
+        var name = Path.GetFileName(executable ?? Field(row, "COREDUMP_COMM"));
+        var unit = Field(row, "COREDUMP_USER_UNIT") ?? Field(row, "COREDUMP_UNIT");
+        if (!int.TryParse(Field(row, "COREDUMP_SIGNAL"), NumberStyles.None, CultureInfo.InvariantCulture,
+            out var signal) || signal is < 1 or > 64) return null;
+        var crashTime = CrashTimestamp(timestamp, Timestamp(Field(row, "COREDUMP_TIMESTAMP")));
+        return new(cursor, "crash", "systemdCoredump", executable ?? name ?? unit ?? "", name, unit, signal, crashTime);
+    }
+
+    private static DateTimeOffset CrashTimestamp(DateTimeOffset timestamp, DateTimeOffset? crashTime)
+    {
+        // Preserve journal time if dump metadata is absent or implausible.
+        if (crashTime is not { } observed) return timestamp;
+        var delay = timestamp - observed;
+        return delay >= -TimeSpan.FromSeconds(1) && delay <= TimeSpan.FromMinutes(5) ? observed : timestamp;
+    }
+
+    private static FailureEvent? ParseWatchdog(JsonElement row, string cursor, DateTimeOffset timestamp)
+    {
+        var userUnit = Field(row, "USER_UNIT");
+        var service = userUnit ?? Field(row, "UNIT");
+        if (service is null || !service.EndsWith(".service", StringComparison.Ordinal)) return null;
+        return new(cursor, "freeze", "systemdWatchdog", (userUnit is null ? "system:" : "user:") + service,
+            null, service, null, timestamp);
     }
 
     internal static FailureGroup[] Group(IEnumerable<FailureEvent> events, string? filter) =>
@@ -193,37 +263,34 @@ public static class LinuxFailureJournal
         catch (UnauthorizedAccessException) { return "unknown"; }
     }
 
-    private static async Task<CommandResult> RunAsync(string scope, string[] arguments, CancellationToken token)
+    private static Task<CommandResult> RunAsync(string scope, string[] arguments, CancellationToken token)
+    {
+        var startInfo = new ProcessStartInfo(File.Exists("/usr/bin/journalctl") ? "/usr/bin/journalctl" : "/bin/journalctl")
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { "--" + scope, "--no-pager", "--utc" }
+        };
+        startInfo.Environment["LC_ALL"] = "C";
+        foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+        return ReadCommandAsync(startInfo, TimeSpan.FromSeconds(5), token);
+    }
+
+    internal static async Task<CommandResult> ReadCommandAsync(ProcessStartInfo startInfo, TimeSpan limit,
+        CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo(File.Exists("/usr/bin/journalctl") ? "/usr/bin/journalctl" : "/bin/journalctl")
-            {
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-                ArgumentList = { "--" + scope, "--no-pager", "--utc" }
-            }
-        };
-        process.StartInfo.Environment["LC_ALL"] = "C";
-        foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        timeout.CancelAfter(limit);
+        using var process = new Process { StartInfo = startInfo };
         var started = false;
         try
         {
             process.Start();
             started = true;
-            var stderr = ReadBoundedAsync(process.StandardError, 32_768, timeout.Token);
-            var stdout = ReadBoundedAsync(process.StandardOutput, 4_000_000, timeout.Token);
-            await Task.WhenAll(stderr, stdout);
-            var output = await stdout;
-            var error = await stderr;
+            var streams = await Task.WhenAll(
+                ReadBoundedAsync(process.StandardError, 32_768, timeout.Token),
+                ReadBoundedAsync(process.StandardOutput, 4_000_000, timeout.Token));
             await process.WaitForExitAsync(timeout.Token);
-            if (error.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
-                error.Contains("insufficient", StringComparison.OrdinalIgnoreCase) ||
-                error.Contains("not seeing messages from other users", StringComparison.OrdinalIgnoreCase))
-                return new(process.ExitCode == 0 ? output : null, "accessRestricted");
-            if (error.Contains("No journal files", StringComparison.OrdinalIgnoreCase)) return new(null, "noJournalFiles");
-            return process.ExitCode == 0 ? new(output, null) : new(null, "journalReadFailed");
+            return CommandOutcome(process.ExitCode, streams[1], streams[0]);
         }
         catch (Win32Exception ex) { return new(null, ex.NativeErrorCode == 2 ? "journalctlUnavailable" : "journalStartFailed"); }
         catch (InvalidDataException) { return new(null, "outputLimit"); }
@@ -231,14 +298,29 @@ public static class LinuxFailureJournal
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(null, "journalTimedOut"); }
         finally
         {
-            if (started && !process.HasExited)
-            {
-                try { process.Kill(); }
-                catch (InvalidOperationException) { }
-                await process.WaitForExitAsync(CancellationToken.None);
-            }
+            if (started) await StopCommandAsync(process);
         }
     }
+
+    private static async Task StopCommandAsync(Process process)
+    {
+        if (process.HasExited) return;
+        try { process.Kill(); }
+        catch (InvalidOperationException) { }
+        await process.WaitForExitAsync(CancellationToken.None);
+    }
+
+    internal static CommandResult CommandOutcome(int exitCode, string output, string error)
+    {
+        if (AccessRestricted(error)) return new(exitCode == 0 ? output : null, "accessRestricted");
+        if (error.Contains("No journal files", StringComparison.OrdinalIgnoreCase)) return new(null, "noJournalFiles");
+        return exitCode == 0 ? new(output, null) : new(null, "journalReadFailed");
+    }
+
+    private static bool AccessRestricted(string error) =>
+        error.Contains("permission", StringComparison.OrdinalIgnoreCase) ||
+        error.Contains("insufficient", StringComparison.OrdinalIgnoreCase) ||
+        error.Contains("not seeing messages from other users", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<string> ReadBoundedAsync(StreamReader reader, int limit, CancellationToken token)
     {
@@ -261,6 +343,6 @@ public static class LinuxFailureJournal
         DateTimeOffset? NewestVisibleUtc, bool WindowOverlapsVisibleBounds, bool EventLimitReached, int CandidateRecords, int SkippedRecords);
     internal sealed record FailureSearch(string Status, DateTimeOffset StartUtc, DateTimeOffset EndUtc,
         int MatchedEvents, int MatchedGroups, bool Truncated, FailureGroup[] Groups, JournalCoverage[] Scopes, string CoreDumpHandler);
-    private sealed record CommandResult(string? Output, string? Error);
-    private sealed record ScopeResult(JournalCoverage Coverage, FailureEvent[] Events);
+    internal sealed record CommandResult(string? Output, string? Error);
+    internal sealed record ScopeResult(JournalCoverage Coverage, FailureEvent[] Events);
 }

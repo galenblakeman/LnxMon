@@ -66,135 +66,205 @@ public sealed class LinuxFrameSource : IFrameSource
         var previous = _previous;
         _previous = current;
 
-        var cpuDelta = previous is null ? null : Difference(current.Cpu.Total, previous.Cpu.Total);
-        var elapsed = previous is null ? 0d :
-            (current.MonotonicTimestamp - previous.MonotonicTimestamp) / (double)Stopwatch.Frequency;
-        var intervalValid = elapsed is > 0 and <= 10 && cpuDelta is > 0;
-        var systemCpu = intervalValid && Difference(current.Cpu.Idle, previous!.Cpu.Idle) is { } idleDelta ?
-            Math.Clamp(100d * (cpuDelta!.Value - idleDelta) / cpuDelta.Value, 0, 100) : (double?)null;
-
-        var logical = new double?[current.LogicalCpu.Count];
-        if (intervalValid && previous!.LogicalCpu.Count == current.LogicalCpu.Count)
-        {
-            for (var i = 0; i < logical.Length; i++)
-            {
-                var coreTotal = Difference(current.LogicalCpu[i].Total, previous.LogicalCpu[i].Total);
-                var idle = Difference(current.LogicalCpu[i].Idle, previous.LogicalCpu[i].Idle);
-                if (coreTotal is > 0 && idle is not null)
-                    logical[i] = Math.Clamp(100d * (coreTotal.Value - idle.Value) / coreTotal.Value, 0, 100);
-            }
-        }
-
-        var gpu = _hardware.Gpu(monitoring.HardwareSensors, monitoring.GpuFan, options.GpuDeviceId);
-        var amdDevice = _hardware.ActiveAmdGpuId;
-        var processGpu = _processGpu.Read(amdDevice, current.Processes.Values, elapsed);
-        var processes = new List<ProcessUsage>(current.Processes.Count);
-        foreach (var process in current.Processes.Values)
-        {
-            RawProcess? old = null;
-            previous?.Processes.TryGetValue(process.Pid, out old);
-            var same = old is not null && old.StartMicroseconds == process.StartMicroseconds;
-            var ticks = same ? Difference(process.CpuTicks, old!.CpuTicks) : null;
-            var io = same && elapsed is > 0 and <= 10 && process.IoBytes is { } bytes &&
-                     old!.IoBytes is { } oldBytes ? Difference(bytes, oldBytes) / elapsed : null;
-            var cpuAvailable = intervalValid && ticks is not null;
-            var gpuAvailable = processGpu.TryGetValue(process.Pid, out var gpuPercent);
-            processes.Add(new ProcessUsage(process.Pid, process.StartMicroseconds, process.Name,
-                cpuAvailable ? Math.Clamp(100d * ticks!.Value / cpuDelta!.Value, 0, 100) : 0,
-                process.ResidentBytes, io)
-            {
-                LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds,
-                CpuAvailable = cpuAvailable,
-                ParentProcessId = process.ParentPid,
-                ThreadCount = process.ThreadCount,
-                HandleCount = process.FileDescriptorCount,
-                GpuPercent = gpuAvailable ? gpuPercent : null,
-                GpuId = gpuAvailable ? amdDevice! : "",
-                ImagePath = process.ExecutablePath
-            });
-        }
-
-        var disk = Rate(current.Disk, previous?.Disk, elapsed);
-        var secondaryDisk = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
-        var network = Rate(current.Network, previous?.Network, elapsed);
-        var capacity = _diskCapacity.Read(current.Disk?.Id, current.SecondaryDisk?.Id);
-        if (_sensorsOn != monitoring.HardwareSensors) _diskTemperatures.Clear();
-        _sensorsOn = monitoring.HardwareSensors;
-        var diskTemperatures = _sensorsOn ? _diskTemperatures.Read(current.Disk?.Id, current.SecondaryDisk?.Id) : default;
-        var cpuFan = _hardware.CpuFan(monitoring.CpuFan, _sensorsOn);
-        if (current.Network is not { } currentNetwork || previous?.Network is not { } previousNetwork ||
-            currentNetwork.Id != previousNetwork.Id || currentNetwork.Read < previousNetwork.Read)
-            _networkSessionStart = current.Network?.Read ?? 0;
-        double? CpuShare(ulong value, ulong? old) => intervalValid && old is { } baseline &&
-            Difference(value, baseline) is { } delta ? Math.Clamp(100d * delta / cpuDelta!.Value, 0, 100) : null;
-        var kernel = CpuShare(current.Cpu.Kernel, previous?.Cpu.Kernel);
-        var cpuFrequency = LinuxCpuFrequency.Read(_sysRoot, _procRoot);
-        Volatile.Write(ref _meterReadings, new LinuxMeterReadings(current.Timestamp,
-            CpuShare(current.Cpu.User, previous?.Cpu.User), cpuFan.Rpm, current.MemoryPressure,
-            gpu?.FanRpm, gpu?.FanTargetPercent, gpu?.Watts, cpuFrequency,
-            [.. cpuFan.Channels, .. gpu?.FanChannels ?? []], _hardware.GpuDevices)
-        {
-            GpuClockMhz = gpu?.ClockMhz,
-            NetworkSelection = current.Network?.NetworkSelection
-        });
-        var resources = new ResourceSample
-        {
-            CpuKernelPercent = kernel,
-            CpuClockMhz = cpuFrequency?.Gigahertz * 1000,
-            CpuTemperature = _sensorsOn ? _hardware.CpuTemperature() : null,
-            GpuId = gpu?.Id ?? "",
-            GpuName = gpu?.Name ?? "",
-            GpuPercent = gpu?.Load,
-            GpuMemoryUsedBytes = gpu?.Used,
-            GpuSharedMemoryUsedBytes = gpu?.SharedUsed,
-            GpuMemoryTotalBytes = gpu?.Total,
-            GpuThermals = gpu?.Thermal is { } thermal ? [thermal] : [],
-            TotalMemoryBytes = current.MemoryTotalBytes,
-            AvailableMemoryBytes = current.MemoryAvailableBytes,
-            UsedMemoryBytes = current.MemoryTotalBytes is { } total && current.MemoryAvailableBytes is { } available && available <= total
-                ? total - available : null,
-            CachedBytes = current.MemoryCachedBytes,
-            CompressionStoreBytes = current.CompressedBytes,
-            ProcessCount = (uint)current.Processes.Count,
-            DiskName = current.Disk?.Id ?? "",
-            DiskTemperatureCelsius = diskTemperatures.Primary,
-            DiskReadBytesPerSecond = disk?.Read,
-            DiskWriteBytesPerSecond = disk?.Write,
-            DiskBytesPerSecond = disk is null ? null : disk.Value.Read + disk.Value.Write,
-            DiskActivePercent = disk?.Utilization,
-            DiskResponseSeconds = disk?.ResponseSeconds,
-            DiskQueueLength = disk?.QueueLength,
-            DiskFreeBytes = capacity.Primary?.Available,
-            DiskTotalBytes = capacity.Primary?.Total,
-            SecondaryDiskName = current.SecondaryDisk?.Id ?? "",
-            SecondaryDiskTemperatureCelsius = diskTemperatures.Secondary,
-            SecondaryDiskReadBytesPerSecond = secondaryDisk?.Read,
-            SecondaryDiskWriteBytesPerSecond = secondaryDisk?.Write,
-            SecondaryDiskBytesPerSecond = secondaryDisk is null ? null : secondaryDisk.Value.Read + secondaryDisk.Value.Write,
-            SecondaryDiskActivePercent = secondaryDisk?.Utilization,
-            SecondaryDiskResponseSeconds = secondaryDisk?.ResponseSeconds,
-            SecondaryDiskQueueLength = secondaryDisk?.QueueLength,
-            SecondaryDiskFreeBytes = capacity.Secondary?.Available,
-            SecondaryDiskTotalBytes = capacity.Secondary?.Total,
-            NetworkName = current.Network?.Id ?? "",
-            NetworkId = current.Network?.Id ?? "",
-            LinkBitsPerSecond = current.Network?.LinkBitsPerSecond,
-            ReceiveBytesPerSecond = network?.Read,
-            ReceivedBytesSinceStart = current.Network is { } received ? received.Read - _networkSessionStart : null,
-            SendBytesPerSecond = network?.Write
-        };
-        var sample = new MonitorSample(current.Timestamp, systemCpu, processes,
-            current.UnavailableProcesses, IsGap: !intervalValid,
-            MonotonicTimestamp: current.MonotonicTimestamp)
+        var interval = ReadCpuInterval(current, previous);
+        var gpu = _hardware.Gpu(monitoring.HardwareSensors, monitoring.GpuFan, options.GpuDeviceId) ?? EmptyGpu;
+        var processes = ReadProcessUsage(current, previous, interval);
+        var disks = ReadDisks(current, previous, interval.Elapsed, monitoring.HardwareSensors);
+        var network = ReadNetwork(current.Network, previous?.Network, interval.Elapsed);
+        var cpuFrequency = PublishMeterReadings(current, previous, interval, gpu, monitoring);
+        var resources = BuildResources(current, previous, interval, gpu, cpuFrequency, disks, network);
+        var sample = new MonitorSample(current.Timestamp, interval.Share(current.Cpu.Idle, previous?.Cpu.Idle, idle: true),
+            processes, current.UnavailableProcesses, IsGap: !interval.Valid, MonotonicTimestamp: current.MonotonicTimestamp)
         {
             IndependentProcessReadings = true,
             Resources = resources,
-            IntervalSeconds = intervalValid ? elapsed : 0,
-            IntervalCpuTicks = intervalValid ? (long)(cpuDelta!.Value * 10_000_000d / _reader.ClockTicksPerSecond) : 0,
-            LogicalProcessorPercents = logical
+            IntervalSeconds = interval.Valid ? interval.Elapsed : 0,
+            IntervalCpuTicks = interval.Valid ? (long)(interval.CpuDelta * 10_000_000d / _reader.ClockTicksPerSecond) : 0,
+            LogicalProcessorPercents = ReadLogicalCpu(current, previous, interval.Valid)
         };
         return new CapturedFrame(sample, Error: current.Cpu.Total == 0 ? SamplingError.CpuUnavailable : null)
         { Connections = current.Connections };
+    }
+
+    private static readonly LinuxGpuReading EmptyGpu = new("", "", null, null, null, null);
+
+    private readonly record struct CpuInterval(double Elapsed, ulong CpuDelta, bool Valid)
+    {
+        internal double? Share(ulong current, ulong? previous, bool idle = false)
+        {
+            if (!Valid || previous is not { } baseline || Difference(current, baseline) is not { } delta) return null;
+            return Math.Clamp(100d * (idle ? CpuDelta - delta : delta) / CpuDelta, 0, 100);
+        }
+    }
+
+    private static CpuInterval ReadCpuInterval(RawFrame current, RawFrame? previous)
+    {
+        if (previous is null) return default;
+        var elapsed = (current.MonotonicTimestamp - previous.MonotonicTimestamp) / (double)Stopwatch.Frequency;
+        var cpuDelta = Difference(current.Cpu.Total, previous.Cpu.Total).GetValueOrDefault();
+        return new CpuInterval(elapsed, cpuDelta, IsValidElapsed(elapsed) && cpuDelta > 0);
+    }
+
+    private static bool IsValidElapsed(double elapsed) => elapsed is > 0 and <= 10;
+
+    private static double?[] ReadLogicalCpu(RawFrame current, RawFrame? previous, bool intervalValid)
+    {
+        var logical = new double?[current.LogicalCpu.Count];
+        if (!intervalValid || previous!.LogicalCpu.Count != logical.Length) return logical;
+        for (var i = 0; i < logical.Length; i++)
+        {
+            var core = current.LogicalCpu[i];
+            var baseline = previous.LogicalCpu[i];
+            var total = Difference(core.Total, baseline.Total);
+            var idle = Difference(core.Idle, baseline.Idle);
+            if (total is > 0 && idle is not null)
+                logical[i] = Math.Clamp(100d * (total.Value - idle.Value) / total.Value, 0, 100);
+        }
+        return logical;
+    }
+
+    private List<ProcessUsage> ReadProcessUsage(RawFrame current, RawFrame? previous, CpuInterval interval)
+    {
+        var amdDevice = _hardware.ActiveAmdGpuId;
+        var processGpu = _processGpu.Read(amdDevice, current.Processes.Values, interval.Elapsed);
+        var processes = new List<ProcessUsage>(current.Processes.Count);
+        foreach (var process in current.Processes.Values)
+        {
+            var old = previous?.Processes.GetValueOrDefault(process.Pid);
+            if (old?.StartMicroseconds != process.StartMicroseconds) old = null;
+            var gpuAvailable = processGpu.TryGetValue(process.Pid, out var gpuPercent);
+            processes.Add(CreateProcessUsage(process, old, interval, gpuAvailable ? gpuPercent : null, amdDevice));
+        }
+        return processes;
+    }
+
+    private static ProcessUsage CreateProcessUsage(RawProcess process, RawProcess? old, CpuInterval interval,
+        double? gpuPercent, string? amdDevice)
+    {
+        var cpu = interval.Share(process.CpuTicks, old?.CpuTicks);
+        var io = ProcessIoRate(process, old, interval.Elapsed);
+        return new ProcessUsage(process.Pid, process.StartMicroseconds, process.Name,
+            cpu.GetValueOrDefault(), process.ResidentBytes, io)
+        {
+            LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds,
+            CpuAvailable = cpu.HasValue,
+            ParentProcessId = process.ParentPid,
+            ThreadCount = process.ThreadCount,
+            HandleCount = process.FileDescriptorCount,
+            GpuPercent = gpuPercent,
+            GpuId = gpuPercent.HasValue ? amdDevice! : "",
+            ImagePath = process.ExecutablePath
+        };
+    }
+
+    private static double? ProcessIoRate(RawProcess process, RawProcess? previous, double elapsed)
+    {
+        if (!IsValidElapsed(elapsed)) return null;
+        return CounterDelta(process.IoBytes, previous?.IoBytes) / elapsed;
+    }
+
+    private readonly record struct DiskObservation(string Id, Rates Rates, double? Temperature, ulong? Available, ulong? Total);
+
+    private (DiskObservation Primary, DiskObservation Secondary) ReadDisks(RawFrame current, RawFrame? previous,
+        double elapsed, bool sensors)
+    {
+        var primaryId = current.Disk?.Id;
+        var secondaryId = current.SecondaryDisk?.Id;
+        var primaryRate = Rate(current.Disk, previous?.Disk, elapsed);
+        var secondaryRate = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
+        var capacity = _diskCapacity.Read(primaryId, secondaryId);
+        if (_sensorsOn != sensors) _diskTemperatures.Clear();
+        _sensorsOn = sensors;
+        var temperatures = sensors ? _diskTemperatures.Read(primaryId, secondaryId) : default;
+        return (DiskReading(primaryId, primaryRate, temperatures.Primary, capacity.Primary),
+            DiskReading(secondaryId, secondaryRate, temperatures.Secondary, capacity.Secondary));
+    }
+
+    private static DiskObservation DiskReading(string? id, Rates rates, double? temperature, LinuxDiskCapacity.VolumeCapacity? capacity) =>
+        new(id ?? "", rates, temperature, capacity?.Available, capacity?.Total);
+
+    private readonly record struct NetworkObservation(string Id, long? LinkSpeed, Rates Rates, ulong? SessionBytes);
+
+    private NetworkObservation ReadNetwork(RawCounter? current, RawCounter? previous, double elapsed)
+    {
+        var rate = Rate(current, previous, elapsed);
+        if (current is null)
+        {
+            _networkSessionStart = 0;
+            return new NetworkObservation("", null, rate, null);
+        }
+
+        if (previous is null || current.Id != previous.Id || current.Read < previous.Read)
+            _networkSessionStart = current.Read;
+        return new NetworkObservation(current.Id, current.LinkBitsPerSecond, rate, current.Read - _networkSessionStart);
+    }
+
+    private CpuFrequencyReading? PublishMeterReadings(RawFrame current, RawFrame? previous, CpuInterval interval,
+        LinuxGpuReading gpu, LinuxMonitoringOptions monitoring)
+    {
+        var cpuFan = _hardware.CpuFan(monitoring.CpuFan, _sensorsOn);
+        var cpuFrequency = LinuxCpuFrequency.Read(_sysRoot, _procRoot);
+        Volatile.Write(ref _meterReadings, new LinuxMeterReadings(current.Timestamp,
+            interval.Share(current.Cpu.User, previous?.Cpu.User), cpuFan.Rpm, current.MemoryPressure,
+            gpu.FanRpm, gpu.FanTargetPercent, gpu.Watts, cpuFrequency,
+            [.. cpuFan.Channels, .. gpu.FanChannels], _hardware.GpuDevices)
+        {
+            GpuClockMhz = gpu.ClockMhz,
+            NetworkSelection = current.Network?.NetworkSelection
+        });
+        return cpuFrequency;
+    }
+
+    private ResourceSample BuildResources(RawFrame current, RawFrame? previous, CpuInterval interval,
+        LinuxGpuReading gpu, CpuFrequencyReading? cpuFrequency,
+        (DiskObservation Primary, DiskObservation Secondary) disks, NetworkObservation network)
+    {
+        var (disk, secondary) = disks;
+        return new ResourceSample
+        {
+            CpuKernelPercent = interval.Share(current.Cpu.Kernel, previous?.Cpu.Kernel),
+            CpuClockMhz = cpuFrequency?.Gigahertz * 1000,
+            CpuTemperature = _sensorsOn ? _hardware.CpuTemperature() : null,
+            GpuId = gpu.Id,
+            GpuName = gpu.Name,
+            GpuPercent = gpu.Load,
+            GpuMemoryUsedBytes = gpu.Used,
+            GpuSharedMemoryUsedBytes = gpu.SharedUsed,
+            GpuMemoryTotalBytes = gpu.Total,
+            GpuThermals = gpu.Thermal is { } thermal ? [thermal] : [],
+            TotalMemoryBytes = current.MemoryTotalBytes,
+            AvailableMemoryBytes = current.MemoryAvailableBytes,
+            UsedMemoryBytes = CounterDelta(current.MemoryTotalBytes, current.MemoryAvailableBytes),
+            CachedBytes = current.MemoryCachedBytes,
+            CompressionStoreBytes = current.CompressedBytes,
+            ProcessCount = (uint)current.Processes.Count,
+            DiskName = disk.Id,
+            DiskTemperatureCelsius = disk.Temperature,
+            DiskReadBytesPerSecond = disk.Rates.Read,
+            DiskWriteBytesPerSecond = disk.Rates.Write,
+            DiskBytesPerSecond = disk.Rates.Total,
+            DiskActivePercent = disk.Rates.Utilization,
+            DiskResponseSeconds = disk.Rates.ResponseSeconds,
+            DiskQueueLength = disk.Rates.QueueLength,
+            DiskFreeBytes = disk.Available,
+            DiskTotalBytes = disk.Total,
+            SecondaryDiskName = secondary.Id,
+            SecondaryDiskTemperatureCelsius = secondary.Temperature,
+            SecondaryDiskReadBytesPerSecond = secondary.Rates.Read,
+            SecondaryDiskWriteBytesPerSecond = secondary.Rates.Write,
+            SecondaryDiskBytesPerSecond = secondary.Rates.Total,
+            SecondaryDiskActivePercent = secondary.Rates.Utilization,
+            SecondaryDiskResponseSeconds = secondary.Rates.ResponseSeconds,
+            SecondaryDiskQueueLength = secondary.Rates.QueueLength,
+            SecondaryDiskFreeBytes = secondary.Available,
+            SecondaryDiskTotalBytes = secondary.Total,
+            NetworkName = network.Id,
+            NetworkId = network.Id,
+            LinkBitsPerSecond = network.LinkSpeed,
+            ReceiveBytesPerSecond = network.Rates.Read,
+            ReceivedBytesSinceStart = network.SessionBytes,
+            SendBytesPerSecond = network.Rates.Write
+        };
     }
 
     public void Reset()
@@ -215,22 +285,25 @@ public sealed class LinuxFrameSource : IFrameSource
 
     private static ulong? Difference(ulong current, ulong previous) => current >= previous ? current - previous : null;
 
-    private static Rates? Rate(RawCounter? current, RawCounter? previous, double seconds)
+    private static Rates Rate(RawCounter? current, RawCounter? previous, double seconds)
     {
         if (current is null || previous is null || current.Id != previous.Id || seconds is <= 0 or > 10)
-            return null;
+            return default;
         var read = Difference(current.Read, previous.Read);
         var write = Difference(current.Write, previous.Write);
-        if (read is null || write is null) return null;
-        double? active = current.ActiveMilliseconds is { } now && previous.ActiveMilliseconds is { } before
-            ? Difference(now, before) is { } delta ? Math.Clamp(delta / (seconds * 10d), 0, 100) : null
-            : null;
+        if (read is null || write is null) return default;
+        var active = ActivePercent(current, previous, seconds);
         var operations = CounterDelta(current.Operations, previous.Operations);
         var response = CounterDelta(current.ResponseMilliseconds, previous.ResponseMilliseconds);
         var queued = CounterDelta(current.WeightedMilliseconds, previous.WeightedMilliseconds);
         return new Rates(read.Value / seconds, write.Value / seconds, active,
             operations is > 0 ? response / (operations.Value * 1000d) : null, queued / (seconds * 1000d));
     }
+
+    private static double? ActivePercent(RawCounter current, RawCounter previous, double seconds) =>
+        CounterDelta(current.ActiveMilliseconds, previous.ActiveMilliseconds) is { } delta
+            ? Math.Clamp(delta / (seconds * 10d), 0, 100)
+            : null;
 
     private static ulong? CounterDelta(ulong? current, ulong? previous) =>
         current is { } now && previous is { } before ? Difference(now, before) : null;
@@ -246,7 +319,10 @@ public sealed class LinuxFrameSource : IFrameSource
     [DllImport("libc", EntryPoint = "sysconf")]
     private static extern nint Sysconf(int name);
 
-    private readonly record struct Rates(double Read, double Write, double? Utilization, double? ResponseSeconds, double? QueueLength);
+    private readonly record struct Rates(double? Read, double? Write, double? Utilization, double? ResponseSeconds, double? QueueLength)
+    {
+        internal double? Total => Read + Write;
+    }
 }
 
 public sealed record LinuxMeterReadings(DateTimeOffset Timestamp, double? UserCpuPercent, int? CpuFanRpm,
@@ -298,6 +374,24 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
     {
         var timestamp = DateTimeOffset.UtcNow;
         var clock = Stopwatch.GetTimestamp();
+        var (cpu, cores) = ReadCpuCounters();
+        var memory = ReadMemoryCounters();
+        var (processes, unavailable) = ReadProcesses(monitoring.CollectFileDescriptorCounts);
+        var primaryDisk = ReadDisk(options.PrimaryDrive);
+        var secondaryDisk = options.SecondaryDrive is "" || options.SecondaryDrive == primaryDisk?.Id ? null :
+            ReadDisk(options.SecondaryDrive, primaryDisk?.Id);
+        return new RawFrame(timestamp, clock, cpu, cores,
+            memory.TryGetValue("MemTotal", out var memoryTotal) ? memoryTotal : null,
+            memory.TryGetValue("MemAvailable", out var memoryAvailable) ? memoryAvailable : null,
+            memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
+            primaryDisk, secondaryDisk,
+            _network.Read(options.NetworkInterfaceId, clock), processes, unavailable,
+            monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null, MemoryPressure(),
+            CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
+    }
+
+    private (RawCpu Total, List<RawCpu> Cores) ReadCpuCounters()
+    {
         var cpu = new RawCpu(0, 0);
         var cores = new List<RawCpu>();
         foreach (var line in File.ReadLines(Path.Combine(procRoot, "stat")))
@@ -308,6 +402,11 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             else if (cores.Count > 0) break;
         }
 
+        return (cpu, cores);
+    }
+
+    private Dictionary<string, ulong> ReadMemoryCounters()
+    {
         var memory = new Dictionary<string, ulong>(StringComparer.Ordinal);
         try
         {
@@ -323,6 +422,11 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
 
+        return memory;
+    }
+
+    private (Dictionary<int, RawProcess> Processes, int Unavailable) ReadProcesses(bool collectFileDescriptors)
+    {
         var processes = new Dictionary<int, RawProcess>();
         var unavailable = 0;
         foreach (var path in Directory.EnumerateDirectories(procRoot))
@@ -330,7 +434,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             if (!int.TryParse(Path.GetFileName(path), CultureInfo.InvariantCulture, out var pid)) continue;
             try
             {
-                var process = ParseProcess(path, pid, monitoring.CollectFileDescriptorCounts);
+                var process = ParseProcess(path, pid, collectFileDescriptors);
                 if (process is not null) processes.Add(pid, process);
                 else unavailable++;
             }
@@ -338,17 +442,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             catch (UnauthorizedAccessException) { unavailable++; }
         }
 
-        var primaryDisk = ReadDisk(options.PrimaryDrive);
-        var secondaryDisk = options.SecondaryDrive is "" || options.SecondaryDrive == primaryDisk?.Id ? null :
-            ReadDisk(options.SecondaryDrive, primaryDisk?.Id);
-        return new RawFrame(timestamp, clock, cpu, cores,
-            memory.TryGetValue("MemTotal", out var memoryTotal) ? memoryTotal : null,
-            memory.TryGetValue("MemAvailable", out var memoryAvailable) ? memoryAvailable : null,
-            memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
-            primaryDisk, secondaryDisk,
-            _network.Read(options.NetworkInterfaceId, clock), processes, unavailable,
-            monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null, MemoryPressure(),
-            CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
+        return (processes, unavailable);
     }
 
     private double? MemoryPressure()
@@ -376,6 +470,20 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
     private RawProcess? ParseProcess(string path, int pid, bool collectFileDescriptors)
     {
         var stat = File.ReadAllText(Path.Combine(path, "stat"));
+        if (ParseProcessStat(stat) is not { } parsed) return null;
+        var ioBytes = ReadProcessIoBytes(path);
+        var executable = ReadProcessExecutable(path);
+        var startMicroseconds = parsed.StartTicks * 1_000_000 / clockTicksPerSecond;
+        var descriptors = collectFileDescriptors ? ReadDescriptorCount(path, pid, startMicroseconds) : null;
+        return new RawProcess(pid, parsed.Parent, parsed.Name,
+            startMicroseconds, parsed.CpuTicks, ResidentBytes(parsed.ResidentPages),
+            parsed.Threads, ioBytes, executable, descriptors);
+    }
+
+    private readonly record struct ProcessStat(int Parent, string Name, long StartTicks, ulong CpuTicks, long ResidentPages, long? Threads);
+
+    private static ProcessStat? ParseProcessStat(string stat)
+    {
         var open = stat.IndexOf('(');
         var close = stat.LastIndexOf(')');
         if (open < 0 || close <= open) return null;
@@ -387,7 +495,14 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             !long.TryParse(fields[19], CultureInfo.InvariantCulture, out var start) ||
             !long.TryParse(fields[21], CultureInfo.InvariantCulture, out var residentPages)) return null;
         long? threads = long.TryParse(fields[17], CultureInfo.InvariantCulture, out var count) ? count : null;
-        ulong? ioBytes = null;
+        return new ProcessStat(parent, stat[(open + 1)..close], start, user + system, residentPages, threads);
+    }
+
+    private static ulong? ResidentBytes(long pages) =>
+        pages >= 0 ? (ulong)pages * (ulong)Environment.SystemPageSize : null;
+
+    private static ulong? ReadProcessIoBytes(string path)
+    {
         try
         {
             ulong? read = null, write = null;
@@ -396,31 +511,28 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
                 if (line.StartsWith("read_bytes:", StringComparison.Ordinal)) read = ParseCounter(line);
                 if (line.StartsWith("write_bytes:", StringComparison.Ordinal)) write = ParseCounter(line);
             }
-            if (read is not null && write is not null) ioBytes = read + write;
+            return read + write;
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        string executable;
-        try { executable = new FileInfo(Path.Combine(path, "exe")).LinkTarget ?? ""; }
-        catch (IOException) { executable = ""; }
-        catch (UnauthorizedAccessException) { executable = ""; }
-        var startMicroseconds = start * 1_000_000 / clockTicksPerSecond;
-        long? descriptors = null;
-        if (collectFileDescriptors)
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    private static string ReadProcessExecutable(string path)
+    {
+        try { return new FileInfo(Path.Combine(path, "exe")).LinkTarget ?? ""; }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
+    }
+
+    private long? ReadDescriptorCount(string path, int pid, long startMicroseconds)
+    {
+        try
         {
-            try
-            {
-                var total = Directory.EnumerateFileSystemEntries(Path.Combine(path, "fd")).LongCount();
-                if (ReadStartMicroseconds(procRoot, pid, clockTicksPerSecond) == startMicroseconds)
-                    descriptors = total;
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            var total = Directory.EnumerateFileSystemEntries(Path.Combine(path, "fd")).LongCount();
+            return ReadStartMicroseconds(procRoot, pid, clockTicksPerSecond) == startMicroseconds ? total : null;
         }
-        return new RawProcess(pid, parent, stat[(open + 1)..close],
-            startMicroseconds, user + system,
-            residentPages >= 0 ? (ulong)residentPages * (ulong)Environment.SystemPageSize : null,
-            threads, ioBytes, executable, descriptors);
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
     }
 
     private RawCounter? ReadDisk(string? selected, string? excluded = null)

@@ -129,17 +129,20 @@ public sealed class MeterDetailsStrip : StackPanel
 
     private void OnKeyDown(object? sender, KeyEventArgs args)
     {
-        var height = args.Key switch
-        {
-            Key.Up or Key.Home => 0,
-            Key.Down or Key.End => ExpandedHeight,
-            Key.Space or Key.Enter => DetailsHeight == 0 ? ExpandedHeight : 0,
-            _ => -1
-        };
+        var height = args.Key is Key.Space or Key.Enter
+            ? (DetailsHeight == 0 ? ExpandedHeight : 0)
+            : EndpointHeight(args.Key);
         if (height < 0) return;
         Request(height, true);
         args.Handled = true;
     }
+
+    private static double EndpointHeight(Key key) => key switch
+    {
+        Key.Up or Key.Home => 0,
+        Key.Down or Key.End => ExpandedHeight,
+        _ => -1
+    };
 
     private void Request(double height, bool settled) => HeightRequested?.Invoke(Math.Clamp(height, 0, ExpandedHeight), settled);
 }

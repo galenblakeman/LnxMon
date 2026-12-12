@@ -9,6 +9,33 @@ public sealed class LinuxTrendCsvTests
 {
     [Test]
     [SetCulture("fr-FR")]
+    public void ProbeExportIncludesEachTargetAndLeavesMissingLatencyBlank()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"lnxmon-probes-{Guid.NewGuid():N}.csv");
+        try
+        {
+            var empty = new ResourceTrendBucket(DateTimeOffset.UnixEpoch, new Dictionary<ResourceTrendMetric, ResourceTrendValue>());
+            var observed = empty with
+            {
+                NetworkProbes =
+                [
+                    new("fixture.local", 2, 1, 0, 5, 3),
+                    new("timeout.local", 0, 1, 1, 0, null)
+                ]
+            };
+            LinuxTrendCsv.Write(path, [empty, observed], null);
+            Assert.That(File.ReadAllLines(path), Is.EqualTo(new[]
+            {
+                "minute_utc,target,replies,timeouts,unavailable,average_round_trip_ms,peak_round_trip_ms",
+                "1970-01-01T00:00:00.0000000Z,\"fixture.local\",2,1,0,2.5,3",
+                "1970-01-01T00:00:00.0000000Z,\"timeout.local\",0,1,1,,"
+            }));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Test]
+    [SetCulture("fr-FR")]
     public void ResourceExportUsesInvariantNumbersAndQuotesDeviceLabels()
     {
         var path = Path.Combine(Path.GetTempPath(), $"lnxmon-trends-{Guid.NewGuid():N}.csv");

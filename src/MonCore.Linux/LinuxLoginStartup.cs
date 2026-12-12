@@ -9,15 +9,23 @@ public sealed class LinuxLoginStartup(string path, string executable, string? as
 
     public static LinuxLoginStartup Current(string entryAssembly)
     {
-        var home = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        if (!Path.IsPathFullyQualified(home ?? ""))
-            home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-        var executable = Environment.ProcessPath ?? "";
-        var appImage = Environment.GetEnvironmentVariable("APPIMAGE");
-        if (Path.IsPathFullyQualified(appImage ?? "") && File.Exists(appImage))
-            executable = appImage!;
-        var entry = Path.Combine(home!, "autostart", "io.github.galenblakeman.LnxMon.desktop");
+        var executable = LoginExecutable();
+        var entry = Path.Combine(LoginConfigDirectory(), "autostart", "io.github.galenblakeman.LnxMon.desktop");
         return new LinuxLoginStartup(entry, executable, Path.GetFileName(executable) == "dotnet" ? entryAssembly : null);
+    }
+
+    private static string LoginConfigDirectory()
+    {
+        var home = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        return Path.IsPathFullyQualified(home ?? "") ? home! :
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+    }
+
+    private static string LoginExecutable()
+    {
+        var appImage = Environment.GetEnvironmentVariable("APPIMAGE");
+        return Path.IsPathFullyQualified(appImage ?? "") && File.Exists(appImage)
+            ? appImage! : Environment.ProcessPath ?? "";
     }
 
     public bool IsEnabled()

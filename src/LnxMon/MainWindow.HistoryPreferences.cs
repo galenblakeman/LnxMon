@@ -33,27 +33,28 @@ public partial class MainWindow
     private async Task ApplyHistoryStorageChangesAsync(HistoryPreferences previous)
     {
         if (!OperatingSystem.IsLinux()) return;
-        var history = !_historyPreferences.KeepAcrossRestarts && previous.KeepAcrossRestarts
-            ? QueueLiveHistoryDeleteAsync()
-            : _historyPreferences.KeepAcrossRestarts && (!previous.KeepAcrossRestarts ||
-                previous.RetentionMinutes != _historyPreferences.RetentionMinutes)
-                ? SaveLiveHistoryAsync() : Task.CompletedTask;
-        Task trends = Task.CompletedTask;
-        if (previous.KeepTrends != _historyPreferences.KeepTrends)
-        {
-            if (_historyPreferences.KeepTrends)
-            {
-                _trendArchiveGeneration++;
-                _trends = new ResourceTrendArchive();
-                _lastTrendSave = Environment.TickCount64;
-                RefreshTrendControls();
-            }
-            else
-            {
-                trends = ClearTrendArchiveAsync();
-            }
-        }
-        await Task.WhenAll(history, trends);
+        await Task.WhenAll(ApplyLiveHistoryStorageChanges(previous), ApplyTrendStorageChanges(previous));
+    }
+
+    private Task ApplyLiveHistoryStorageChanges(HistoryPreferences previous)
+    {
+        if (!_historyPreferences.KeepAcrossRestarts)
+            return previous.KeepAcrossRestarts ? QueueLiveHistoryDeleteAsync() : Task.CompletedTask;
+        if (!previous.KeepAcrossRestarts || previous.RetentionMinutes != _historyPreferences.RetentionMinutes)
+            return SaveLiveHistoryAsync();
+        return Task.CompletedTask;
+    }
+
+    private Task ApplyTrendStorageChanges(HistoryPreferences previous)
+    {
+        if (previous.KeepTrends == _historyPreferences.KeepTrends) return Task.CompletedTask;
+        if (!_historyPreferences.KeepTrends) return ClearTrendArchiveAsync();
+
+        _trendArchiveGeneration++;
+        _trends = new ResourceTrendArchive();
+        _lastTrendSave = Environment.TickCount64;
+        RefreshTrendControls();
+        return Task.CompletedTask;
     }
 
     private Task QueueLiveHistoryDeleteAsync()

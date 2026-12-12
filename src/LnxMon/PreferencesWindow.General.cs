@@ -39,7 +39,7 @@ public partial class PreferencesWindow
             });
             LoginStatus.IsVisible = false;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsPreferenceIoError(ex))
         {
             OpenAtLogin.IsChecked = previous;
             LoginStatus.IsVisible = true;
@@ -51,4 +51,6 @@ public partial class PreferencesWindow
             OpenAtLogin.IsEnabled = true;
         }
     }
+
+    private static bool IsPreferenceIoError(Exception error) => error is IOException or UnauthorizedAccessException;
 }

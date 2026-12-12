@@ -7,6 +7,137 @@ namespace MonCore.Linux.Tests;
 [TestFixture]
 public sealed class LinuxServiceInventoryTests
 {
+    [TestCase(LinuxServiceAction.Start, "start", null)]
+    [TestCase(LinuxServiceAction.Stop, "stop", "denied")]
+    [TestCase(LinuxServiceAction.Restart, "restart", null)]
+    public async Task ServiceActionsQueueAnExactUnitAndPreserveRunnerErrors(LinuxServiceAction action, string command, string? error)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var result = await LinuxServiceInventory.QueueActionAsync(action, "worker@fixture.service", (args, token) =>
+        {
+            Assert.That(args, Is.EqualTo(new[] { command, "--no-block", "--", "worker@fixture.service" }));
+            Assert.That(token, Is.EqualTo(cancellation.Token));
+            return Task.FromResult(((string?)null, error));
+        }, cancellation.Token);
+        Assert.That(result, Is.EqualTo(error));
+    }
+
+    [Test]
+    public async Task InvalidServiceActionsNeverReachTheCommandRunner()
+    {
+        static Task<(string? Output, string? Error)> UnexpectedCommand(string[] args, CancellationToken token) =>
+            throw new InvalidOperationException("The runner must not be called.");
+        var result = await LinuxServiceInventory.QueueActionAsync(LinuxServiceAction.Start, "worker@.service",
+            UnexpectedCommand, CancellationToken.None);
+        Assert.That(result, Is.EqualTo("Select an exact, instantiated service unit."));
+        Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => LinuxServiceInventory.QueueActionAsync(
+            (LinuxServiceAction)99, "worker.service", UnexpectedCommand, CancellationToken.None));
+    }
+
+    [TestCase("17 worker.service start waiting", null, 1)]
+    [TestCase(null, "manager unavailable", 0)]
+    [TestCase(null, null, 0)]
+    public async Task JobsReadPassesScopeArgumentsAndPreservesTheRunnerResult(string? output, string? error, int count)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var result = await LinuxServiceInventory.ReadJobsAsync((args, token) =>
+        {
+            Assert.That(args, Is.EqualTo(new[] { "list-jobs", "--no-legend", "--plain" }));
+            Assert.That(token, Is.EqualTo(cancellation.Token));
+            return Task.FromResult((output, error));
+        }, cancellation.Token);
+
+        Assert.That(result.Error, Is.EqualTo(error));
+        Assert.That(result.Jobs, Has.Count.EqualTo(count));
+        if (count != 0) Assert.That(result.Jobs.Single(), Is.EqualTo(new LinuxServiceJob(17, "worker.service", "start", "waiting")));
+    }
+
+    [Test]
+    public void UnifiedProcessGroupRequiresTheSameProcessStartToken()
+    {
+        var root = Directory.CreateTempSubdirectory("lnxmon-cgroup-");
+        try
+        {
+            var process = root.CreateSubdirectory("42");
+            var fields = Enumerable.Repeat("0", 22).ToArray();
+            fields[0] = "S";
+            fields[19] = "120";
+            File.WriteAllText(Path.Combine(process.FullName, "stat"), $"42 (fixture) {string.Join(" ", fields)}");
+            var cgroup = Path.Combine(process.FullName, "cgroup");
+            File.WriteAllText(cgroup, "4:cpu:/legacy\n0::/system.slice/fixture.service\n");
+            var identity = new ProcessLifetimeIdentity(42, 1_200_000, ProcessLifetimeDomain.UnixMicroseconds);
+            Assert.That(LinuxServiceInventory.ReadUnifiedProcessGroup(identity, root.FullName, 100),
+                Is.EqualTo("/system.slice/fixture.service"));
+            var stale = new ProcessLifetimeIdentity(42, 1_200_001, ProcessLifetimeDomain.UnixMicroseconds);
+            Assert.That(LinuxServiceInventory.ReadUnifiedProcessGroup(stale, root.FullName, 100), Is.Null);
+
+            File.WriteAllText(cgroup, "4:cpu:/legacy\n");
+            Assert.That(LinuxServiceInventory.ReadUnifiedProcessGroup(identity, root.FullName, 100), Is.Null);
+            File.Delete(cgroup);
+            Assert.That(LinuxServiceInventory.ReadUnifiedProcessGroup(identity, root.FullName, 100), Is.Null);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Platform(Include = "Linux")]
+    [TestCase(false, "--system")]
+    [TestCase(true, "--user")]
+    public async Task CommandRunnerPreservesScopeLocaleAndArgumentBoundaries(bool user, string scope)
+    {
+        var result = await RunFixtureCommand("printf '%s\\n' \"$LC_ALL\" \"$@\"", user, ["argument with spaces"]);
+        Assert.That(result.Error, Is.Null);
+        Assert.That(result.Output!.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+            Is.EqualTo(new[] { "C", scope, "--no-pager", "--no-ask-password", "argument with spaces" }));
+    }
+
+    [Platform(Include = "Linux")]
+    [TestCase("printf '  denied  ' >&2; exit 9", "denied")]
+    [TestCase("exit 9", "systemctl failed")]
+    [TestCase("head -c 2000001 /dev/zero", "systemctl output exceeds scan limit")]
+    public async Task CommandRunnerReportsExitAndOutputErrors(string script, string expected)
+    {
+        var result = await RunFixtureCommand(script, user: false, []);
+        Assert.That(result.Output, Is.Null);
+        Assert.That(result.Error, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task CommandRunnerReportsUnavailableExecutable()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "missing-executable");
+        var result = await LinuxServiceInventory.RunAsync(missing, false, [], CancellationToken.None);
+        Assert.That(result.Output, Is.Null);
+        Assert.That(result.Error, Does.StartWith("systemctl unavailable:"));
+    }
+
+    [Test]
+    [Platform(Include = "Linux")]
+    public async Task CommandRunnerDistinguishesTimeoutFromCallerCancellation()
+    {
+        var timeout = await RunFixtureCommand("exec /bin/sleep 30", user: false, []);
+        Assert.That(timeout.Output, Is.Null);
+        Assert.That(timeout.Error, Is.EqualTo("systemctl timed out"));
+
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await RunFixtureCommand("exec /bin/sleep 30", user: false, [], cancel.Token));
+    }
+
+    private static async Task<(string? Output, string? Error)> RunFixtureCommand(string command, bool user,
+        string[] arguments, CancellationToken token = default)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var folder = Directory.CreateTempSubdirectory("lnxmon-service-command-");
+        try
+        {
+            var script = Path.Combine(folder.FullName, "systemctl-fixture");
+            File.WriteAllText(script, $"#!/bin/sh\n{command}\n");
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            return await LinuxServiceInventory.RunAsync(script, user, arguments, token);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [Test]
     public void WorkerTotalsFollowTheObservedTreeAndStopAtOtherServiceHosts()
     {
@@ -118,6 +249,51 @@ public sealed class LinuxServiceInventoryTests
                 Is.EqualTo(new ProcessLifetimeIdentity(42, 1_540_000, ProcessLifetimeDomain.UnixMicroseconds)));
         }
         finally { proc.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task InventoryBatchesActiveUnitsAndKeepsVerifiedIdentityWhenALaterBatchFails()
+    {
+        var proc = Directory.CreateTempSubdirectory("lnxmon-service-inventory-");
+        try
+        {
+            var directory = proc.CreateSubdirectory("42").FullName;
+            var fields = Enumerable.Repeat("0", 22).ToArray();
+            fields[0] = "S";
+            fields[19] = "154";
+            File.WriteAllText(Path.Combine(directory, "stat"), $"42 (fixture) {string.Join(" ", fields)}");
+            File.WriteAllText(Path.Combine(directory, "cgroup"), "0::/system.slice/unit-00.service");
+
+            var live = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0, 65).Select(index =>
+                new { unit = $"unit-{index:00}.service", load = "loaded", active = "active", sub = "running" })
+                .Append(new { unit = "idle.service", load = "loaded", active = "inactive", sub = "dead" }));
+            var batches = new List<string[]>();
+            var result = await LinuxServiceInventory.ReadInventoryAsync((arguments, _) =>
+            {
+                if (arguments[0] == "list-units") return Task.FromResult<(string?, string?)>((live, null));
+                if (arguments[0] == "list-unit-files") return Task.FromResult<(string?, string?)>((
+                    """
+                    [{"unit_file":"unit-00.service","state":"enabled"},{"unit_file":"installed.service","state":"disabled"}]
+                    """, null));
+                batches.Add(arguments.Skip(3).ToArray());
+                return batches.Count == 1
+                    ? Task.FromResult<(string?, string?)>(("Id=unit-00.service\nMainPID=42\nControlGroup=/system.slice/unit-00.service", null))
+                    : Task.FromResult<(string?, string?)>((null, "fixture lookup failed"));
+            }, CancellationToken.None, proc.FullName, ticksPerSecond: 100);
+
+            Assert.That(batches.Select(batch => batch.Length), Is.EqualTo(new[] { 64, 1 }));
+            Assert.That(batches.SelectMany(batch => batch), Does.Not.Contain("idle.service"));
+            Assert.That(result.Services.Select(service => service.Unit), Does.Contain("installed.service"));
+            var verified = result.Services.Single(service => service.Unit == "unit-00.service");
+            Assert.That(verified.Enablement, Is.EqualTo("enabled"));
+            Assert.That(verified.MainProcess,
+                Is.EqualTo(new ProcessLifetimeIdentity(42, 1_540_000, ProcessLifetimeDomain.UnixMicroseconds)));
+            Assert.That(result.Services.Count(service => service.MainProcess is not null), Is.EqualTo(1));
+        }
+        finally
+        {
+            proc.Delete(recursive: true);
+        }
     }
 
     [TestCase("worker.service", true)]

@@ -18,8 +18,19 @@ internal sealed class LinuxProcessGpu(string procRoot, long clockTicksPerSecond)
         var baseline = _previous;
         _previous = [];
         var rates = new Dictionary<int, double>();
-        if (device is null) return rates;
+        if (device is null || !CollectClients(device, processes) || elapsed is <= 0 or > 10) return rates;
+        foreach (var (key, client) in _previous)
+        {
+            if (client.Owner is not { } owner || !baseline.TryGetValue(key, out var old) ||
+                !HasSameOwner(owner, old.Owner)) continue;
+            if (ReadEngineDelta(client, old) is { } delta)
+                rates[owner.Pid] = rates.GetValueOrDefault(owner.Pid) + delta / (elapsed * 10_000_000);
+        }
+        return rates;
+    }
 
+    private bool CollectClients(string device, IEnumerable<RawProcess> processes)
+    {
         var budget = DescriptorBudget;
         foreach (var process in processes)
         {
@@ -27,7 +38,7 @@ internal sealed class LinuxProcessGpu(string procRoot, long clockTicksPerSecond)
             if (budget < 0)
             {
                 _previous.Clear();
-                return rates;
+                return false;
             }
 
             foreach (var (id, engines) in clients)
@@ -38,34 +49,27 @@ internal sealed class LinuxProcessGpu(string procRoot, long clockTicksPerSecond)
                     _previous[key] = new Client(null, engines);
             }
         }
+        return true;
+    }
 
-        if (elapsed is <= 0 or > 10) return rates;
-        foreach (var (key, client) in _previous)
+    private static bool HasSameOwner(RawProcess owner, RawProcess? previous) =>
+        previous is not null && owner.Pid == previous.Pid &&
+        owner.StartMicroseconds == previous.StartMicroseconds && owner.ExecutablePath == previous.ExecutablePath;
+
+    private static double? ReadEngineDelta(Client current, Client previous)
+    {
+        double? delta = null;
+        foreach (var (engine, nanoseconds) in current.Engines)
         {
-            if (client.Owner is not { } owner || !baseline.TryGetValue(key, out var old) ||
-                old.Owner is not { } oldOwner || owner.Pid != oldOwner.Pid ||
-                owner.StartMicroseconds != oldOwner.StartMicroseconds || owner.ExecutablePath != oldOwner.ExecutablePath)
-                continue;
-
-            double delta = 0;
-            var matched = false;
-            foreach (var (engine, nanoseconds) in client.Engines)
+            if (!previous.Engines.TryGetValue(engine, out var before)) continue;
+            if (nanoseconds < before)
             {
-                if (!old.Engines.TryGetValue(engine, out var before)) continue;
-                if (nanoseconds < before)
-                {
-                    client.Engines[engine] = before;
-                    continue;
-                }
-
-                delta += nanoseconds - before;
-                matched = true;
+                current.Engines[engine] = before;
+                continue;
             }
-
-            if (matched)
-                rates[owner.Pid] = rates.GetValueOrDefault(owner.Pid) + delta / (elapsed * 10_000_000);
+            delta = delta.GetValueOrDefault() + (nanoseconds - before);
         }
-        return rates;
+        return delta;
     }
 
     private Dictionary<uint, Dictionary<string, ulong>> ReadClients(RawProcess process, string device, ref int budget)

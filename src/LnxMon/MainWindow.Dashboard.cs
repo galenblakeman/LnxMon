@@ -1,3 +1,4 @@
+using MonCore.Linux;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -146,14 +147,7 @@ public partial class MainWindow
     private void UpdateChartOptions()
     {
         var focused = ResourceHistoryChart.FocusResource(LiveChart.Mode);
-        var applicable = LiveChart.Mode switch
-        {
-            HistoryChartMode.LogicalProcessors => ChartResource.Cpu,
-            HistoryChartMode.Temperatures => ChartResource.Cpu | ChartResource.Gpu | ChartResource.Disk |
-                (_devices.SecondaryDiskEnabled ? ChartResource.SecondDisk : ChartResource.None),
-            _ => ChartResource.All
-        };
-        if (!_devices.SecondaryDiskEnabled) applicable &= ~ChartResource.SecondDisk;
+        var applicable = ApplicableChartResources();
         var resources = focused == ChartResource.None
             ? _overviewResources : _focusResources.GetValueOrDefault(LiveChart.Mode, focused);
         LiveChart.VisibleResources = (resources & applicable) | focused;
@@ -163,6 +157,17 @@ public partial class MainWindow
             box.IsEnabled = resource != focused;
             box.IsChecked = (LiveChart.VisibleResources & resource) != 0;
         }
+    }
+
+    private ChartResource ApplicableChartResources()
+    {
+        var resources = LiveChart.Mode switch
+        {
+            HistoryChartMode.LogicalProcessors => ChartResource.Cpu,
+            HistoryChartMode.Temperatures => ChartResource.Cpu | ChartResource.Gpu | ChartResource.Disk | ChartResource.SecondDisk,
+            _ => ChartResource.All
+        };
+        return _devices.SecondaryDiskEnabled ? resources : resources & ~ChartResource.SecondDisk;
     }
 
     private void ToggleChartPause()
@@ -207,7 +212,7 @@ public partial class MainWindow
 
     private void SetPanelCollapsed(bool chart, bool collapsed)
     {
-        if (!_chartCollapsed && !_activityCollapsed && !CompactMenu.IsChecked)
+        if (HasExpandedDashboardPanels())
         {
             _chartHeight = DashboardLayout.RowDefinitions[1].Height;
             _activityHeight = DashboardLayout.RowDefinitions[3].Height;
@@ -228,24 +233,38 @@ public partial class MainWindow
         ActivityFooter.IsVisible = !_activityCollapsed;
         DashboardGrip.IsVisible = DashboardSplitter.IsVisible = full && !_chartCollapsed && !_activityCollapsed;
         UpdateDashboardMinimumHeights();
-        ActivityPanel.Height = _activityCollapsed ? 41 : double.NaN;
-        DashboardLayout.RowDefinitions[1].Height = !full || _chartCollapsed ? GridLength.Auto : _chartHeight;
-        DashboardLayout.RowDefinitions[3].Height = !full || _activityCollapsed ? GridLength.Auto : _activityHeight;
+        ApplyDashboardRowSizes(full);
         SetChevron(ToggleChartPanel, "chart", _chartCollapsed);
         SetChevron(ToggleActivityPanel, "activity", _activityCollapsed, expandsUpward: true);
     }
 
+    private void ApplyDashboardRowSizes(bool full)
+    {
+        ActivityPanel.Height = _activityCollapsed ? 41 : double.NaN;
+        DashboardLayout.RowDefinitions[1].Height = DashboardRowHeight(full, _chartCollapsed, _chartHeight);
+        DashboardLayout.RowDefinitions[3].Height = DashboardRowHeight(full, _activityCollapsed, _activityHeight);
+    }
+
+    private static GridLength DashboardRowHeight(bool full, bool collapsed, GridLength expanded) =>
+        full && !collapsed ? expanded : GridLength.Auto;
+
     private void UpdateDashboardMinimumHeights()
     {
         var stacked = ActivityActionsLayout.Classes.Contains("stackedActions") && !_activityCollapsed;
-        var reserveJobsSpace = CurrentActivity == ActivityTab.Jobs && !_activityCollapsed && !_chartCollapsed &&
-            ActivityActionButtons.Children.Count > 0 &&
-            !CompactMenu.IsChecked && Bounds.Height is > 0 and <= 660;
-        var chartLimit = reserveJobsSpace ? 124 + Math.Max(0, Bounds.Height - MinHeight) * 2 : double.PositiveInfinity;
-        LiveChartPanel.MinHeight = _chartCollapsed ? 0 : reserveJobsSpace ? 124 : stacked ? 130 : 156;
-        DashboardLayout.RowDefinitions[1].MaxHeight = chartLimit;
+        var reserveJobsSpace = ShouldReserveJobsSpace();
+        LiveChartPanel.MinHeight = ChartPanelMinimum(stacked, reserveJobsSpace);
+        DashboardLayout.RowDefinitions[1].MaxHeight =
+            reserveJobsSpace ? 124 + Math.Max(0, Bounds.Height - MinHeight) * 2 : double.PositiveInfinity;
         ActivityPanel.MinHeight = _activityCollapsed ? 0 : stacked ? 235 : 155;
     }
+
+    private bool ShouldReserveJobsSpace() => CurrentActivity == ActivityTab.Jobs &&
+        ActivityActionButtons.Children.Count > 0 && HasExpandedDashboardPanels() && Bounds.Height is > 0 and <= 660;
+
+    private bool HasExpandedDashboardPanels() => !_activityCollapsed && !_chartCollapsed && !CompactMenu.IsChecked;
+
+    private double ChartPanelMinimum(bool stacked, bool reserveJobsSpace) =>
+        _chartCollapsed ? 0 : reserveJobsSpace ? 124 : stacked ? 130 : 156;
 
     private static void SetChevron(Button button, string section, bool collapsed, bool expandsUpward = false)
     {
@@ -269,7 +288,7 @@ public partial class MainWindow
         if (!LiveChart.IsVisible || !LiveChartPanel.IsVisible) return;
         IReadOnlyCollection<MonitorSample> samples = _pausedChartSamples is { } paused ? paused : _chartSamples;
         if (samples.Count == 0) return;
-        var end = _pausedChartSamples is { Length: > 0 } frozen ? frozen[^1].Timestamp : _chartSamples.Last().Timestamp;
+        var end = samples.Last().Timestamp;
         var cutoff = end.AddMinutes(-ChartRangeMinutes[_liveRangeIndex]);
         LiveChart.LiveTimeAxis = _pausedChartSamples is null;
         LiveChart.WindowStart = cutoff;
@@ -277,27 +296,25 @@ public partial class MainWindow
         LiveChart.Samples = samples.Where(sample => sample.Timestamp >= cutoff).ToArray();
     }
 
-    private static string ChartLegend(HistoryChartMode mode) => mode switch
-        {
-            HistoryChartMode.Overview => "CPU · Memory · Disk activity · GPU",
-            HistoryChartMode.Cpu => "All processors · %",
-            HistoryChartMode.Memory => "Used memory · %",
-            HistoryChartMode.DiskActivity => "Disk 1 · Disk color   Disk 2 · Gold   %",
-            HistoryChartMode.DiskThroughput => "Disk 1 · Disk color   Disk 2 · Gold   total bytes/s",
-            HistoryChartMode.DiskLatency => "Disk 1 · Disk color   Disk 2 · Gold   ms per completed I/O",
-            HistoryChartMode.Temperatures => "CPU · Disk 1 · Disk 2 · GPU temperatures",
-            _ => "Receive · Network color   Send · Memory color   bytes/s"
-        };
+    private static readonly Dictionary<HistoryChartMode, string> ChartLegends = new()
+    {
+        [HistoryChartMode.Overview] = "CPU · Memory · Disk activity · GPU",
+        [HistoryChartMode.Cpu] = "All processors · %",
+        [HistoryChartMode.Memory] = "Used memory · %",
+        [HistoryChartMode.DiskActivity] = "Disk 1 · Disk color   Disk 2 · Gold   %",
+        [HistoryChartMode.DiskThroughput] = "Disk 1 · Disk color   Disk 2 · Gold   total bytes/s",
+        [HistoryChartMode.DiskLatency] = "Disk 1 · Disk color   Disk 2 · Gold   ms per completed I/O",
+        [HistoryChartMode.Temperatures] = "CPU · Disk 1 · Disk 2 · GPU temperatures"
+    };
+
+    private static string ChartLegend(HistoryChartMode mode) =>
+        ChartLegends.GetValueOrDefault(mode, "Receive · Network color   Send · Memory color   bytes/s");
 
     private void ShowDashboardSample(MonitorSample sample)
     {
-        if (_liveChartSnapshot && LiveChart.Selected is { } snapshot) sample = snapshot;
+        sample = DashboardSample(sample);
         var resources = sample.Resources;
-        var cutoff = sample.Timestamp.AddMinutes(-_appearance.Peak);
-        IEnumerable<MonitorSample> history = _liveChartSnapshot && _pausedChartSamples is { } held ? held : _chartSamples;
-        var recent = history.Reverse()
-            .SkipWhile(observation => observation.Timestamp > sample.Timestamp)
-            .TakeWhile(observation => !observation.IsGap && observation.Timestamp >= cutoff).ToArray();
+        var recent = DashboardPeakWindow(sample);
         MonitorSample PeakSample(Func<MonitorSample, double?> value) =>
             recent.TakeWhile(observation => value(observation) is not null).MaxBy(value) ?? sample;
         void ShowPercent(MeterGauge gauge, Func<MonitorSample, double?> value, string detail,
@@ -306,28 +323,14 @@ public partial class MainWindow
             var reading = value(sample);
             var atPeak = PeakSample(value);
             var peak = value(atPeak);
-            var peakText = reading is not null && peak is not null ? nativePeak?.Invoke(atPeak) ?? GaugePercent(peak) : null;
-            var tip = reading is null ? null : new MeterPeak(_appearance.Peak, GaugePercent(peak), peakText,
-                peak is null ? null : atPeak.Timestamp, "0–100%");
+            var peakText = DashboardPercentPeakText(reading, peak, atPeak, nativePeak);
+            var tip = reading is null ? null : DashboardPercentPeak(peak, peakText, atPeak.Timestamp);
             gauge.Update(reading / 100, peak / 100, GaugePercent(reading), detail, peakText, tip, sample);
         }
 
-        var second = _devices.SecondaryDiskEnabled &&
-            (!string.IsNullOrEmpty(_devices.SecondaryDisk) || resources.SecondaryDiskName.Length != 0);
-        if (SecondaryDiskMeter.IsVisible != second)
-        {
-            SecondaryDiskMeter.IsVisible = second;
-            GaugeStrip.Columns = second ? 6 : 5;
-            MeterDetails.SetSecondDisk(second);
-            DiskGauge.Title = second ? "Disk 1" : "Disk";
-        }
-
+        var second = ConfigureSecondDiskMeter(resources);
         var liveReadings = LiveMeterReadings(sample);
-        var frequency = liveReadings?.CpuFrequency;
-        var cpuDetail = frequency is not null ? CpuSpeed(frequency) :
-            $"{sample.LogicalProcessorPercents?.Count ?? Environment.ProcessorCount} logical CPUs";
-        if (resources.CpuTemperature is { } cpu)
-            cpuDetail = frequency is null ? Temperature(cpu.Celsius) : $"{cpuDetail} · {Temperature(cpu.Celsius)}";
+        var cpuDetail = DashboardCpuDetail(sample, liveReadings);
         ShowPercent(CpuGauge, observation => observation.TotalCpuPercent, cpuDetail);
         ShowPercent(MemoryGauge, observation => observation.Resources.MemoryPercent,
             $"{Size(resources.UsedMemoryBytes)} / {Size(resources.TotalMemoryBytes)}",
@@ -344,28 +347,98 @@ public partial class MainWindow
                 observation => observation.Resources.SecondaryDiskBytesPerSecond is { } rate ? Rate(rate) : null);
         }
 
-        double? Receive(MonitorSample observation) => observation.Resources.NetworkId == resources.NetworkId
-            ? observation.Resources.ReceiveBytesPerSecond : null;
-        var rx = Receive(sample);
-        var networkPeakSample = PeakSample(Receive);
-        var networkPeak = rx is null ? null : Receive(networkPeakSample);
-        var scale = MeterNetworkScale(networkPeak.GetValueOrDefault());
-        NetworkGauge.Update(rx / scale, networkPeak / scale, Rate(rx),
-            resources.NetworkName.Length == 0 ? "Unavailable" : $"↑ {Rate(resources.SendBytesPerSecond)}",
-            networkPeak is null ? null : Rate(networkPeak),
-            rx is null ? null : new MeterPeak(_appearance.Peak, Rate(networkPeak), null,
-                networkPeak is null ? null : networkPeakSample.Timestamp, $"0–{Rate(scale)}"), sample);
-
-        var gpuTemperature = resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius;
-        var gpuDetail = gpuTemperature is { } gpu ? Temperature(gpu) :
-            resources.GpuName.Length == 0 ? "Unavailable" : resources.GpuName;
-        if (liveReadings?.GpuClockMhz is { } clockMhz)
-            gpuDetail = gpuTemperature is null ? GpuClock(clockMhz) : $"{GpuClock(clockMhz)} · {gpuDetail}";
+        ShowDashboardNetwork(sample, PeakSample);
+        var gpuDetail = DashboardGpuDetail(resources, liveReadings);
         ShowPercent(GpuGauge, observation => observation.Resources.GpuId == resources.GpuId ? observation.Resources.GpuPercent : null,
             gpuDetail,
             observation => observation.Resources.GpuMemoryUsedBytes is { } bytes ? Size(bytes) : null);
         if (MeterDetails.DetailsHeight > 0) UpdateMeterReadouts(sample);
         UpdatePreferenceReadings(sample);
     }
+
+    private MonitorSample DashboardSample(MonitorSample sample) =>
+        _liveChartSnapshot && LiveChart.Selected is { } held ? held : sample;
+
+    private static string? DashboardPercentPeakText(double? reading, double? peak, MonitorSample sample,
+        Func<MonitorSample, string?>? nativePeak) =>
+        reading is not null && peak is not null ? nativePeak?.Invoke(sample) ?? GaugePercent(peak) : null;
+
+    private MeterPeak DashboardPercentPeak(double? value, string? native, DateTimeOffset timestamp) =>
+        new(_appearance.Peak, GaugePercent(value), native, value is null ? null : timestamp, "0–100%");
+
+    private MonitorSample[] DashboardPeakWindow(MonitorSample sample)
+    {
+        var cutoff = sample.Timestamp.AddMinutes(-_appearance.Peak);
+        IEnumerable<MonitorSample> history = _liveChartSnapshot && _pausedChartSamples is { } held ? held : _chartSamples;
+        return history.Reverse()
+            .SkipWhile(observation => observation.Timestamp > sample.Timestamp)
+            .TakeWhile(observation => !observation.IsGap && observation.Timestamp >= cutoff).ToArray();
+    }
+
+    private bool ConfigureSecondDiskMeter(ResourceSample resources)
+    {
+        var show = ShowSecondDiskMeter(resources);
+        if (SecondaryDiskMeter.IsVisible == show) return show;
+
+        SecondaryDiskMeter.IsVisible = show;
+        GaugeStrip.Columns = show ? 6 : 5;
+        MeterDetails.SetSecondDisk(show);
+        DiskGauge.Title = show ? "Disk 1" : "Disk";
+        return show;
+    }
+
+    private bool ShowSecondDiskMeter(ResourceSample resources) => _devices.SecondaryDiskEnabled &&
+        (!string.IsNullOrEmpty(_devices.SecondaryDisk) || resources.SecondaryDiskName.Length != 0);
+
+    private string DashboardCpuDetail(MonitorSample sample, LinuxMeterReadings? readings)
+    {
+        var frequency = readings?.CpuFrequency;
+        var temperature = sample.Resources.CpuTemperature;
+        if (frequency is null)
+            return temperature is { } observed ? Temperature(observed.Celsius) : LogicalCpuDetail(sample);
+        var speed = CpuSpeed(frequency);
+        return temperature is { } cpu ? $"{speed} · {Temperature(cpu.Celsius)}" : speed;
+    }
+
+    private static string LogicalCpuDetail(MonitorSample sample) =>
+        $"{sample.LogicalProcessorPercents?.Count ?? Environment.ProcessorCount} logical CPUs";
+
+    private string DashboardGpuDetail(ResourceSample resources, LinuxMeterReadings? readings)
+    {
+        var temperature = resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius;
+        return readings?.GpuClockMhz is { } clock
+            ? DashboardGpuClockDetail(clock, temperature)
+            : DashboardGpuThermalDetail(resources, temperature);
+    }
+
+    private string DashboardGpuClockDetail(double clock, double? temperature) => temperature is { } observed
+        ? $"{GpuClock(clock)} · {Temperature(observed)}" : GpuClock(clock);
+
+    private string DashboardGpuThermalDetail(ResourceSample resources, double? temperature)
+    {
+        if (temperature is { } observed) return Temperature(observed);
+        return resources.GpuName.Length == 0 ? "Unavailable" : resources.GpuName;
+    }
+
+    private void ShowDashboardNetwork(MonitorSample sample, Func<Func<MonitorSample, double?>, MonitorSample> peakSample)
+    {
+        var resources = sample.Resources;
+        double? Receive(MonitorSample observation) => observation.Resources.NetworkId == resources.NetworkId
+            ? observation.Resources.ReceiveBytesPerSecond : null;
+        var rx = Receive(sample);
+        var networkPeakSample = peakSample(Receive);
+        var networkPeak = rx is null ? null : Receive(networkPeakSample);
+        var scale = MeterNetworkScale(networkPeak.GetValueOrDefault());
+        NetworkGauge.Update(rx / scale, networkPeak / scale, Rate(rx),
+            DashboardNetworkDetail(resources), networkPeak is null ? null : Rate(networkPeak),
+            rx is null ? null : DashboardNetworkPeak(networkPeak, networkPeakSample.Timestamp, scale), sample);
+
+    }
+
+    private static string DashboardNetworkDetail(ResourceSample resources) =>
+        resources.NetworkName.Length == 0 ? "Unavailable" : $"↑ {Rate(resources.SendBytesPerSecond)}";
+
+    private MeterPeak DashboardNetworkPeak(double? value, DateTimeOffset timestamp, double scale) =>
+        new(_appearance.Peak, Rate(value), null, value is null ? null : timestamp, $"0–{Rate(scale)}");
 
 }

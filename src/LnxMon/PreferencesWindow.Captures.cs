@@ -100,7 +100,7 @@ public partial class PreferencesWindow
                 if (!await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder)))
                     SaveStatus.Text = "The capture folder could not be opened.";
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (IsPreferenceIoError(ex))
             { SaveStatus.Text = ex.Message; }
         };
     }
@@ -135,25 +135,36 @@ public partial class PreferencesWindow
     private void EditTarget(int index)
     {
         _targetIndex = index;
-        var rule = index < 0 ? null : _targetRules[index];
-        CaptureTargetType.SelectedIndex = rule?.Setting.IsService == true ? 1 : 0;
-        CaptureTargetMetric.SelectedIndex = rule is null ? 0 : Array.IndexOf(TargetMetrics[CaptureTargetType.SelectedIndex], rule.Metric);
-        RefreshTargetThreshold();
-        CaptureTargetName.Text = rule?.Target;
-        CaptureTargetThreshold.Value = rule is null ? 90 : (decimal)(rule.Threshold / Divisor(rule.Metric));
-        CaptureTargetDuration.Value = rule?.Seconds ?? 10;
+        if (index < 0)
+            PopulateTargetForm(0, 0, null, 90, 10);
+        else
+            PopulateTargetForm(_targetRules[index]);
         RemoveCaptureTarget.IsVisible = index >= 0;
         CaptureTargetForm.IsVisible = true;
         CaptureTargetName.Focus();
     }
 
+    private void PopulateTargetForm(AutomaticCaptureOption rule)
+    {
+        var type = rule.Setting.IsService ? 1 : 0;
+        var metric = Array.IndexOf(TargetMetrics[type], rule.Metric);
+        PopulateTargetForm(type, metric, rule.Target, (decimal)(rule.Threshold / Divisor(rule.Metric)), rule.Seconds);
+    }
+
+    private void PopulateTargetForm(int type, int metric, string? target, decimal threshold, int seconds)
+    {
+        CaptureTargetType.SelectedIndex = type;
+        CaptureTargetMetric.SelectedIndex = metric;
+        RefreshTargetThreshold();
+        CaptureTargetName.Text = target;
+        CaptureTargetThreshold.Value = threshold;
+        CaptureTargetDuration.Value = seconds;
+    }
+
     private void StoreTarget()
     {
-        var rule = new AutomaticCaptureOption(TargetMetric, _targetIndex < 0 || _targetRules[_targetIndex].Enabled,
-            (double)(CaptureTargetThreshold.Value ?? 0) * Divisor(TargetMetric), (int)(CaptureTargetDuration.Value ?? 0),
-            CaptureTargetName.Text?.Trim() ?? "");
-        if (!rule.IsValid || _targetRules.Where((_, index) => index != _targetIndex)
-            .Any(existing => existing.Metric == rule.Metric && existing.Target == rule.Target))
+        var rule = ReadTargetForm();
+        if (!rule.IsValid || HasDuplicateTarget(rule))
         {
             SaveStatus.Text = "Enter a unique rule with an absolute executable path or a .service unit name.";
             return;
@@ -164,6 +175,18 @@ public partial class PreferencesWindow
         SaveStatus.Text = "";
         RefreshTargetRules();
     }
+
+    private AutomaticCaptureOption ReadTargetForm()
+    {
+        var metric = TargetMetric;
+        return new AutomaticCaptureOption(metric, _targetIndex < 0 || _targetRules[_targetIndex].Enabled,
+            (double)(CaptureTargetThreshold.Value ?? 0) * Divisor(metric), (int)(CaptureTargetDuration.Value ?? 0),
+            CaptureTargetName.Text is { } target ? target.Trim() : "");
+    }
+
+    private bool HasDuplicateTarget(AutomaticCaptureOption rule) =>
+        _targetRules.Where((_, index) => index != _targetIndex)
+            .Any(existing => existing.Metric == rule.Metric && existing.Target == rule.Target);
 
     private void RefreshTargetRules()
     {

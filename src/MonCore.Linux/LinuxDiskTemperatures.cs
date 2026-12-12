@@ -29,9 +29,8 @@ internal sealed class LinuxDiskTemperatures(string sysRoot, Func<long>? clock = 
 
     private double? ReadSensor(string name)
     {
-        var block = ResolveDirectory(Path.Combine(sysRoot, "class", "block", name));
+        var block = ResolveBlockDevice(name);
         if (block is null) return null;
-        if (File.Exists(Path.Combine(block, "partition"))) block = Path.GetDirectoryName(block)!;
 
         var parent = Path.GetDirectoryName(block);
         var device = ResolveDirectory(Path.Combine(block, "device"));
@@ -44,11 +43,7 @@ internal sealed class LinuxDiskTemperatures(string sysRoot, Func<long>? clock = 
             var owner = hwmon is null ? null : ResolveDirectory(Path.Combine(hwmon, "device"));
             if (owner is null) continue;
 
-            // NVMe publishes a controller temperature shared by its namespaces.
-            var matches = driver == "nvme"
-                ? owner == parent || owner == device
-                : owner == device || owner == block;
-            if (!matches) continue;
+            if (!MatchesSensorOwner(driver, owner, block, parent, device)) continue;
             if (LinuxHardwareReader.Text(owner, "power/runtime_status") is "suspended" or "suspending" or "resuming")
                 return null;
             if (LinuxHardwareReader.Number(directory, "temp1_input") is >= -40_000 and <= 150_000 and var value)
@@ -57,6 +52,17 @@ internal sealed class LinuxDiskTemperatures(string sysRoot, Func<long>? clock = 
 
         return null;
     }
+
+    private string? ResolveBlockDevice(string name)
+    {
+        var block = ResolveDirectory(Path.Combine(sysRoot, "class", "block", name));
+        if (block is null) return null;
+        return File.Exists(Path.Combine(block, "partition")) ? Path.GetDirectoryName(block) : block;
+    }
+
+    // NVMe publishes a controller temperature shared by its namespaces.
+    private static bool MatchesSensorOwner(string driver, string owner, string block, string? parent, string? device) =>
+        driver == "nvme" ? owner == parent || owner == device : owner == device || owner == block;
 
     private static string? ResolveDirectory(string path)
     {

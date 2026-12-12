@@ -56,8 +56,11 @@ internal sealed class MeterToolTip : ToolTip
         _note.IsVisible = !string.IsNullOrEmpty(details.Note);
         UpdateRows(_rows, details.Timestamp is null ? [] : details.Rows);
         _peakPanel.IsVisible = details.Timestamp is not null && peak is not null;
-        if (peak is not { } info) return;
+        if (peak is not null) UpdatePeakRows(peak);
+    }
 
+    private void UpdatePeakRows(MeterPeak info)
+    {
         var window = info.Minutes == 1 ? "Peak · last minute" : $"Peak · last {info.Minutes} minutes";
         var recorded = info.Timestamp is { } time ? time.ToLocalTime().ToString("HH:mm:ss") : "—";
         UpdateRows(_peakRows, info.NativeReading is { } native && native != info.Reading

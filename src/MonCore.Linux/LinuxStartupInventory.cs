@@ -10,18 +10,27 @@ public sealed record StartupInventoryResult(IReadOnlyList<StartupEntry> Entries,
 public sealed record StartupEnvironment(IReadOnlyList<string> ConfigDirectories,
     IReadOnlyList<string> DesktopNames, IReadOnlyList<string> PathDirectories)
 {
-    public static StartupEnvironment Current()
+    public static StartupEnvironment Current() => new(
+        ReadConfigDirectories(), ReadEnvironmentList("XDG_CURRENT_DESKTOP"), ReadEnvironmentList("PATH"));
+
+    private static string[] ReadConfigDirectories()
     {
-        var home = Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-        if (string.IsNullOrEmpty(configHome)) configHome = Path.Combine(home, ".config");
+        if (string.IsNullOrEmpty(configHome)) configHome = DefaultConfigHome();
         var configDirs = Environment.GetEnvironmentVariable("XDG_CONFIG_DIRS");
         if (string.IsNullOrEmpty(configDirs)) configDirs = "/etc/xdg";
-        return new StartupEnvironment(
-            new[] { configHome }.Concat(configDirs.Split(':')).Where(Path.IsPathFullyQualified).ToArray(),
-            (Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries),
-            (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries));
+        return new[] { configHome }.Concat(configDirs.Split(':')).Where(Path.IsPathFullyQualified).ToArray();
     }
+
+    private static string DefaultConfigHome()
+    {
+        var home = Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(home, ".config");
+    }
+
+    private static string[] ReadEnvironmentList(string name) =>
+        (Environment.GetEnvironmentVariable(name) ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries);
+
 }
 
 /// <summary>Read-only XDG desktop autostart inventory for the current user and session.</summary>
@@ -73,21 +82,7 @@ public static class LinuxStartupInventory
     private static StartupEntry Parse(string fileName, string path, string scope, string[] lines,
         StartupEnvironment environment)
     {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        var inDesktopEntry = false;
-        foreach (var raw in lines)
-        {
-            var line = raw.Trim();
-            if (line.StartsWith('#') || line.Length == 0) continue;
-            if (line.StartsWith('[') && line.EndsWith(']'))
-            {
-                inDesktopEntry = line == "[Desktop Entry]";
-                continue;
-            }
-            if (!inDesktopEntry) continue;
-            var separator = line.IndexOf('=');
-            if (separator > 0) values[line[..separator].Trim()] = line[(separator + 1)..].Trim();
-        }
+        var values = ReadDesktopEntryFields(lines);
         string Get(string key) => values.GetValueOrDefault(key, "");
         var name = Get("Name");
         if (name.Length == 0) name = fileName;
@@ -105,6 +100,26 @@ public static class LinuxStartupInventory
         else if (command.Length == 0 && !Get("DBusActivatable").Equals("true", StringComparison.OrdinalIgnoreCase))
             (state, reason) = (StartupState.Unknown, "No launch command");
         return new StartupEntry(fileName, name, command, path, scope, state, reason);
+    }
+
+    private static Dictionary<string, string> ReadDesktopEntryFields(string[] lines)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        var inDesktopEntry = false;
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+            if (line.StartsWith('#') || line.Length == 0) continue;
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                inDesktopEntry = line == "[Desktop Entry]";
+                continue;
+            }
+            if (!inDesktopEntry) continue;
+            var separator = line.IndexOf('=');
+            if (separator > 0) values[line[..separator].Trim()] = line[(separator + 1)..].Trim();
+        }
+        return values;
     }
 
     private static bool DesktopMatches(string value, IReadOnlyList<string> desktops) =>

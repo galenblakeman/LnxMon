@@ -92,38 +92,69 @@ public sealed partial class ResourceHistoryChart : Control
             return;
 
         Focus();
-        var point = e.GetPosition(this);
-        if (ReadingPlotAt(point) is { } plot)
-        {
-            var sample = SampleAt(point.X, plot.Bounds);
-            if (sample is not null) SnapshotRequested?.Invoke(sample);
-            ShowReading(sample, plot.Processor);
-            e.Handled = true;
-        }
+        if (TryOpenReadingAt(e.GetPosition(this))) e.Handled = true;
+    }
+
+    private bool TryOpenReadingAt(Point point)
+    {
+        if (ReadingPlotAt(point) is not { } plot) return false;
+        var sample = SampleAt(point.X, plot.Bounds);
+        if (sample is not null) SnapshotRequested?.Invoke(sample);
+        ShowReading(sample, plot.Processor);
+        return true;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (e.Handled || !Focusable) return;
-        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.Left or Key.Right)
-            MarkerRequested?.Invoke(e.Key == Key.Left);
-        else if (e.KeyModifiers != KeyModifiers.None) return;
-        else if (e.Key == Key.End) LiveRequested?.Invoke();
-        else if (_samples.Count > 0 && e.Key is Key.Left or Key.Right or Key.Home)
+        if (HandleChartKey(e.Key, e.KeyModifiers)) e.Handled = true;
+    }
+
+    private bool HandleChartKey(Key key, KeyModifiers modifiers)
+    {
+        if (modifiers == KeyModifiers.Control) return RequestChartMarker(key);
+        if (modifiers != KeyModifiers.None) return false;
+        if (key == Key.End)
         {
-            var index = SelectedIndex();
-            if (index < 0) index = _samples.Count - 1;
-            index = e.Key == Key.Home ? 0 : Math.Clamp(index + (e.Key == Key.Left ? -1 : 1), 0, _samples.Count - 1);
-            SampleRequested?.Invoke(_samples[index]);
+            LiveRequested?.Invoke();
+            return true;
         }
-        else return;
-        e.Handled = true;
+        return RequestChartSample(key);
+    }
+
+    private bool RequestChartMarker(Key key)
+    {
+        if (key is not (Key.Left or Key.Right)) return false;
+        MarkerRequested?.Invoke(key == Key.Left);
+        return true;
+    }
+
+    private bool RequestChartSample(Key key)
+    {
+        if (_samples.Count == 0 || !ChartNavigationKey(key)) return false;
+        var index = ChartNavigationIndex(key);
+        SampleRequested?.Invoke(_samples[index]);
+        return true;
+    }
+
+    private static bool ChartNavigationKey(Key key) => key is Key.Left or Key.Right or Key.Home;
+
+    private int ChartNavigationIndex(Key key)
+    {
+        if (key == Key.Home) return 0;
+        var index = SelectedIndex();
+        if (index < 0) index = _samples.Count - 1;
+        var step = key == Key.Left ? -1 : 1;
+        return Math.Clamp(index + step, 0, _samples.Count - 1);
     }
 
     private sealed record Series(ChartResource Resource, string Label, string BrushKey, Func<MonitorSample, double?> Read,
         ChartUnit Unit = ChartUnit.Percent, Func<MonitorSample, string>? Device = null,
-        IDashStyle? Dash = null, bool PerProcessor = false);
+        IDashStyle? Dash = null, bool PerProcessor = false)
+    {
+        public string? ReadDevice(MonitorSample sample) => Device?.Invoke(sample);
+    }
 
     private sealed record Pane(Series[] Lines, string? SideLabel = null, int Weight = 1);
 
@@ -165,16 +196,18 @@ public sealed partial class ResourceHistoryChart : Control
         }
     ];
 
-    internal static ChartResource FocusResource(HistoryChartMode mode) => mode switch
+    private static readonly Dictionary<HistoryChartMode, ChartResource> FocusResources = new()
     {
-        HistoryChartMode.FocusCpu => ChartResource.Cpu,
-        HistoryChartMode.FocusMemory => ChartResource.Memory,
-        HistoryChartMode.FocusDisk => ChartResource.Disk,
-        HistoryChartMode.FocusDisk2 => ChartResource.SecondDisk,
-        HistoryChartMode.FocusNetwork => ChartResource.Network,
-        HistoryChartMode.FocusGpu => ChartResource.Gpu,
-        _ => ChartResource.None
+        [HistoryChartMode.FocusCpu] = ChartResource.Cpu,
+        [HistoryChartMode.FocusMemory] = ChartResource.Memory,
+        [HistoryChartMode.FocusDisk] = ChartResource.Disk,
+        [HistoryChartMode.FocusDisk2] = ChartResource.SecondDisk,
+        [HistoryChartMode.FocusNetwork] = ChartResource.Network,
+        [HistoryChartMode.FocusGpu] = ChartResource.Gpu
     };
+
+    internal static ChartResource FocusResource(HistoryChartMode mode) =>
+        FocusResources.GetValueOrDefault(mode, ChartResource.None);
 
     public override void Render(DrawingContext context)
     {
@@ -184,20 +217,19 @@ public sealed partial class ResourceHistoryChart : Control
         var height = Bounds.Height - 24;
         if (Bounds.Width < 100 || height < 12 || _samples.Count == 0) return;
 
+        DrawResourceSeries(context, height);
+    }
+
+    private void DrawResourceSeries(DrawingContext context, double height)
+    {
         var grid = new Pen(Brush("MonitorDivider"), 0.8);
         var labels = Brush("MonitorText");
         var series = GetSeries().Where(line => (VisibleResources & line.Resource) != 0).ToArray();
         if (series.Length == 0 || !series.Any(HasReadings))
         {
-            var notice = series.Length == 0 ? "No resources selected" : "No readings available";
-            if (Mode == HistoryChartMode.LogicalProcessors && VisibleResources.HasFlag(ChartResource.Cpu))
-                notice = "Logical processor readings unavailable";
-            context.DrawText(Label(notice, labels), new Point(8, 8));
+            context.DrawText(Label(EmptyChartText(series.Length), labels), new Point(8, 8));
             return;
         }
-
-        if (Mode == HistoryChartMode.Temperatures)
-            series = series.Where(HasReadings).ToArray();
 
         if (Mode == HistoryChartMode.LogicalProcessors)
         {
@@ -206,44 +238,89 @@ public sealed partial class ResourceHistoryChart : Control
             return;
         }
 
-        var panes = GetPanes(series);
+        DrawTimeChart(context, GetPanes(ReadableSeries(series)), grid, labels, height);
+    }
+
+    private string EmptyChartText(int seriesCount)
+    {
+        if (Mode == HistoryChartMode.LogicalProcessors && VisibleResources.HasFlag(ChartResource.Cpu))
+            return "Logical processor readings unavailable";
+        return seriesCount == 0 ? "No resources selected" : "No readings available";
+    }
+
+    private Series[] ReadableSeries(Series[] series) =>
+        Mode == HistoryChartMode.Temperatures ? series.Where(HasReadings).ToArray() : series;
+
+    private void DrawTimeChart(DrawingContext context, Pane[] panes, Pen grid, IBrush labels, double height)
+    {
         var gutter = LabelGutter(panes, labels);
-        var overlayTemperature = panes[0].Lines.FirstOrDefault(line => line.Unit == ChartUnit.Temperature);
-        var rightGutter = overlayTemperature is not null && panes[0].Lines.Any(line => line.Unit == ChartUnit.Percent)
-            ? Math.Ceiling(Label(FormatAxis(ChartUnit.Temperature, TemperatureRange([overlayTemperature]).Maximum), labels).Width + 12)
-            : 12;
-        var width = Bounds.Width - gutter - rightGutter;
+        var width = Bounds.Width - gutter - RightGutter(panes[0], labels);
         if (width < 60) return;
 
-        if (Focusable)
-        {
-            _readingPlot = new Rect(gutter, 0, width, height);
-            _readingDetails = panes.SelectMany(pane => pane.Lines)
-                .Where(line => line.Unit is ChartUnit.Temperature or ChartUnit.Latency ||
-                    (line.Unit == ChartUnit.Throughput && line.Label is "Read" or "Write"))
-                .ToArray();
-        }
+        StoreReadingPlot(panes, new Rect(gutter, 0, width, height));
+        DrawChartPanes(context, panes, new Rect(gutter, 0, width, height), grid, labels);
+        DrawChartMarkers(context, gutter, width);
+        DrawTimeAxis(context, labels, gutter, width);
+    }
 
+    private double RightGutter(Pane pane, IBrush labels)
+    {
+        var temperature = pane.Lines.FirstOrDefault(line => line.Unit == ChartUnit.Temperature);
+        return temperature is not null && pane.Lines.Any(line => line.Unit == ChartUnit.Percent)
+            ? Math.Ceiling(Label(FormatAxis(ChartUnit.Temperature, TemperatureRange([temperature]).Maximum), labels).Width + 12)
+            : 12;
+    }
+
+    private void StoreReadingPlot(Pane[] panes, Rect plot)
+    {
+        if (!Focusable) return;
+        _readingPlot = plot;
+        _readingDetails = panes.SelectMany(pane => pane.Lines).Where(HasReadingDetail).ToArray();
+    }
+
+    private static bool HasReadingDetail(Series line) =>
+        line.Unit is ChartUnit.Temperature or ChartUnit.Latency || IsDiskThroughput(line);
+
+    private static bool IsDiskThroughput(Series line) =>
+        line.Unit == ChartUnit.Throughput && line.Label is "Read" or "Write";
+
+    private void DrawChartPanes(DrawingContext context, Pane[] panes, Rect bounds, Pen grid, IBrush labels)
+    {
         var focused = FocusResource(Mode) != ChartResource.None && panes.Length > 1;
-        var primaryHeight = focused ? Math.Floor(height * 0.55) : 0;
-        var spacing = focused ? Math.Min(5, height * 0.04) : 0;
-        var laneBudget = height - primaryHeight - spacing;
-        var totalWeight = panes.Skip(focused ? 1 : 0).Sum(pane => pane.Weight);
-        var top = 0d;
-        for (var index = 0; index < panes.Length; index++)
+        if (focused)
         {
-            var pane = panes[index];
-            var paneHeight = focused && index == 0 ? primaryHeight : laneBudget * pane.Weight / totalWeight;
-            DrawPane(context, pane, new Rect(gutter, top, width, paneHeight), grid, labels);
-            top += paneHeight + (focused && index == 0 ? spacing : 0);
+            var primaryHeight = Math.Floor(bounds.Height * 0.55);
+            var spacing = Math.Min(5, bounds.Height * 0.04);
+            DrawPane(context, panes[0], new Rect(bounds.X, bounds.Y, bounds.Width, primaryHeight), grid, labels);
+            DrawWeightedPanes(context, panes.AsSpan(1),
+                new Rect(bounds.X, bounds.Y + primaryHeight + spacing, bounds.Width, bounds.Height - primaryHeight - spacing),
+                grid, labels);
+            return;
         }
+        DrawWeightedPanes(context, panes, bounds, grid, labels);
+    }
+
+    private void DrawWeightedPanes(DrawingContext context, ReadOnlySpan<Pane> panes, Rect bounds, Pen grid, IBrush labels)
+    {
+        var totalWeight = 0;
+        foreach (var pane in panes) totalWeight = checked(totalWeight + pane.Weight);
+        var top = bounds.Y;
+        foreach (var pane in panes)
+        {
+            var height = bounds.Height * pane.Weight / totalWeight;
+            DrawPane(context, pane, new Rect(bounds.X, top, bounds.Width, height), grid, labels);
+            top += height;
+        }
+    }
+
+    private void DrawChartMarkers(DrawingContext context, double gutter, double width)
+    {
         foreach (var marker in Markers)
         {
             if (marker.Timestamp < _samples[0].Timestamp || marker.Timestamp > _samples[^1].Timestamp) continue;
             var x = gutter + TimeX(marker.Timestamp, width);
             context.DrawLine(new Pen(Brush("MonitorTemperature"), 2), new Point(x, 0), new Point(x, 8));
         }
-        DrawTimeAxis(context, labels, gutter, width);
     }
 
     private Pane[] GetPanes(Series[] series)
@@ -255,6 +332,13 @@ public sealed partial class ResourceHistoryChart : Control
         if (focus == ChartResource.None) return [new Pane(series)];
 
         var panes = new List<Pane> { new(series.Where(line => line.Resource == focus).ToArray()) };
+        AddFocusedDiskPanes(panes, focus);
+        panes.AddRange(series.Where(line => line.Resource != focus).Select(line => new Pane([line], line.Label)));
+        return panes.Where(pane => pane.Lines.Length > 0).ToArray();
+    }
+
+    private static void AddFocusedDiskPanes(List<Pane> panes, ChartResource focus)
+    {
         if (focus == ChartResource.Disk)
         {
             panes.Add(new Pane(
@@ -275,8 +359,6 @@ public sealed partial class ResourceHistoryChart : Control
             panes.Add(new Pane(
                 [SecondDisk with { Unit = ChartUnit.Latency, Read = s => s.Resources.SecondaryDiskResponseSeconds * 1000 }], "Latency", 2));
         }
-        panes.AddRange(series.Where(line => line.Resource != focus).Select(line => new Pane([line], line.Label)));
-        return panes.Where(pane => pane.Lines.Length > 0).ToArray();
     }
 
     private bool HasReadings(Series series) => _samples.Any(sample => Value(series, sample) is not null);
@@ -306,73 +388,108 @@ public sealed partial class ResourceHistoryChart : Control
 
         for (var index = 0; index < count; index++)
         {
-            var line = series[index];
             var tile = new Rect(index % columns * tileWidth, index / columns * tileHeight, tileWidth, tileHeight);
-            using var tileClip = context.PushClip(tile);
-            context.DrawRectangle(null, grid, tile.Deflate(1));
-            var label = Label(line.Label, Brush(line.BrushKey), tileHeight < 35 ? 9 : 11);
-            if (tileHeight >= label.Height + 8)
-                context.DrawText(label, new Point(tile.X + 5, tile.Y + 2));
-            if (tileWidth >= 100 && tileHeight >= 33 && Value(line, sample) is { } reading)
-            {
-                var value = Label(ChartAxes.Format(ChartUnit.Percent, reading), labels, 10);
-                context.DrawText(value, new Point(tile.Right - value.Width - 5, tile.Y + 2));
-            }
-
-            var top = Math.Min(label.Height + 4, tileHeight * .42);
-            var plot = new Rect(tile.X + 4, tile.Y + top, Math.Max(0, tileWidth - 8), Math.Max(0, tileHeight - top - 4));
-            if (plot.Width < 4 || plot.Height < 3) continue;
-            if (Focusable) _processorReadingPlots.Add(new ReadingPlot(plot, line));
-            using var translate = context.PushTransform(Matrix.CreateTranslation(plot.X, plot.Y));
-            using var clip = context.PushClip(new Rect(plot.Size));
-            var middle = Y(.5, plot.Height);
-            context.DrawLine(grid, new Point(0, middle), new Point(plot.Width, middle));
-            DrawLine(context, line, 0, 100, plot.Width, plot.Height);
-            DrawSelection(context, selected, plot.Width, plot.Height);
+            DrawProcessorTile(context, series[index], tile, grid, labels, sample, selected);
         }
     }
 
+    private void DrawProcessorTile(DrawingContext context, Series line, Rect tile, Pen grid, IBrush labels,
+        MonitorSample sample, int selected)
+    {
+        using var tileClip = context.PushClip(tile);
+        context.DrawRectangle(null, grid, tile.Deflate(1));
+        var label = Label(line.Label, Brush(line.BrushKey), tile.Height < 35 ? 9 : 11);
+        DrawProcessorLabel(context, line, tile, labels, sample, label);
+        var top = Math.Min(label.Height + 4, tile.Height * .42);
+        var plot = new Rect(tile.X + 4, tile.Y + top, Math.Max(0, tile.Width - 8), Math.Max(0, tile.Height - top - 4));
+        if (plot.Width < 4 || plot.Height < 3) return;
+
+        if (Focusable) _processorReadingPlots.Add(new ReadingPlot(plot, line));
+        DrawProcessorPlot(context, line, plot, grid, selected);
+    }
+
+    private void DrawProcessorLabel(DrawingContext context, Series line, Rect tile, IBrush labels, MonitorSample sample,
+        FormattedText label)
+    {
+        if (tile.Height >= label.Height + 8)
+            context.DrawText(label, new Point(tile.X + 5, tile.Y + 2));
+        if (tile.Width >= 100 && tile.Height >= 33 && Value(line, sample) is { } reading)
+        {
+            var value = Label(ChartAxes.Format(ChartUnit.Percent, reading), labels, 10);
+            context.DrawText(value, new Point(tile.Right - value.Width - 5, tile.Y + 2));
+        }
+    }
+
+    private void DrawProcessorPlot(DrawingContext context, Series line, Rect plot, Pen grid, int selected)
+    {
+        using var translate = context.PushTransform(Matrix.CreateTranslation(plot.X, plot.Y));
+        using var clip = context.PushClip(new Rect(plot.Size));
+        var middle = Y(.5, plot.Height);
+        context.DrawLine(grid, new Point(0, middle), new Point(plot.Width, middle));
+        DrawLine(context, line, 0, 100, plot.Width, plot.Height);
+        DrawSelection(context, selected, plot.Width, plot.Height);
+    }
+
+    private static readonly Series[] NetworkSeries = [Receive with { Label = "Receive" }, Send];
+
+    private static readonly Dictionary<HistoryChartMode, Series[]> FixedSeries = new()
+    {
+        [HistoryChartMode.Cpu] = [Cpu],
+        [HistoryChartMode.Memory] = [Memory],
+        [HistoryChartMode.DiskActivity] = [Disk, SecondDisk],
+        [HistoryChartMode.DiskThroughput] =
+        [
+            Disk with { Unit = ChartUnit.Throughput, Read = sample => sample.Resources.DiskBytesPerSecond },
+            SecondDisk with { Unit = ChartUnit.Throughput, Read = sample => sample.Resources.SecondaryDiskBytesPerSecond }
+        ],
+        [HistoryChartMode.DiskLatency] =
+        [
+            Disk with { Unit = ChartUnit.Latency, Read = sample => sample.Resources.DiskResponseSeconds * 1000 },
+            SecondDisk with { Unit = ChartUnit.Latency, Read = sample => sample.Resources.SecondaryDiskResponseSeconds * 1000 }
+        ],
+        [HistoryChartMode.Network] = NetworkSeries,
+        [HistoryChartMode.Temperatures] = Temperatures
+    };
+
     private IEnumerable<Series> GetSeries()
     {
-        IEnumerable<Series> PresentOverview() => Overview.Where(line => line.Resource is not (ChartResource.SecondDisk or ChartResource.Gpu) ||
-            _samples.Any(sample => Value(line, sample) is not null));
+        if (FixedSeries.TryGetValue(Mode, out var series)) return series;
+        if (Mode == HistoryChartMode.LogicalProcessors) return LogicalProcessors();
+        return FocusedOverview();
+    }
+
+    private IEnumerable<Series> FocusedOverview()
+    {
+        var present = Overview.Where(line => line.Resource is not (ChartResource.SecondDisk or ChartResource.Gpu) || HasReadings(line));
         return Mode switch
         {
-            HistoryChartMode.Cpu => [Cpu],
-            HistoryChartMode.Memory => [Memory],
-            HistoryChartMode.DiskActivity => [Disk, SecondDisk],
-            HistoryChartMode.DiskThroughput =>
-            [
-                Disk with { Unit = ChartUnit.Throughput, Read = s => s.Resources.DiskBytesPerSecond },
-                SecondDisk with { Unit = ChartUnit.Throughput, Read = s => s.Resources.SecondaryDiskBytesPerSecond }
-            ],
-            HistoryChartMode.DiskLatency =>
-            [
-                Disk with { Unit = ChartUnit.Latency, Read = s => s.Resources.DiskResponseSeconds * 1000 },
-                SecondDisk with { Unit = ChartUnit.Latency, Read = s => s.Resources.SecondaryDiskResponseSeconds * 1000 }
-            ],
-            HistoryChartMode.Network => [Receive with { Label = "Receive" }, Send],
-            HistoryChartMode.Temperatures => Temperatures,
-            HistoryChartMode.LogicalProcessors => LogicalProcessors(),
-            HistoryChartMode.FocusNetwork => PresentOverview().Where(line => line != Receive).Concat([Receive with { Label = "Receive" }, Send]),
-            HistoryChartMode.FocusDisk2 => PresentOverview().Where(line => line != SecondDisk).Append(SecondDisk),
-            HistoryChartMode.FocusCpu => PresentOverview().Concat(Temperatures.Where(line => line.Resource == ChartResource.Cpu && HasReadings(line))),
-            HistoryChartMode.FocusGpu => PresentOverview().Where(line => line != Gpu).Append(Gpu)
-                .Concat(Temperatures.Where(line => line.Resource == ChartResource.Gpu && HasReadings(line))),
-            _ => PresentOverview()
+            HistoryChartMode.FocusNetwork => present.Where(line => line != Receive).Concat(NetworkSeries),
+            HistoryChartMode.FocusDisk2 => present.Where(line => line != SecondDisk).Append(SecondDisk),
+            HistoryChartMode.FocusCpu => present.Concat(ObservedTemperatures(ChartResource.Cpu)),
+            HistoryChartMode.FocusGpu => present.Where(line => line != Gpu).Append(Gpu).Concat(ObservedTemperatures(ChartResource.Gpu)),
+            _ => present
         };
     }
 
+    private IEnumerable<Series> ObservedTemperatures(ChartResource resource) =>
+        Temperatures.Where(line => line.Resource == resource && HasReadings(line));
+
     private IEnumerable<Series> LogicalProcessors()
     {
-        var count = Selected?.LogicalProcessorPercents?.Count ??
-            _samples.LastOrDefault(sample => !sample.IsGap && sample.LogicalProcessorPercents is not null)?.LogicalProcessorPercents?.Count ?? 0;
+        var count = ProcessorCount(Selected) ?? ProcessorCount(_samples.LastOrDefault(HasProcessorReadings)) ?? 0;
         return Enumerable.Range(0, count).Select(index => Cpu with
         {
             Label = $"CPU {index + 1}", PerProcessor = true,
-            Read = sample => sample.LogicalProcessorPercents is { } readings && index < readings.Count ? readings[index] : null
+            Read = sample => ReadLogicalProcessor(sample, index)
         });
     }
+
+    private static int? ProcessorCount(MonitorSample? sample) => sample?.LogicalProcessorPercents?.Count;
+
+    private static bool HasProcessorReadings(MonitorSample sample) => !sample.IsGap && sample.LogicalProcessorPercents is not null;
+
+    private static double? ReadLogicalProcessor(MonitorSample sample, int index) =>
+        sample.LogicalProcessorPercents is { } readings && index < readings.Count ? readings[index] : null;
 
     private (ChartUnit Unit, double Minimum, double Maximum) Axis(Pane pane)
     {
@@ -408,99 +525,151 @@ public sealed partial class ResourceHistoryChart : Control
         if (plot.Height < 3) return;
 
         var axis = Axis(pane);
-        var scales = pane.Lines.GroupBy(line => line.Unit).ToDictionary(group => group.Key, group => group.Key switch
+        var scales = PaneScales(pane, axis);
+        using var translation = context.PushTransform(Matrix.CreateTranslation(plot.X, plot.Y));
+        using (context.PushClip(new Rect(plot.Size)))
+        {
+            DrawPaneGrid(context, plot.Size, grid, side);
+            DrawPaneSeries(context, pane, plot.Size, side, scales);
+            DrawSelection(context, SelectedIndex(), plot.Width, plot.Height);
+        }
+
+        DrawPaneLabels(context, pane, bounds, plot, axis, scales, labels);
+        DrawPaneAnnotations(context, pane, plot.Size, scales, labels);
+    }
+
+    private Dictionary<ChartUnit, (double Minimum, double Maximum)> PaneScales(Pane pane,
+        (ChartUnit Unit, double Minimum, double Maximum) axis) =>
+        pane.Lines.GroupBy(line => line.Unit).ToDictionary(group => group.Key, group => group.Key switch
         {
             var unit when unit == axis.Unit => (axis.Minimum, axis.Maximum),
             ChartUnit.Temperature => TemperatureRange(group),
             _ => (0d, Maximum(group, group.Key))
         });
-        using var translation = context.PushTransform(Matrix.CreateTranslation(plot.X, plot.Y));
-        using (context.PushClip(new Rect(plot.Size)))
+
+    private static int PaneDivisions(double height) => height < 64 ? 2 : 4;
+
+    private static void DrawPaneGrid(DrawingContext context, Size size, Pen grid, bool side)
+    {
+        for (var tick = 0; tick <= 4; tick++)
         {
-            for (var tick = 0; tick <= 4; tick++)
-            {
-                var x = plot.Width * tick / 4;
-                context.DrawLine(grid, new Point(x, 0), new Point(x, plot.Height));
-            }
-            if (side)
-                context.DrawLine(grid, new Point(0, 1), new Point(plot.Width, 1));
-            else
-            {
-                var divisions = plot.Height < 64 ? 2 : 4;
-                for (var tick = 0; tick <= divisions; tick++)
-                {
-                    var y = Y(tick / (double)divisions, plot.Height);
-                    context.DrawLine(grid, new Point(0, y), new Point(plot.Width, y));
-                }
-            }
-
-            if (Mode == HistoryChartMode.Heatmap)
-                DrawHeatmap(context, pane.Lines[0], plot.Width, plot.Height);
-            else
-            {
-                var fill = !side && (Mode != HistoryChartMode.Overview || pane.Lines.Length <= 2);
-                if (fill)
-                    foreach (var line in pane.Lines)
-                    {
-                        var (min, max) = scales[line.Unit];
-                        DrawLine(context, line, min, max, plot.Width, plot.Height, fillOnly: true);
-                    }
-                foreach (var line in pane.Lines)
-                {
-                    var (min, max) = scales[line.Unit];
-                    DrawLine(context, line, min, max, plot.Width, plot.Height);
-                }
-            }
-
-            DrawSelection(context, SelectedIndex(), plot.Width, plot.Height);
+            var x = size.Width * tick / 4;
+            context.DrawLine(grid, new Point(x, 0), new Point(x, size.Height));
         }
-
         if (side)
         {
-            var name = Label(pane.SideLabel!, Brush(pane.Lines[0].BrushKey), bounds.Height < 14 ? 9 : 11);
-            if (bounds.Height >= name.Height)
-            {
-                var hasRange = bounds.Height >= 32;
-                context.DrawText(name, new Point(-name.Width - 7, plot.Height / 2 - (hasRange ? 13 : name.Height / 2)));
-                if (hasRange) DrawRightLabel(context, RangeText(pane), labels, -7, plot.Height / 2 + 1, 10);
-                else if (pane.Weight > 1) DrawRightLabel(context, RangeText(pane), labels, plot.Width - 4, 0, 10);
-            }
+            context.DrawLine(grid, new Point(0, 1), new Point(size.Width, 1));
+            return;
         }
-        else
+        var divisions = PaneDivisions(size.Height);
+        for (var tick = 0; tick <= divisions; tick++)
         {
-            var divisions = plot.Height < 64 ? 2 : 4;
-            for (var tick = 0; tick <= divisions; tick++)
-            {
-                var fraction = tick / (double)divisions;
-                var value = axis.Minimum + (axis.Maximum - axis.Minimum) * fraction;
-                DrawRightLabel(context, FormatAxis(axis.Unit, value), labels, -6, Y(fraction, plot.Height) - 7, 12);
-            }
+            var y = Y(tick / (double)divisions, size.Height);
+            context.DrawLine(grid, new Point(0, y), new Point(size.Width, y));
         }
+    }
+
+    private void DrawPaneSeries(DrawingContext context, Pane pane, Size size, bool side,
+        Dictionary<ChartUnit, (double Minimum, double Maximum)> scales)
+    {
+        if (Mode == HistoryChartMode.Heatmap)
+        {
+            DrawHeatmap(context, pane.Lines[0], size.Width, size.Height);
+            return;
+        }
+
+        if (!side && (Mode != HistoryChartMode.Overview || pane.Lines.Length <= 2))
+            DrawPaneLines(context, pane.Lines, size, scales, fillOnly: true);
+        DrawPaneLines(context, pane.Lines, size, scales, fillOnly: false);
+    }
+
+    private void DrawPaneLines(DrawingContext context, Series[] lines, Size size,
+        Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, bool fillOnly)
+    {
+        foreach (var line in lines)
+        {
+            var (minimum, maximum) = scales[line.Unit];
+            DrawLine(context, line, minimum, maximum, size.Width, size.Height, fillOnly);
+        }
+    }
+
+    private void DrawPaneLabels(DrawingContext context, Pane pane, Rect bounds, Rect plot,
+        (ChartUnit Unit, double Minimum, double Maximum) axis,
+        Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, IBrush labels)
+    {
+        if (pane.SideLabel is { } sideLabel)
+            DrawPaneSideLabel(context, pane, sideLabel, bounds.Height, plot.Size, labels);
+        else
+            DrawPaneAxis(context, plot.Size, axis, labels);
 
         if (axis.Unit != ChartUnit.Temperature && scales.TryGetValue(ChartUnit.Temperature, out var temperatures))
+            DrawTemperatureAxis(context, plot.Size, temperatures);
+    }
+
+    private void DrawPaneSideLabel(DrawingContext context, Pane pane, string sideLabel, double boundsHeight, Size plot, IBrush labels)
+    {
+        var name = Label(sideLabel, Brush(pane.Lines[0].BrushKey), boundsHeight < 14 ? 9 : 11);
+        if (boundsHeight < name.Height) return;
+
+        var hasRange = boundsHeight >= 32;
+        context.DrawText(name, new Point(-name.Width - 7, plot.Height / 2 - (hasRange ? 13 : name.Height / 2)));
+        DrawPaneSideRange(context, pane, plot, labels, hasRange);
+    }
+
+    private void DrawPaneSideRange(DrawingContext context, Pane pane, Size plot, IBrush labels, bool hasRange)
+    {
+        if (hasRange) DrawRightLabel(context, RangeText(pane), labels, -7, plot.Height / 2 + 1, 10);
+        else if (pane.Weight > 1) DrawRightLabel(context, RangeText(pane), labels, plot.Width - 4, 0, 10);
+    }
+
+    private void DrawPaneAxis(DrawingContext context, Size plot,
+        (ChartUnit Unit, double Minimum, double Maximum) axis, IBrush labels)
+    {
+        var divisions = PaneDivisions(plot.Height);
+        for (var tick = 0; tick <= divisions; tick++)
         {
-            var brush = Brush("MonitorTemperature");
-            var divisions = plot.Height < 40 ? 1 : 2;
-            for (var tick = 0; tick <= divisions; tick++)
-            {
-                var fraction = tick / (double)divisions;
-                var value = temperatures.Item1 + (temperatures.Item2 - temperatures.Item1) * fraction;
-                context.DrawText(Label(FormatAxis(ChartUnit.Temperature, value), brush, 11),
-                    new Point(plot.Width + 6, Y(fraction, plot.Height) - 7));
-            }
+            var fraction = tick / (double)divisions;
+            var value = axis.Minimum + (axis.Maximum - axis.Minimum) * fraction;
+            DrawRightLabel(context, FormatAxis(axis.Unit, value), labels, -6, Y(fraction, plot.Height) - 7, 12);
         }
+    }
 
-        if (Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network))
-            DrawRightLabel(context, $"Network: {ChartAxes.Format(ChartUnit.Throughput, network.Item2)}", labels, plot.Width - 4, 2, 11);
+    private void DrawTemperatureAxis(DrawingContext context, Size plot, (double Minimum, double Maximum) temperatures)
+    {
+        var brush = Brush("MonitorTemperature");
+        var divisions = plot.Height < 40 ? 1 : 2;
+        for (var tick = 0; tick <= divisions; tick++)
+        {
+            var fraction = tick / (double)divisions;
+            var value = temperatures.Minimum + (temperatures.Maximum - temperatures.Minimum) * fraction;
+            context.DrawText(Label(FormatAxis(ChartUnit.Temperature, value), brush, 11),
+                new Point(plot.Width + 6, Y(fraction, plot.Height) - 7));
+        }
+    }
 
-        var showLegend = Mode == HistoryChartMode.Temperatures ||
-            (pane.Lines.Length == 2 && FocusResource(Mode) != ChartResource.None);
-        if (showLegend && plot.Width >= 175 && plot.Height >= 15)
+    private void DrawPaneAnnotations(DrawingContext context, Pane pane, Size plot,
+        Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, IBrush labels)
+    {
+        DrawOverviewNetworkLegend(context, plot, scales, labels);
+        if (ShowPaneLegend(pane, plot))
             DrawSeriesLegend(context, pane.Lines);
 
         if (plot.Height >= 24 && !pane.Lines.Any(HasReadings))
             context.DrawText(Label("No readings available", labels, 10), new Point(6, plot.Height / 2 - 6));
     }
+
+    private void DrawOverviewNetworkLegend(DrawingContext context, Size plot,
+        Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, IBrush labels)
+    {
+        if (Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network))
+            DrawRightLabel(context, $"Network: {ChartAxes.Format(ChartUnit.Throughput, network.Maximum)}", labels, plot.Width - 4, 2, 11);
+    }
+
+    private bool ShowPaneLegend(Pane pane, Size plot) =>
+        plot.Width >= 175 && plot.Height >= 15 && HasPaneLegend(pane);
+
+    private bool HasPaneLegend(Pane pane) => Mode == HistoryChartMode.Temperatures ||
+        (pane.Lines.Length == 2 && FocusResource(Mode) != ChartResource.None);
 
     private void DrawSeriesLegend(DrawingContext context, Series[] lines)
     {
@@ -548,9 +717,9 @@ public sealed partial class ResourceHistoryChart : Control
         var start = WindowStart ?? _samples[0].Timestamp;
         var end = WindowEnd ?? _samples[^1].Timestamp;
         var step = ChartAxes.TimeTickStep(width);
-        for (var tick = 0; tick <= 4; tick += step)
+        var firstTick = start == end ? 4 : 0;
+        for (var tick = firstTick; tick <= 4; tick += step)
         {
-            if (start == end && tick != 4) continue;
             var text = Label(ChartAxes.ResourceTimeLabel(start, end, tick, LiveTimeAxis), labels);
             var x = left + width * tick / 4 - text.Width / 2;
             context.DrawText(text, new Point(Math.Clamp(x, 0, Math.Max(0, Bounds.Width - text.Width)), Bounds.Height - 18));
@@ -571,9 +740,23 @@ public sealed partial class ResourceHistoryChart : Control
     {
         var brush = Brush(series.BrushKey);
         var maximum = Maximum([series], series.Unit);
-        var span = (WindowEnd ?? _samples[^1].Timestamp) - (WindowStart ?? _samples[0].Timestamp);
+        var span = ChartWindowSpan();
         var columns = Math.Max(1, (int)Math.Min(width, Math.Ceiling(span.TotalSeconds)));
         var cell = width / columns;
+        var readings = BinHeatmapReadings(series, width, cell, columns);
+        for (var column = 0; column < columns; column++)
+        {
+            if (readings[column] is not { } reading) continue;
+            using var opacity = context.PushOpacity(0.08 + 0.075 * Math.Ceiling(12 * Math.Clamp(reading / maximum, 0, 1)));
+            context.DrawRectangle(brush, null, new Rect(column * cell, 1, cell, Math.Max(1, height - 2)));
+        }
+    }
+
+    private TimeSpan ChartWindowSpan() =>
+        (WindowEnd ?? _samples[^1].Timestamp) - (WindowStart ?? _samples[0].Timestamp);
+
+    private double?[] BinHeatmapReadings(Series series, double width, double cell, int columns)
+    {
         var readings = new double?[columns];
         for (var index = 0; index < _samples.Count; index++)
         {
@@ -581,12 +764,7 @@ public sealed partial class ResourceHistoryChart : Control
             var column = Math.Clamp((int)(X(index, width) / cell), 0, columns - 1);
             readings[column] = Math.Max(readings[column] ?? reading, reading);
         }
-        for (var column = 0; column < columns; column++)
-        {
-            if (readings[column] is not { } reading) continue;
-            using var opacity = context.PushOpacity(0.08 + 0.075 * Math.Ceiling(12 * Math.Clamp(reading / maximum, 0, 1)));
-            context.DrawRectangle(brush, null, new Rect(column * cell, 1, cell, Math.Max(1, height - 2)));
-        }
+        return readings;
     }
 
     private void DrawLine(DrawingContext context, Series series, double minimum, double maximum, double width, double height,
@@ -597,79 +775,101 @@ public sealed partial class ResourceHistoryChart : Control
         var area = fillOnly ? new StreamGeometry() : null;
         using (var path = geometry.Open())
         using (var fill = area?.Open())
-        {
-            Point? previous = null;
-            string? device = null;
+            TraceSeries(context, series, new Size(width, height), minimum, maximum, brush, path, fill);
 
-            void EndSegment(Point last)
-            {
-                path.EndFigure(false);
-                fill?.LineTo(new Point(last.X, height));
-                fill?.EndFigure(true);
-            }
-
-            for (var i = 0; i < _samples.Count; i++)
-            {
-                var sample = _samples[i];
-                if (Value(series, sample) is not { } reading)
-                {
-                    if (previous is { } last) EndSegment(last);
-                    previous = null;
-                    continue;
-                }
-
-                var point = new Point(X(i, width), Y((reading - minimum) / (maximum - minimum), height));
-                var currentDevice = series.Device?.Invoke(sample);
-                var continues = previous is not null && device == currentDevice &&
-                    sample.Timestamp - _samples[i - 1].Timestamp <= TimeSpan.FromSeconds(3) &&
-                    (!series.PerProcessor || sample.LogicalProcessorPercents?.Count == _samples[i - 1].LogicalProcessorPercents?.Count);
-                if (!continues)
-                {
-                    if (previous is { } last) EndSegment(last);
-                    path.BeginFigure(point, false);
-                    fill?.BeginFigure(new Point(point.X, height), true);
-                    if (!fillOnly) context.DrawEllipse(brush, null, point, 1.25, 1.25);
-                }
-                else
-                {
-                    path.LineTo(point);
-                }
-                fill?.LineTo(point);
-                previous = point;
-                device = currentDevice;
-            }
-            if (previous is { } final) EndSegment(final);
-        }
         if (area is not null)
         {
             using var opacity = context.PushOpacity(0.08);
             context.DrawGeometry(brush, null, area);
             return;
         }
-        var pattern = this.TryFindResource("MonitorSeriesPatterns", ActualThemeVariant, out var enabled) && enabled is true
-            ? series.Resource switch
-            {
-                ChartResource.Memory => DashStyle.Dash,
-                ChartResource.Disk => DashStyle.Dot,
-                ChartResource.SecondDisk => DashStyle.DashDot,
-                ChartResource.Network => DashStyle.DashDotDot,
-                ChartResource.Gpu => new DashStyle([5, 2, 1, 2, 1, 3], 0),
-                _ => null
-            }
-            : null;
+        var pattern = SeriesPattern(series.Resource);
         context.DrawGeometry(null, new Pen(brush, 1.5, series.Dash ?? pattern), geometry);
     }
+
+    private static readonly Dictionary<ChartResource, IDashStyle> SeriesPatterns = new()
+    {
+        [ChartResource.Memory] = DashStyle.Dash,
+        [ChartResource.Disk] = DashStyle.Dot,
+        [ChartResource.SecondDisk] = DashStyle.DashDot,
+        [ChartResource.Network] = DashStyle.DashDotDot,
+        [ChartResource.Gpu] = new DashStyle([5, 2, 1, 2, 1, 3], 0)
+    };
+
+    private IDashStyle? SeriesPattern(ChartResource resource) =>
+        this.TryFindResource("MonitorSeriesPatterns", ActualThemeVariant, out var enabled) && enabled is true
+            ? SeriesPatterns.GetValueOrDefault(resource) : null;
+
+    private void TraceSeries(DrawingContext context, Series series, Size plot, double minimum, double maximum,
+        IBrush brush, StreamGeometryContext path, StreamGeometryContext? fill)
+    {
+        Point? previous = null;
+        string? device = null;
+        for (var i = 0; i < _samples.Count; i++)
+        {
+            var sample = _samples[i];
+            if (Value(series, sample) is not { } reading)
+            {
+                EndSegment();
+                previous = null;
+                continue;
+            }
+
+            var point = new Point(X(i, plot.Width), Y((reading - minimum) / (maximum - minimum), plot.Height));
+            var currentDevice = series.ReadDevice(sample);
+            if (ContinuesSeries(series, i, previous, device, currentDevice))
+                path.LineTo(point);
+            else
+                BeginSegment(point);
+            fill?.LineTo(point);
+            previous = point;
+            device = currentDevice;
+        }
+        EndSegment();
+
+        void BeginSegment(Point start)
+        {
+            EndSegment();
+            path.BeginFigure(start, false);
+            fill?.BeginFigure(new Point(start.X, plot.Height), true);
+            if (fill is null) context.DrawEllipse(brush, null, start, 1.25, 1.25);
+        }
+
+        void EndSegment()
+        {
+            if (previous is not { } last) return;
+            path.EndFigure(false);
+            fill?.LineTo(new Point(last.X, plot.Height));
+            fill?.EndFigure(true);
+        }
+    }
+
+    private bool ContinuesSeries(Series series, int index, Point? previousPoint, string? previousDevice, string? currentDevice)
+    {
+        if (previousPoint is null) return false;
+        var sample = _samples[index];
+        var previous = _samples[index - 1];
+        return previousDevice == currentDevice && sample.Timestamp - previous.Timestamp <= TimeSpan.FromSeconds(3) &&
+            (!series.PerProcessor || HasSameProcessorCount(sample, previous));
+    }
+
+    private static bool HasSameProcessorCount(MonitorSample sample, MonitorSample previous) =>
+        sample.LogicalProcessorPercents?.Count == previous.LogicalProcessorPercents?.Count;
 
     private double X(int index, double width)
     {
         if (WindowStart is { } start && WindowEnd is { } end && end > start)
             return width * Math.Clamp((_samples[index].Timestamp - start) / (end - start), 0, 1);
 
+        return width * Math.Clamp(SampleOrderFraction(index), 0, 1);
+    }
+
+    private double SampleOrderFraction(int index)
+    {
         var first = _samples[0].MonotonicTimestamp;
         var span = _samples[^1].MonotonicTimestamp - first;
-        var fraction = span > 0 ? (_samples[index].MonotonicTimestamp - first) / (double)span :
-            _samples.Count == 1 ? 1 : index / (double)(_samples.Count - 1);
-        return width * Math.Clamp(fraction, 0, 1);
+        if (span > 0) return (_samples[index].MonotonicTimestamp - first) / (double)span;
+        return _samples.Count == 1 ? 1 : index / (double)(_samples.Count - 1);
     }
 
     private IBrush Brush(string resource) => this.TryFindResource(resource, ActualThemeVariant, out var value) && value is IBrush brush

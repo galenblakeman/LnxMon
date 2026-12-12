@@ -36,6 +36,12 @@ public static class LinuxLiveReports
                 CollectFileDescriptorCounts = collectFileDescriptors
             },
             () => (devices ?? new SamplingOptions()) with { RetainAll = true }, action => action(), source => collector = source);
+        return await CollectWindowAsync(session, () => collector?.MeterReadings, durationSeconds, cancellationToken);
+    }
+
+    private static async Task<LinuxLiveWindow> CollectWindowAsync(MonitorSession session, Func<LinuxMeterReadings?> readMeters,
+        int durationSeconds, CancellationToken cancellationToken)
+    {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         stop.CancelAfter(TimeSpan.FromSeconds(durationSeconds + 10));
         var samples = new List<MonitorSample>(durationSeconds + 1);
@@ -50,7 +56,7 @@ public static class LinuxLiveReports
             cancellationToken.ThrowIfCancellationRequested();
             if (samples.Count <= durationSeconds)
                 throw new TimeoutException("The Linux collector did not complete the requested sample window.");
-            return new(samples, session.Connections.Latest?.Connections, session.Usage, session.Error, collector?.MeterReadings);
+            return new(samples, session.Connections.Latest?.Connections, session.Usage, session.Error, readMeters());
         }
         finally
         {
@@ -78,23 +84,36 @@ public static class LinuxLiveReports
 
     public static LinuxProcessReading[] Processes(MonitorSample sample, string sort, int limit, string? filter = null,
         bool grouped = false) =>
-        (grouped ? ProcessRanking.Rank([sample], grouped: true, includeInactive: true,
-            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes : sample.Processes)
-            .Where(process => string.IsNullOrEmpty(filter) ||
-                process.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                process.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal))
-            .OrderByDescending(process => sort switch
-            {
-                "cpu" => process.ObservedCpuPercent,
-                "memory" => process.WorkingSetBytes,
-                "io" => process.IoBytesPerSecond,
-                "gpu" => process.GpuPercent,
-                "threads" => process.ThreadCount,
-                "handles" => process.HandleCount,
-                _ => throw new ArgumentException($"Unknown process sort '{sort}'.")
-            })
+        ProcessRows(sample, grouped)
+            .Where(process => ProcessMatches(process, filter))
+            .OrderByDescending(process => ProcessSortValue(process, sort))
             .ThenBy(process => process.ProcessId)
-            .Take(limit).Select(process => grouped ? Process(process) with { Members = Math.Max(1, process.MemberCount) } : Process(process)).ToArray();
+            .Take(limit).Select(process => ProjectProcess(process, grouped)).ToArray();
+
+    private static IEnumerable<ProcessUsage> ProcessRows(MonitorSample sample, bool grouped) =>
+        grouped ? ProcessRanking.Rank([sample], grouped: true, includeInactive: true,
+            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes : sample.Processes;
+
+    private static bool ProcessMatches(ProcessUsage process, string? filter) =>
+        string.IsNullOrEmpty(filter) || process.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+        process.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal);
+
+    private static double? ProcessSortValue(ProcessUsage process, string sort) => sort switch
+    {
+        "cpu" => process.ObservedCpuPercent,
+        "memory" => process.WorkingSetBytes,
+        "io" => process.IoBytesPerSecond,
+        "gpu" => process.GpuPercent,
+        "threads" => process.ThreadCount,
+        "handles" => process.HandleCount,
+        _ => throw new ArgumentException($"Unknown process sort '{sort}'.")
+    };
+
+    private static LinuxProcessReading ProjectProcess(ProcessUsage process, bool grouped)
+    {
+        var row = Process(process);
+        return grouped ? row with { Members = Math.Max(1, process.MemberCount) } : row;
+    }
 
     public static LinuxProcessReading? FindProcess(MonitorSample sample, int pid, long? token, string? domain)
     {
@@ -162,16 +181,8 @@ public static class LinuxLiveReports
     public static object Usage(UsageLedger usage, int limit, string? filter, string sort,
         DateTimeOffset since, DateTimeOffset? until, double observedSeconds, string? source = null)
     {
-        var apps = usage.Apps.Where(app => string.IsNullOrEmpty(filter) ||
-            app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var ranked = sort switch
-        {
-            "io" => apps.OrderByDescending(app => app.IoBytes),
-            "gpu-time" => apps.OrderByDescending(app => app.GpuSeconds),
-            "processes" => apps.OrderByDescending(app => app.Lifetimes),
-            "last-active" => apps.OrderByDescending(app => app.LastActive?.Timestamp),
-            _ => apps.OrderByDescending(app => app.CpuTicks)
-        };
+        var apps = FilterUsageApps(usage.Apps, filter);
+        var ranked = RankUsageApps(apps, sort);
         return new
         {
             Source = source ?? "freshWindow", Since = since, Until = until, ObservedSeconds = observedSeconds,
@@ -184,62 +195,104 @@ public static class LinuxLiveReports
         };
     }
 
+    internal static AppUsage[] FilterUsageApps(IEnumerable<AppUsage> apps, string? filter) =>
+        apps.Where(app => string.IsNullOrEmpty(filter) || app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    internal static IOrderedEnumerable<AppUsage> RankUsageApps(IEnumerable<AppUsage> apps, string sort) =>
+        sort switch
+        {
+            "io" => apps.OrderByDescending(app => app.IoBytes),
+            "gpu-time" => apps.OrderByDescending(app => app.GpuSeconds),
+            "processes" => apps.OrderByDescending(app => app.Lifetimes),
+            "last-active" => apps.OrderByDescending(app => app.LastActive?.Timestamp),
+            _ => apps.OrderByDescending(app => app.CpuTicks)
+        };
+
     public static object Traffic(LinuxLiveWindow window, string sort, int limit,
         int? pid = null, long? token = null, string? domain = null)
     {
         var traffic = TcpTrafficSnapshot.For(window.Connections);
         var names = window.Latest.Processes.ToDictionary(process => process.Identity, process => process.Name);
         var rows = (traffic?.ByProcess ?? new Dictionary<ProcessLifetimeIdentity, TcpTrafficReading>())
-            .Where(pair => pid is null || pair.Key.ProcessId == pid &&
-                (token is null || pair.Key.StartToken == token && pair.Key.Domain.ToString() == domain))
-            .OrderByDescending(pair => sort switch
-            {
-                "receive" => pair.Value.ReceivedRate,
-                "send" => pair.Value.SentRate,
-                "received" => pair.Value.ReceivedBytes,
-                "sent" => pair.Value.SentBytes,
-                _ => throw new ArgumentException("Traffic sort must be receive, send, received or sent.")
-            })
+            .Where(pair => TrafficMatches(pair.Key, pid, token, domain))
+            .OrderByDescending(pair => TrafficSortValue(pair.Value, sort))
             .ThenBy(pair => pair.Key.ProcessId).ToArray();
-        return new
-        {
-            StartUtc = window.Samples[0].Timestamp, window.Latest.Timestamp,
-            Source = "observedTcp", Available = traffic?.Available ?? false, Partial = traffic?.ScanIncomplete ?? true,
-            traffic?.ObservedSockets, traffic?.UnattributedSockets, Matched = rows.Length,
-            Processes = rows.Take(limit).Select(pair => new
-            {
-                Pid = pair.Key.ProcessId, Name = names.GetValueOrDefault(pair.Key), pair.Key.StartToken,
-                Domain = pair.Key.Domain.ToString(), pair.Value.ReceivedBytes, pair.Value.SentBytes,
-                ReceiveBytesPerSecond = pair.Value.ReceivedRate, SendBytesPerSecond = pair.Value.SentRate
-            }).ToArray()
-        };
+        return TrafficReport(window, traffic, names, rows, limit);
     }
+
+    private static bool TrafficMatches(ProcessLifetimeIdentity identity, int? pid, long? token, string? domain)
+    {
+        if (pid is null) return true;
+        if (identity.ProcessId != pid) return false;
+        return token is null || MatchesLifetime(identity, token.Value, domain);
+    }
+
+    private static double? TrafficSortValue(TcpTrafficReading reading, string sort) => sort switch
+    {
+        "receive" => reading.ReceivedRate,
+        "send" => reading.SentRate,
+        "received" => reading.ReceivedBytes,
+        "sent" => reading.SentBytes,
+        _ => throw new ArgumentException("Traffic sort must be receive, send, received or sent.")
+    };
+
+    private static object TrafficReport(LinuxLiveWindow window, TcpTrafficSnapshot? traffic,
+        Dictionary<ProcessLifetimeIdentity, string> names, KeyValuePair<ProcessLifetimeIdentity, TcpTrafficReading>[] rows, int limit) => new
+    {
+        StartUtc = window.Samples[0].Timestamp, window.Latest.Timestamp,
+        Source = "observedTcp", Available = traffic?.Available ?? false, Partial = traffic?.ScanIncomplete ?? true,
+        traffic?.ObservedSockets, traffic?.UnattributedSockets, Matched = rows.Length,
+        Processes = rows.Take(limit).Select(pair => TrafficProcess(pair.Key, pair.Value, names)).ToArray()
+    };
+
+    private static object TrafficProcess(ProcessLifetimeIdentity identity, TcpTrafficReading reading,
+        Dictionary<ProcessLifetimeIdentity, string> names) => new
+    {
+        Pid = identity.ProcessId, Name = names.GetValueOrDefault(identity), identity.StartToken,
+        Domain = identity.Domain.ToString(), reading.ReceivedBytes, reading.SentBytes,
+        ReceiveBytesPerSecond = reading.ReceivedRate, SendBytesPerSecond = reading.SentRate
+    };
 
     public static object Connections(LinuxLiveWindow window, int limit, bool includeEndpoints,
         int? pid = null, long? token = null, string? domain = null)
     {
         var frame = window.Connections;
-        var rows = (frame?.Connections ?? []).Where(connection => pid is null ||
-            (connection.ProcessId == pid && (token is null ||
-                (connection.Identity is { } identity && identity.StartToken == token &&
-                    string.Equals(identity.Domain.ToString(), domain, StringComparison.Ordinal))))).ToArray();
-        return new
-        {
-            window.Latest.Timestamp, Available = frame?.Available ?? false,
-            Partial = frame is null || frame.Incomplete || frame.PartiallyAvailable,
-            Ipv4 = frame?.Ipv4, Ipv6 = frame?.Ipv6,
-            frame?.UnavailableProcesses, frame?.UnavailableSockets, frame?.LimitReached,
-            Matched = rows.Length,
-            Connections = rows.Take(limit).Select(connection => new
-            {
-                Pid = connection.ProcessId, StartToken = connection.Identity?.StartToken,
-                Domain = connection.Identity?.Domain.ToString(),
-                Protocol = connection.Protocol.ToString(), State = connection.State?.ToString(),
-                LocalEndpoint = includeEndpoints ? connection.LocalEndpoint?.ToString() : null,
-                RemoteEndpoint = includeEndpoints ? connection.RemoteEndpoint?.ToString() : null
-            }).ToArray()
-        };
+        var rows = (frame?.Connections ?? []).Where(connection => ConnectionMatches(connection, pid, token, domain)).ToArray();
+        return ConnectionReport(window.Latest.Timestamp, frame, rows, limit, includeEndpoints);
     }
+
+    private static bool ConnectionMatches(NetworkConnection connection, int? pid, long? token, string? domain)
+    {
+        if (pid is null) return true;
+        if (connection.ProcessId != pid) return false;
+        return token is null || MatchesConnectionLifetime(connection, token.Value, domain);
+    }
+
+    private static bool MatchesConnectionLifetime(NetworkConnection connection, long token, string? domain) =>
+        connection.Identity is { } identity && MatchesLifetime(identity, token, domain);
+
+    private static bool MatchesLifetime(ProcessLifetimeIdentity identity, long token, string? domain) =>
+        identity.StartToken == token && string.Equals(identity.Domain.ToString(), domain, StringComparison.Ordinal);
+
+    private static object ConnectionReport(DateTimeOffset timestamp, NetworkConnectionsFrame? frame, NetworkConnection[] rows,
+        int limit, bool includeEndpoints) => new
+    {
+        Timestamp = timestamp, Available = frame?.Available ?? false,
+        Partial = frame is null || frame.Incomplete || frame.PartiallyAvailable,
+        Ipv4 = frame?.Ipv4, Ipv6 = frame?.Ipv6,
+        frame?.UnavailableProcesses, frame?.UnavailableSockets, frame?.LimitReached,
+        Matched = rows.Length,
+        Connections = rows.Take(limit).Select(connection => ConnectionDetails(connection, includeEndpoints)).ToArray()
+    };
+
+    private static object ConnectionDetails(NetworkConnection connection, bool includeEndpoints) => new
+    {
+        Pid = connection.ProcessId, StartToken = connection.Identity?.StartToken,
+        Domain = connection.Identity?.Domain.ToString(),
+        Protocol = connection.Protocol.ToString(), State = connection.State?.ToString(),
+        LocalEndpoint = includeEndpoints ? connection.LocalEndpoint?.ToString() : null,
+        RemoteEndpoint = includeEndpoints ? connection.RemoteEndpoint?.ToString() : null
+    };
 
     private static string? AvailableName(string name) => string.IsNullOrWhiteSpace(name) ? null : name;
 }

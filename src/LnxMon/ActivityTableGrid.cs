@@ -56,17 +56,18 @@ public sealed class ActivityTableGrid : Grid
         base.OnDetachedFromVisualTree(e);
     }
 
+    private static readonly Dictionary<ActivityColumns, (string Widths, int Spacing)> ColumnLayouts = new()
+    {
+        [ActivityColumns.Jobs] = ("35,*,100,95,62,80,77", 5),
+        [ActivityColumns.Connections] = ("29,*,72,72,32,32,67,88,88", 4),
+        [ActivityColumns.Endpoints] = ("1.1*,70,1.4*,1.4*,110", 8),
+        [ActivityColumns.Usage] = ("*,85,53,78,75,99,71,64", 6),
+        [ActivityColumns.Startup] = ("1.2*,105,95,1.5*", 8)
+    };
+
     private void ApplyColumns()
     {
-        var (widths, spacing) = Layout switch
-        {
-            ActivityColumns.Jobs => ("35,*,100,95,62,80,77", 5),
-            ActivityColumns.Connections => ("29,*,72,72,32,32,67,88,88", 4),
-            ActivityColumns.Endpoints => ("1.1*,70,1.4*,1.4*,110", 8),
-            ActivityColumns.Usage => ("*,85,53,78,75,99,71,64", 6),
-            ActivityColumns.Startup => ("1.2*,105,95,1.5*", 8),
-            _ => ("36,*,78,59,78,78,56,58", 6)
-        };
+        var (widths, spacing) = ColumnLayouts.GetValueOrDefault(Layout, ("36,*,78,59,78,78,56,58", 6));
         ColumnDefinitions = new ColumnDefinitions(widths);
         ColumnSpacing = spacing;
     }

@@ -4,19 +4,22 @@ public static class LinuxHardwareInventory
 {
     public static string? ReadProcessorModel()
     {
-        if (!OperatingSystem.IsLinux()) return null;
-        try
-        {
-            foreach (var line in File.ReadLines("/proc/cpuinfo"))
-            {
-                var separator = line.IndexOf(':');
-                if (separator < 0 || line[..separator].Trim() is not ("model name" or "Hardware")) continue;
-                var model = line[(separator + 1)..].Trim();
-                if (model.Length > 0) return model;
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return null;
+        return OperatingSystem.IsLinux() ? ReadProcessorModel("/proc/cpuinfo") : null;
+    }
+
+    internal static string? ReadProcessorModel(string path)
+    {
+        try { return File.ReadLines(path).Select(ParseProcessorModel).OfType<string>().FirstOrDefault(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? ParseProcessorModel(string line)
+    {
+        var separator = line.IndexOf(':');
+        if (separator < 0 || line[..separator].Trim() is not ("model name" or "Hardware")) return null;
+
+        var model = line[(separator + 1)..].Trim();
+        return model.Length > 0 ? model : null;
     }
 
     internal static string? BoardSerial()

@@ -26,12 +26,30 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
         var udp4 = ReadTable("udp", TransportProtocol.Udp, false, sockets, ref malformed, ref limited);
         var tcp6 = ReadTable("tcp6", TransportProtocol.Tcp, true, sockets, ref malformed, ref limited);
         var udp6 = ReadTable("udp6", TransportProtocol.Udp, true, sockets, ref malformed, ref limited);
+        var coverage = new TableCoverage(tcp4, udp4, tcp6, udp6);
+        var owners = ScanOwners(processes, sockets, started, ref unavailableProcesses, ref limited);
+        var frame = BuildFrame(sockets, owners, coverage, malformed, unavailableProcesses, limited);
+        AttachTraffic(monitoring, sockets, owners, frame, coverage);
+        return frame;
+    }
+
+    private readonly record struct TableCoverage(bool Tcp4, bool Udp4, bool Tcp6, bool Udp6)
+    {
+        internal bool Ipv4 => Tcp4 || Udp4;
+        internal bool Ipv6 => Tcp6 || Udp6;
+        internal bool Complete => Tcp4 && Udp4 && Tcp6 && Udp6;
+        internal bool TcpComplete => Tcp4 && Tcp6;
+    }
+
+    private Dictionary<ulong, List<RawProcess>> ScanOwners(IReadOnlyDictionary<int, RawProcess> processes,
+        List<SocketRecord> sockets, long started, ref int unavailableProcesses, ref bool limited)
+    {
         var socketInodes = sockets.Select(socket => socket.Inode).ToHashSet();
         var owners = new Dictionary<ulong, List<RawProcess>>();
         var processCount = 0;
         var descriptorCount = 0;
 
-        // The current process is always readable and should be represented even under a short scan budget.
+        // Scan this process first so its endpoints can be represented even under a short scan budget.
         foreach (var process in processes.Values.OrderByDescending(process => process.Pid == Environment.ProcessId))
         {
             if (++processCount > MaximumProcesses || Stopwatch.GetElapsedTime(started) >= MaximumDuration)
@@ -40,50 +58,77 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
                 break;
             }
             if (process.ExecutablePath.Length == 0) continue;
-            var fdPath = Path.Combine(procRoot, process.Pid.ToString(CultureInfo.InvariantCulture), "fd");
-            var seen = new HashSet<ulong>();
-            var readable = true;
-            try
-            {
-                foreach (var fd in Directory.EnumerateFileSystemEntries(fdPath))
-                {
-                    if (++descriptorCount > MaximumDescriptors || Stopwatch.GetElapsedTime(started) >= MaximumDuration)
-                    {
-                        limited = true;
-                        break;
-                    }
-                    string? target;
-                    try { target = new FileInfo(fd).LinkTarget; }
-                    catch (IOException) { continue; }
-                    catch (UnauthorizedAccessException) { continue; }
-                    if (target is not null && TrySocketInode(target, out var inode) && socketInodes.Contains(inode))
-                        seen.Add(inode);
-                }
-            }
-            catch (IOException) { readable = false; }
-            catch (UnauthorizedAccessException) { readable = false; }
-
-            if (!readable)
+            var seen = ReadProcessInodes(process.Pid, socketInodes, started, ref descriptorCount, ref limited);
+            if (seen is null)
             {
                 unavailableProcesses++;
                 continue;
             }
-            if (seen.Count == 0) { if (limited) break; continue; }
-            // A PID can exit or exec during the descriptor scan. Publish nothing from that pass.
-            if (ReadIdentity(process.Pid) != process.StartMicroseconds ||
-                ReadExecutable(process.Pid) != process.ExecutablePath)
+            if (seen.Count == 0)
+            {
+                if (limited) break;
+                continue;
+            }
+            if (!IdentityStillMatches(process))
             {
                 unavailableProcesses++;
                 continue;
             }
-            foreach (var inode in seen)
-            {
-                if (!owners.TryGetValue(inode, out var list)) owners.Add(inode, list = []);
-                list.Add(process);
-            }
+            AddOwners(owners, process, seen);
             if (limited) break;
         }
+        return owners;
+    }
 
+    private HashSet<ulong>? ReadProcessInodes(int pid, HashSet<ulong> socketInodes,
+        long started, ref int descriptorCount, ref bool limited)
+    {
+        var path = Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "fd");
+        var seen = new HashSet<ulong>();
+        try
+        {
+            foreach (var fd in Directory.EnumerateFileSystemEntries(path))
+            {
+                if (++descriptorCount > MaximumDescriptors || Stopwatch.GetElapsedTime(started) >= MaximumDuration)
+                {
+                    limited = true;
+                    break;
+                }
+                if (ReadDescriptorInode(fd) is { } inode && socketInodes.Contains(inode)) seen.Add(inode);
+            }
+            return seen;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    private static ulong? ReadDescriptorInode(string path)
+    {
+        try
+        {
+            var target = new FileInfo(path).LinkTarget;
+            return target is not null && TrySocketInode(target, out var inode) ? inode : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    // A PID can exit or exec during the descriptor scan. Publish nothing from that pass.
+    private bool IdentityStillMatches(RawProcess process) =>
+        ReadIdentity(process.Pid) == process.StartMicroseconds && ReadExecutable(process.Pid) == process.ExecutablePath;
+
+    private static void AddOwners(Dictionary<ulong, List<RawProcess>> owners, RawProcess process, HashSet<ulong> inodes)
+    {
+        foreach (var inode in inodes)
+        {
+            if (!owners.TryGetValue(inode, out var list)) owners.Add(inode, list = []);
+            list.Add(process);
+        }
+    }
+
+    private static NetworkConnectionsFrame BuildFrame(List<SocketRecord> sockets, Dictionary<ulong, List<RawProcess>> owners,
+        TableCoverage coverage, int malformed, int unavailableProcesses, bool limited)
+    {
         var result = new List<NetworkConnection>();
         var unmatched = malformed;
         foreach (var socket in sockets)
@@ -103,31 +148,31 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
             if (limited) break;
         }
 
-        var ipv4 = tcp4 || udp4;
-        var ipv6 = tcp6 || udp6;
-        var frame = new NetworkConnectionsFrame(result, new(ipv4), new(ipv6))
+        return new NetworkConnectionsFrame(result, new(coverage.Ipv4), new(coverage.Ipv6))
         {
             LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds,
             ObservedMonotonicTimestamp = Stopwatch.GetTimestamp(),
-            Incomplete = !tcp4 || !udp4 || !tcp6 || !udp6 || unavailableProcesses > 0 || unmatched > 0 || limited,
+            Incomplete = !coverage.Complete || unavailableProcesses > 0 || unmatched > 0 || limited,
             UnavailableProcesses = unavailableProcesses,
             UnavailableSockets = unmatched,
             LimitReached = limited
         };
+    }
+
+    private void AttachTraffic(LinuxMonitoringOptions monitoring, List<SocketRecord> sockets,
+        Dictionary<ulong, List<RawProcess>> owners, NetworkConnectionsFrame frame, TableCoverage coverage)
+    {
         var trafficSettings = (monitoring.ProcessTraffic, monitoring.TrafficEpoch);
         if (trafficSettings != _trafficSettings)
         {
             _tcpTraffic.Reset();
             _trafficSettings = trafficSettings;
         }
-        if (monitoring.ProcessTraffic && procRoot == "/proc")
-        {
-            var traffic = LinuxTcpDiagnostics.Read();
-            var snapshot = _tcpTraffic.Record(traffic, sockets, owners, Stopwatch.GetTimestamp(),
-                !tcp4 || !tcp6 || unavailableProcesses > 0 || limited);
-            (snapshot with { Epoch = monitoring.TrafficEpoch }).AttachTo(frame);
-        }
-        return frame;
+        if (!monitoring.ProcessTraffic || procRoot != "/proc") return;
+        var traffic = LinuxTcpDiagnostics.Read();
+        var snapshot = _tcpTraffic.Record(traffic, sockets, owners, Stopwatch.GetTimestamp(),
+            !coverage.TcpComplete || frame.UnavailableProcesses > 0 || frame.LimitReached);
+        (snapshot with { Epoch = monitoring.TrafficEpoch }).AttachTo(frame);
     }
 
     private bool ReadTable(string name, TransportProtocol protocol, bool ipv6,

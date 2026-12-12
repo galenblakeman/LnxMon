@@ -21,7 +21,7 @@ internal sealed class GlobalShowShortcut : IDisposable
             Tmds.DBus.Protocol.DBusAddress.Session is { } address)
             _portal = new GlobalShortcutPortal(address, toggle, _stopping.Token);
 
-        _listener = ListenAsync(toggle, _stopping.Token);
+        _listener = ListenAsync(PipeName, toggle, _stopping.Token);
     }
 
     internal string Status => _x11 is not null ? "Ctrl+Shift+M" :
@@ -42,26 +42,32 @@ internal sealed class GlobalShowShortcut : IDisposable
         }
     }
 
-    private static async Task ListenAsync(Action toggle, CancellationToken stopping)
+    private static async Task ListenAsync(string pipeName, Action toggle, CancellationToken stopping)
     {
         try
         {
             while (!stopping.IsCancellationRequested)
-            {
-                using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await server.WaitForConnectionAsync(stopping).ConfigureAwait(false);
-                var signal = new byte[1];
-                if (await server.ReadAsync(signal, stopping).ConfigureAwait(false) == 1 && signal[0] == 1)
-                    Dispatcher.UIThread.Post(() => { if (!stopping.IsCancellationRequested) toggle(); });
-            }
+                await ListenForSignalAsync(pipeName, toggle, stopping).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (IsListenerError(ex))
         {
             if (!stopping.IsCancellationRequested)
                 System.Diagnostics.Trace.WriteLine($"Show/hide command unavailable: {ex.Message}");
         }
     }
+
+    private static async Task ListenForSignalAsync(string pipeName, Action toggle, CancellationToken stopping)
+    {
+        using var server = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await server.WaitForConnectionAsync(stopping).ConfigureAwait(false);
+        var signal = new byte[1];
+        if (await server.ReadAsync(signal, stopping).ConfigureAwait(false) == 1 && signal[0] == 1)
+            Dispatcher.UIThread.Post(() => { if (!stopping.IsCancellationRequested) toggle(); });
+    }
+
+    private static bool IsListenerError(Exception error) =>
+        error is OperationCanceledException or IOException or UnauthorizedAccessException;
 
     public void Dispose()
     {
@@ -90,42 +96,59 @@ internal sealed class GlobalShowShortcut : IDisposable
 
         internal static X11Shortcut? TryRegister(Action toggle)
         {
-            nint display = 0;
             try
             {
-                display = XOpenDisplay(0);
-                if (display == 0) return null;
+                var display = XOpenDisplay(0);
+                return display == 0 ? null : RegisterOnDisplay(display, toggle);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        private static X11Shortcut? RegisterOnDisplay(nint display, Action toggle)
+        {
+            X11Shortcut? shortcut = null;
+            try
+            {
                 var connection = XGetXCBConnection(display);
                 if (connection == 0) return null;
                 XSetEventQueueOwner(display, 1);
                 var code = XKeysymToKeycode(display, 'm');
                 if (code == 0) return null;
                 XkbSetDetectableAutoRepeat(display, 1, out _);
-                var root = (uint)XDefaultRootWindow(display);
-                var numLock = ModifierMask(display, 0xff7f);
-                var scrollLock = ModifierMask(display, 0xff14);
-                foreach (var locks in new[] { 0, (int)CapsLock, numLock, scrollLock,
-                         CapsLock | numLock, CapsLock | scrollLock, numLock | scrollLock,
-                         CapsLock | numLock | scrollLock }.Distinct())
-                {
-                    var cookie = xcb_grab_key_checked(connection, 0, root, (ushort)(Control | Shift | locks), code, 1, 1);
-                    var error = xcb_request_check(connection, cookie);
-                    if (error == 0) continue;
-                    Free(error);
-                    return null;
-                }
-                var shortcut = new X11Shortcut(display, connection, toggle);
-                display = 0;
+                if (TryGrabKey(display, connection, code))
+                    shortcut = new X11Shortcut(display, connection, toggle);
                 return shortcut;
-            }
-            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-            {
-                return null;
             }
             finally
             {
-                if (display != 0) XCloseDisplay(display);
+                if (shortcut is null) XCloseDisplay(display);
             }
+        }
+
+        private static bool TryGrabKey(nint display, nint connection, byte code)
+        {
+            var root = (uint)XDefaultRootWindow(display);
+            var numLock = ModifierMask(display, 0xff7f);
+            var scrollLock = ModifierMask(display, 0xff14);
+            foreach (var modifiers in GrabModifierMasks(numLock, scrollLock))
+            {
+                var cookie = xcb_grab_key_checked(connection, 0, root, modifiers, code, 1, 1);
+                var error = xcb_request_check(connection, cookie);
+                if (error == 0) continue;
+                Free(error);
+                return false;
+            }
+            return true;
+        }
+
+        private static IEnumerable<ushort> GrabModifierMasks(int numLock, int scrollLock)
+        {
+            int[] locks = [0, CapsLock, numLock, scrollLock, CapsLock | numLock, CapsLock | scrollLock,
+                numLock | scrollLock, CapsLock | numLock | scrollLock];
+            return locks.Distinct().Select(mask => (ushort)(Control | Shift | mask));
         }
 
         private static int ModifierMask(nint display, nuint symbol)
@@ -136,15 +159,18 @@ internal sealed class GlobalShowShortcut : IDisposable
             if (map == 0) return 0;
             try
             {
-                var keysPerModifier = Marshal.ReadInt32(map);
-                var keys = Marshal.ReadIntPtr(map, IntPtr.Size);
-                for (var modifier = 0; modifier < 8; modifier++)
-                    for (var index = 0; index < keysPerModifier; index++)
-                        if (Marshal.ReadByte(keys, modifier * keysPerModifier + index) == code)
-                            return 1 << modifier;
-                return 0;
+                return FindModifierMask(Marshal.ReadIntPtr(map, IntPtr.Size), Marshal.ReadInt32(map), code);
             }
             finally { XFreeModifiermap(map); }
+        }
+
+        private static int FindModifierMask(nint keys, int keysPerModifier, byte code)
+        {
+            for (var modifier = 0; modifier < 8; modifier++)
+                for (var index = 0; index < keysPerModifier; index++)
+                    if (Marshal.ReadByte(keys, modifier * keysPerModifier + index) == code)
+                        return 1 << modifier;
+            return 0;
         }
 
         private void ReadEvents(Action toggle)
@@ -153,11 +179,16 @@ internal sealed class GlobalShowShortcut : IDisposable
             {
                 var type = Marshal.ReadByte(item) & 0x7f;
                 Free(item);
-                if (type == 3) _pressed = false;
-                if (type != 2 || _pressed) continue;
-                _pressed = true;
-                toggle();
+                if (IsNewKeyPress(type, ref _pressed)) toggle();
             }
+        }
+
+        private static bool IsNewKeyPress(int type, ref bool pressed)
+        {
+            if (type == 3) pressed = false;
+            if (type != 2 || pressed) return false;
+            pressed = true;
+            return true;
         }
 
         public void Dispose()

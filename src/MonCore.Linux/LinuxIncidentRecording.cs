@@ -6,6 +6,36 @@ namespace MonCore.Linux;
 /// <summary>Freeze the Linux session's retained observations into a portable incident.</summary>
 public static class LinuxIncidentRecording
 {
+    private static readonly Dictionary<CaptureMetric, Func<MonitorSample, string?>> DeviceSelectors = new()
+    {
+        [CaptureMetric.PrimaryDisk] = PrimaryDisk,
+        [CaptureMetric.PrimaryDiskTemperature] = PrimaryDisk,
+        [CaptureMetric.PrimaryDiskLatency] = PrimaryDisk,
+        [CaptureMetric.SecondaryDisk] = SecondaryDisk,
+        [CaptureMetric.SecondaryDiskTemperature] = SecondaryDisk,
+        [CaptureMetric.SecondaryDiskLatency] = SecondaryDisk,
+        [CaptureMetric.Network] = sample => sample.Resources.NetworkId,
+        [CaptureMetric.Gpu] = Gpu,
+        [CaptureMetric.GpuTemperature] = Gpu,
+    };
+
+    private static string? PrimaryDisk(MonitorSample sample) => sample.Resources.DiskName;
+    private static string? SecondaryDisk(MonitorSample sample) => sample.Resources.SecondaryDiskName;
+    private static string? Gpu(MonitorSample sample) => sample.Resources.GpuId;
+
+    /// <summary>Get the device identity reader for a capture metric that follows a selected device.</summary>
+    public static Func<MonitorSample, string?>? CaptureDeviceSelector(CaptureMetric metric) =>
+        DeviceSelectors.GetValueOrDefault(metric);
+
+    /// <summary>Get the timeline metric that corresponds to a capture trigger.</summary>
+    public static CaptureMetric TimelineMetric(CaptureMetric metric) => metric switch
+    {
+        CaptureMetric.Process or CaptureMetric.ApplicationCpu or CaptureMetric.ServiceCpu => CaptureMetric.Cpu,
+        CaptureMetric.ApplicationMemory or CaptureMetric.ServiceMemory => CaptureMetric.Memory,
+        CaptureMetric.ApplicationNetwork or CaptureMetric.ServiceNetwork => CaptureMetric.Network,
+        _ => metric
+    };
+
     public static IncidentRecording Capture(MonitorSession session, MonitorSample? selected, CaptureMetric metric)
     {
         ArgumentNullException.ThrowIfNull(session);

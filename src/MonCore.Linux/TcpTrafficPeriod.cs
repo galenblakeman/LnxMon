@@ -54,14 +54,10 @@ public sealed class TcpTrafficPeriod
             // A repeated socket snapshot does not restore the baseline after a missing capture.
             if (capture.ObservedAt <= latestTimestamp) continue;
             latestTimestamp = capture.ObservedAt;
-            if (capture.Available && capture.Epoch == end.Epoch &&
-                previous is { Available: true } && previous.Epoch == end.Epoch &&
-                capture.IntervalStart == previous.ObservedAt && previous.ObservedAt >= start &&
-                capture.ObservedAt > previous.ObservedAt)
+            if (previous is not null && CanAddInterval(capture, previous, end.Epoch, start))
             {
                 coveredTicks += capture.ObservedAt - previous.ObservedAt;
-                totals.Incomplete |= capture.ScanIncomplete || previous.ScanIncomplete ||
-                    capture.UnattributedSockets > 0 || previous.UnattributedSockets > 0 || capture.IntervalIncomplete;
+                totals.Incomplete |= IsIncompleteInterval(capture, previous);
                 AddIntervals(capture.ByApp, totals._apps);
                 AddIntervals(capture.ByProcess, totals._processes);
             }
@@ -79,6 +75,15 @@ public sealed class TcpTrafficPeriod
         // No retained anchor means the requested observation cannot be reconstructed.
         return new TcpTrafficPeriod { Incomplete = true };
     }
+
+    private static bool CanAddInterval(TcpTrafficSnapshot capture, TcpTrafficSnapshot previous, long epoch, long start) =>
+        capture.Available && capture.Epoch == epoch && previous.Available && previous.Epoch == epoch &&
+        capture.IntervalStart == previous.ObservedAt && previous.ObservedAt >= start &&
+        capture.ObservedAt > previous.ObservedAt;
+
+    private static bool IsIncompleteInterval(TcpTrafficSnapshot capture, TcpTrafficSnapshot previous) =>
+        capture.ScanIncomplete || previous.ScanIncomplete || capture.UnattributedSockets > 0 ||
+        previous.UnattributedSockets > 0 || capture.IntervalIncomplete;
 
     private static void AddIntervals<TKey>(IReadOnlyDictionary<TKey, TcpTrafficReading> readings,
         Dictionary<TKey, TcpTrafficBytes> totals) where TKey : notnull

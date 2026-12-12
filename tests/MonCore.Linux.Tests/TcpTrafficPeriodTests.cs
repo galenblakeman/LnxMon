@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using MonCore.Monitoring;
@@ -10,6 +11,39 @@ public sealed class TcpTrafficPeriodTests
 {
     private const string Executable = "/usr/bin/example";
     private static readonly ProcessLifetimeIdentity Identity = new(10, 101, ProcessLifetimeDomain.UnixMicroseconds);
+
+    [TestCase(16, 3, 0, 1, 0, true)]
+    [TestCase(20, 3, 0, 1, 0, true)]
+    [TestCase(20, 3, 0, 1, -5, false)]
+    [TestCase(16, 3, 16, 1, 0, false)]
+    [TestCase(16, 2, 0, 1, 0, false)]
+    [TestCase(8, 3, 0, 1, 0, false)]
+    [TestCase(24, 3, 0, 1, 0, false)]
+    [TestCase(16, 3, 0, 2, 0, null)]
+    public void NetlinkDatagramReportsCompletionOnlyForTheExpectedSuccessfulDump(
+        int length, int type, int flags, int sequence, int result, bool? expected)
+    {
+        var packet = new byte[20];
+        BinaryPrimitives.WriteUInt32LittleEndian(packet, (uint)length);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(4), (ushort)type);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(6), (ushort)flags);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8), (uint)sequence);
+        BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(16), result);
+
+        Assert.That(LinuxTcpDiagnostics.ReadDatagram(packet, 1, 2, new()), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void PeriodWithoutTheRetainedAnchorDoesNotExposePartialTotals()
+    {
+        var first = Sample(100, null, epoch: 1);
+        var second = Sample(101, 100, epoch: 1, sent: 25);
+        var end = Sample(102, 101, epoch: 1, sent: 5);
+        var period = TcpTrafficPeriod.Query([first, second], end, 2);
+        Assert.That(period.Incomplete, Is.True);
+        Assert.That(period.ObservedSeconds, Is.Zero);
+        Assert.That(period.ForProcess(Identity), Is.Null);
+    }
 
     [TestCase(60)]
     [TestCase(300)]
@@ -106,6 +140,42 @@ public sealed class TcpTrafficPeriodTests
             Assert.That(end.ByApp[Executable].SentRate, Is.EqualTo(8));
             Assert.That(reset.ByApp[Executable].SentRate, Is.Null);
         });
+    }
+
+    [Test]
+    public void CollectorDoesNotAttributeAmbiguousOrMismatchedSocketCounters()
+    {
+        var collector = new LinuxTcpTraffic();
+        var local = new IPEndPoint(IPAddress.Loopback, 3000);
+        var remote = new IPEndPoint(IPAddress.Loopback, 4000);
+        var wrongRemote = new IPEndPoint(IPAddress.Loopback, 4001);
+        var owner = new RawProcess(10, 1, "example", 101, 0, null, null, null, Executable, null);
+        var other = owner with { Pid = 11 };
+        var sockets = new[]
+        {
+            new SocketRecord(5, TransportProtocol.Tcp, local, remote, null),
+            new SocketRecord(6, TransportProtocol.Tcp, local, remote, null),
+            new SocketRecord(7, TransportProtocol.Tcp, local, remote, null)
+        };
+        var ownership = new Dictionary<ulong, List<RawProcess>> { [5] = [owner], [6] = [owner, other], [7] = [other] };
+        TcpTrafficSnapshot Capture(int second, ulong sent) => collector.Record(new TcpDiagnosticsDump(new()
+        {
+            [5] = new(5, 13, local, remote, sent, sent * 2),
+            [6] = new(6, 14, local, remote, sent * 10, 0),
+            [7] = new(7, 15, local, wrongRemote, sent * 10, 0)
+        }, true, true), sockets, ownership, second * Stopwatch.Frequency, ownerScanIncomplete: false);
+
+        Capture(100, 30);
+        var result = Capture(101, 40);
+        Assert.That(result.UnattributedSockets, Is.EqualTo(2));
+        Assert.That(result.ObservedSockets, Is.EqualTo(1));
+        Assert.That(result.ByProcess.Keys, Is.EqualTo(new[] { Identity }));
+        Assert.That(result.ByApp[Executable].IntervalBytes, Is.EqualTo(new TcpTrafficBytes(10, 20)));
+
+        var gone = collector.Record(new TcpDiagnosticsDump(new(), true, true), [], new(),
+            102 * Stopwatch.Frequency, ownerScanIncomplete: false);
+        Assert.That(gone.IntervalIncomplete, Is.True);
+        Assert.That(gone.ObservedSockets, Is.Zero);
     }
 
     private static TcpTrafficSnapshot Sample(int second, int? previous, long epoch, ulong? sent = null)

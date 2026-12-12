@@ -19,11 +19,16 @@ public partial class MainWindow
     private sealed record ConnectionRow(ProcessUsage? Owner, ProcessLifetimeIdentity? Lifetime, int Pid,
         string Process, TransportProtocol Protocol, string Local, string Remote, string State, DateTimeOffset ObservedAt)
     {
-        public bool Matches(string query) => Process.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        public bool Matches(string query) => MatchesOwner(query) || MatchesEndpoint(query);
+
+        private bool MatchesOwner(string query) => Process.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             Pid.ToString().Contains(query, StringComparison.Ordinal) ||
-            Owner?.ImagePath.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+            Owner?.ImagePath.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+
+        private bool MatchesEndpoint(string query) =>
             Protocol.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            Local.Contains(query, StringComparison.OrdinalIgnoreCase) || Remote.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Local.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Remote.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             State.Contains(query, StringComparison.OrdinalIgnoreCase);
 
         internal string Key(bool grouped) => grouped && Owner is { ImagePath.Length: > 0 } owner
@@ -57,54 +62,54 @@ public partial class MainWindow
     {
         if (_session is null || CurrentActivity != ActivityTab.Connections) return;
         var endpoints = _connectionView == 2;
-        ConnectionSummaryTable.IsVisible = ConnectionSortBox.IsVisible = !endpoints;
-        ConnectionEndpointTable.IsVisible = EndpointSortBox.IsVisible = endpoints;
-        ClearConnectionDrilldown.IsVisible = endpoints && _connectionDrilldown is not null;
-        IReadOnlyList<ConnectionCapture> history = _openedIncident is null
-            ? _session.Connections.Captures : _openedConnections;
-        var historical = _selectedMoment is not null;
-        var capture = !historical ? _session.Connections.Latest : _current is { } moment
-            ? history.LastOrDefault(item => SampleKey.Of(item.Sample).Matches(moment)) : null;
-        TcpTrafficSnapshot? TrafficAt(ConnectionCapture item) => _openedIncident is not null
-            ? _openedTraffic.GetValueOrDefault(SampleKey.Of(item.Sample))
-            : historical ? TcpTrafficSnapshot.For(item.Connections) : CurrentTraffic(item.Connections);
+        SetConnectionView(endpoints);
+        var (capture, history, historical) = SelectConnectionCapture(_session);
         if (capture?.Connections is not { Available: true } frame)
         {
-            ClearConnectionRows(capture is null ? "No endpoint observation for this moment" : "Connection tables unavailable");
+            ShowMissingConnectionCapture(capture);
             return;
         }
 
+        RenderConnections(capture, frame, history, endpoints, historical);
+    }
+
+    private (ConnectionCapture? Capture, IReadOnlyList<ConnectionCapture> History, bool Historical)
+        SelectConnectionCapture(MonitorSession session)
+    {
+        var history = _openedIncident is null ? session.Connections.Captures : _openedConnections;
+        var historical = _selectedMoment is not null;
+        return (historical ? FindMomentCapture(history) : session.Connections.Latest, history, historical);
+    }
+
+    private ConnectionCapture? FindMomentCapture(IReadOnlyList<ConnectionCapture> history) => _current is { } moment
+        ? history.LastOrDefault(item => SampleKey.Of(item.Sample).Matches(moment)) : null;
+
+    private void SetConnectionView(bool endpoints)
+    {
+        ConnectionSummaryTable.IsVisible = ConnectionSortBox.IsVisible = !endpoints;
+        ConnectionEndpointTable.IsVisible = EndpointSortBox.IsVisible = endpoints;
+        ClearConnectionDrilldown.IsVisible = endpoints && _connectionDrilldown is not null;
+    }
+
+    private void ShowMissingConnectionCapture(ConnectionCapture? capture) =>
+        ClearConnectionRows(capture is null ? "No endpoint observation for this moment" : "Connection tables unavailable");
+
+    private void RenderConnections(ConnectionCapture capture, NetworkConnectionsFrame frame,
+        IReadOnlyList<ConnectionCapture> history, bool endpoints, bool historical)
+    {
+        TcpTrafficSnapshot? TrafficAt(ConnectionCapture item) => _openedIncident is not null
+            ? _openedTraffic.GetValueOrDefault(SampleKey.Of(item.Sample))
+            : historical ? TcpTrafficSnapshot.For(item.Connections) : CurrentTraffic(item.Connections);
         var query = ActivityQuery;
-        var protocol = ConnectionProtocolBox.SelectedIndex switch
-        {
-            1 => TransportProtocol.Tcp,
-            2 => TransportProtocol.Udp,
-            _ => (TransportProtocol?)null
-        };
-        IEnumerable<ConnectionCapture> captures = [capture];
-        if (ConnectionPeriodBox.SelectedIndex is 1 or 2)
-        {
-            var cutoff = capture.Sample.Timestamp.AddMinutes(ConnectionPeriodBox.SelectedIndex == 1 ? -1 : -5);
-            captures = history.TakeWhile(item => !ReferenceEquals(item, capture))
-                .Where(item => item.Sample.Timestamp >= cutoff && item.Sample.Timestamp <= capture.Sample.Timestamp && item.Available)
-                .Reverse().Prepend(capture);
-        }
+        var protocol = SelectedConnectionProtocol();
+        var captures = CapturesForPeriod(history, capture, ConnectionPeriodBox.SelectedIndex);
         IEnumerable<ConnectionRow> ReadRows(TransportProtocol? protocolFilter)
         {
             var observations = captures.SelectMany(item => ConnectionRows(item, protocolFilter));
             return ConnectionPeriodBox.SelectedIndex > 0 ? observations.DistinctBy(EndpointIdentity) : observations;
         }
 
-        var rows = ReadRows(protocol);
-        if (ConnectionAppsOnlyBox.IsChecked == true)
-            rows = rows.Where(row => row.Owner is { } owner && IsDesktopApplication(owner.ImagePath));
-        if (ConnectionPinsOnlyBox.IsChecked == true)
-        {
-            var grouped = _connectionView == 1 || _connectionDrilldown?.Grouped == true;
-            rows = rows.Where(row => row.Owner is { } owner &&
-                (_pins.Contains(owner, grouped) || (endpoints && _connectionDrilldown is null && _pins.Contains(owner, true))));
-        }
-
+        var rows = FilterConnectionOwners(ReadRows(protocol), endpoints);
         var traffic = TrafficAt(capture);
         Dictionary<DateTimeOffset, ConnectionCapture>? trafficHistory = null;
         TcpTrafficReading? RowTraffic(ConnectionRow row, bool grouped)
@@ -115,114 +120,195 @@ public partial class MainWindow
             if (Find(traffic) is { } currentTraffic) return currentTraffic;
             // Rows retained by the period selector can outlive their live sockets.
             if (row.ObservedAt >= capture.Sample.Timestamp) return null;
+            return RetainedTraffic(row.ObservedAt, Find);
+        }
+
+        TcpTrafficReading? RetainedTraffic(DateTimeOffset observedAt, Func<TcpTrafficSnapshot?, TcpTrafficReading?> find)
+        {
             trafficHistory ??= captures.DistinctBy(item => item.Sample.Timestamp).ToDictionary(item => item.Sample.Timestamp);
-            var earlier = trafficHistory.GetValueOrDefault(row.ObservedAt);
-            return earlier is not null && Find(TrafficAt(earlier)) is { } old
+            var earlier = trafficHistory.GetValueOrDefault(observedAt);
+            return earlier is not null && find(TrafficAt(earlier)) is { } old
                 ? old with { SentRate = null, ReceivedRate = null } : null;
         }
 
-        string visibleCount;
-        if (endpoints)
-        {
-            if (_connectionDrilldown is { } filter)
-                rows = rows.Where(row => row.Key(filter.Grouped) == filter.Key);
-            var matching = rows.Where(row => row.Matches(query)).ToArray();
-            Func<ConnectionRow, string> key = EndpointSortBox.SelectedIndex switch
-            {
-                1 => row => row.Protocol.ToString(),
-                2 => row => row.Local,
-                3 => row => row.Remote,
-                4 => row => row.State,
-                _ => row => row.Process
-            };
-            var sorted = SortAscending(EndpointSortBox) ? matching.OrderBy(key, StringComparer.OrdinalIgnoreCase)
-                : matching.OrderByDescending(key, StringComparer.OrdinalIgnoreCase);
-            var visible = sorted.Take(ActivityLimit).ToArray();
-            visibleCount = visible.Length < matching.Length
-                ? $"{visible.Length} of {matching.Length} endpoints" : $"{visible.Length} observed endpoints";
-            ReplaceActivityRows(ConnectionsList, visible, EndpointIdentity, ReadRows(null));
-        }
-        else
-        {
-            var grouped = _connectionView == 1;
-            ConnectionSummary BuildSummary(IGrouping<string, ConnectionRow> group)
-            {
-                var first = group.First();
-                var owner = first.Owner;
-                var canGroup = grouped && owner is { ImagePath.Length: > 0 };
-                var name = canGroup ? System.IO.Path.GetFileName(owner!.ImagePath) : first.Process;
-                var subtitle = canGroup ? owner!.ImagePath : $"PID {first.Pid}";
-                return new ConnectionSummary(new ConnectionFilter(group.Key, canGroup, name), owner, subtitle,
-                    group.Count(row => row.Protocol == TransportProtocol.Tcp),
-                    group.Count(row => row.Protocol == TransportProtocol.Udp),
-                    owner is not null && _pins.Contains(owner, canGroup), group.Max(row => row.ObservedAt),
-                    Traffic: RowTraffic(first, canGroup));
-            }
-
-            var summaries = rows.GroupBy(row => row.Key(grouped), StringComparer.Ordinal)
-                .Where(group => group.Any(row => row.Matches(query)))
-                .Select(BuildSummary).OrderByDescending(row => row.Pinned);
-            IEnumerable<ConnectionSummary> HiddenSummary()
-            {
-                if (_activitySelections.GetValueOrDefault(ConnectionSummaryList) is not ConnectionSummary selected)
-                    yield break;
-                var matches = ReadRows(null).Where(row => row.Key(grouped) == selected.Filter.Key)
-                    .GroupBy(row => row.Key(grouped), StringComparer.Ordinal);
-                foreach (var group in matches) yield return BuildSummary(group);
-            }
-            var sorted = ConnectionSortBox.SelectedIndex switch
-            {
-                1 => summaries.ThenByDescending(row => row.Tcp),
-                2 => summaries.ThenByDescending(row => row.Udp),
-                3 => SortAscending(ConnectionSortBox) ? summaries.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
-                    : summaries.ThenByDescending(row => row.Name, StringComparer.OrdinalIgnoreCase),
-                4 => summaries.ThenByDescending(row => row.ObservedAt),
-                5 => summaries.ThenByDescending(row => row.Traffic?.SentRate),
-                6 => summaries.ThenByDescending(row => row.Traffic?.ReceivedRate),
-                7 => summaries.ThenByDescending(row => row.Traffic?.SentBytes),
-                8 => summaries.ThenByDescending(row => row.Traffic?.ReceivedBytes),
-                _ => summaries.ThenByDescending(row => row.Total)
-            };
-            var visible = sorted.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Take(ActivityLimit).ToArray();
-            var recent = history.TakeWhile(item => !ReferenceEquals(item, capture))
-                .TakeLast(19).Append(capture).Select(item =>
-                    item.Connections?.Available == true ? _connectionCounts.GetValue(item, BuildEndpointCounts) : null).ToArray();
-            for (var index = 0; index < visible.Length; index++)
-            {
-                var key = visible[index].Filter.Key;
-                var counts = recent.Select(item =>
-                {
-                    if (item is null) return (double?)null;
-                    var values = grouped ? item.ByApp : item.ByProcess;
-                    return (protocol != TransportProtocol.Udp ? values.GetValueOrDefault((key, TransportProtocol.Tcp)) : 0) +
-                           (protocol != TransportProtocol.Tcp ? values.GetValueOrDefault((key, TransportProtocol.Udp)) : 0);
-                }).ToArray();
-                var maximum = Math.Max(1, counts.Max() ?? 0);
-                visible[index] = visible[index] with { Trail = counts.Select(count => count * 100 / maximum).ToArray() };
-            }
-            ReplaceActivityRows(ConnectionSummaryList, visible, row => row.Filter.Key, HiddenSummary());
-            visibleCount = ConnectionPeriodBox.SelectedIndex > 0
-                ? $"{visible.Length} shown · retained endpoint observations"
-                : $"{visible.Length} shown · {frame.Connections.Count} observed endpoints";
-        }
-
-        var scope = endpoints && _connectionDrilldown is { } selected ? $"{selected.Name} · " : "";
-        var coverage = endpoints ? "" : !historical && !_monitoring.ProcessTraffic ? "TCP traffic off · " : traffic is { Available: true }
-            ? $"TCP partial · {traffic.ObservedSockets} counted · " : "TCP counters unavailable · ";
-        var momentLabel = historical ? $"At {capture.Sample.Timestamp.ToLocalTime():T} · " : "";
-        ConnectionsStatusText.Text = momentLabel + scope + coverage + visibleCount +
-            (frame.PartiallyAvailable ? " · endpoints partial" : "");
-        var coverageTip = endpoints ? "" : !historical && !_monitoring.ProcessTraffic
-            ? "TCP traffic collection is off in Preferences. Endpoint monitoring continues.\n" :
-            "TCP partial coverage. Sent counts acknowledged payload bytes. Rates use consecutive observations; " +
-            "totals count observed bytes up to this observation. UDP/QUIC is excluded. Short-lived sockets and unreadable or shared owners can be missed. " +
-            (traffic is null ? "" : $"{traffic.ObservedSockets} attributable TCP sockets · {traffic.UnattributedSockets} unmatched or unreadable." +
-                (traffic.ScanIncomplete ? " · scan incomplete." : "")) + "\n";
-        ToolTip.SetTip(ConnectionsStatusText, coverageTip +
-            $"{frame.UnavailableSockets} unmatched endpoints · {frame.UnavailableProcesses} unreadable processes" +
-            (frame.LimitReached ? " · scan limit reached" : ""));
-
+        IEnumerable<ConnectionRow> ReadAllRows() => ReadRows(null);
+        var visibleCount = endpoints
+            ? ShowConnectionEndpoints(rows, query, ReadAllRows)
+            : ShowConnectionSummaries(rows, query, ReadAllRows, RowTraffic, history, capture, protocol, frame.Connections.Count);
+        ShowConnectionStatus(capture, frame, traffic, endpoints, historical, visibleCount);
     }
+
+    private TransportProtocol? SelectedConnectionProtocol() => ConnectionProtocolBox.SelectedIndex switch
+    {
+        1 => TransportProtocol.Tcp,
+        2 => TransportProtocol.Udp,
+        _ => null
+    };
+
+    private static IEnumerable<ConnectionCapture> CapturesForPeriod(IReadOnlyList<ConnectionCapture> history,
+        ConnectionCapture capture, int selectedPeriod)
+    {
+        if (selectedPeriod is not (1 or 2)) return [capture];
+        var current = capture.Sample.Timestamp;
+        var cutoff = current.AddMinutes(selectedPeriod == 1 ? -1 : -5);
+        return history.TakeWhile(item => !ReferenceEquals(item, capture))
+            .Where(item => item.Sample.Timestamp >= cutoff && item.Sample.Timestamp <= current && item.Available)
+            .Reverse().Prepend(capture);
+    }
+
+    private IEnumerable<ConnectionRow> FilterConnectionOwners(IEnumerable<ConnectionRow> rows, bool endpoints)
+    {
+        if (ConnectionAppsOnlyBox.IsChecked == true)
+            rows = rows.Where(row => row.Owner is { } owner && IsDesktopApplication(owner.ImagePath));
+        return ConnectionPinsOnlyBox.IsChecked == true ? KeepPinnedConnections(rows, endpoints) : rows;
+    }
+
+    private IEnumerable<ConnectionRow> KeepPinnedConnections(IEnumerable<ConnectionRow> rows, bool endpoints)
+    {
+        var grouped = _connectionView == 1 || _connectionDrilldown?.Grouped == true;
+        var includeGroupPins = endpoints && _connectionDrilldown is null;
+        return rows.Where(row => row.Owner is { } owner &&
+            (_pins.Contains(owner, grouped) || (includeGroupPins && _pins.Contains(owner, true))));
+    }
+
+    private static readonly Func<ConnectionRow, string>[] EndpointSortKeys =
+        [row => row.Process, row => row.Protocol.ToString(), row => row.Local, row => row.Remote, row => row.State];
+
+    private string ShowConnectionEndpoints(IEnumerable<ConnectionRow> rows, string query,
+        Func<IEnumerable<ConnectionRow>> readAllRows)
+    {
+        if (_connectionDrilldown is { } filter)
+            rows = rows.Where(row => row.Key(filter.Grouped) == filter.Key);
+        var matching = rows.Where(row => row.Matches(query)).ToArray();
+        var key = EndpointSortKeys.ElementAtOrDefault(EndpointSortBox.SelectedIndex) ?? EndpointSortKeys[0];
+        var sorted = SortAscending(EndpointSortBox) ? matching.OrderBy(key, StringComparer.OrdinalIgnoreCase)
+            : matching.OrderByDescending(key, StringComparer.OrdinalIgnoreCase);
+        var visible = sorted.Take(ActivityLimit).ToArray();
+        ReplaceActivityRows(ConnectionsList, visible, EndpointIdentity, readAllRows());
+        return visible.Length < matching.Length
+            ? $"{visible.Length} of {matching.Length} endpoints" : $"{visible.Length} observed endpoints";
+    }
+
+    private string ShowConnectionSummaries(IEnumerable<ConnectionRow> rows, string query,
+        Func<IEnumerable<ConnectionRow>> readAllRows, Func<ConnectionRow, bool, TcpTrafficReading?> readTraffic,
+        IReadOnlyList<ConnectionCapture> history, ConnectionCapture capture, TransportProtocol? protocol, int endpointCount)
+    {
+        var grouped = _connectionView == 1;
+        ConnectionSummary BuildSummary(IGrouping<string, ConnectionRow> group)
+        {
+            var first = group.First();
+            var owner = first.Owner;
+            var canGroup = grouped && owner is { ImagePath.Length: > 0 };
+            var name = canGroup ? System.IO.Path.GetFileName(owner!.ImagePath) : first.Process;
+            var subtitle = canGroup ? owner!.ImagePath : $"PID {first.Pid}";
+            return new ConnectionSummary(new ConnectionFilter(group.Key, canGroup, name), owner, subtitle,
+                group.Count(row => row.Protocol == TransportProtocol.Tcp),
+                group.Count(row => row.Protocol == TransportProtocol.Udp),
+                owner is not null && _pins.Contains(owner, canGroup), group.Max(row => row.ObservedAt),
+                Traffic: readTraffic(first, canGroup));
+        }
+
+        var summaries = rows.GroupBy(row => row.Key(grouped), StringComparer.Ordinal)
+            .Where(group => group.Any(row => row.Matches(query)))
+            .Select(BuildSummary).OrderByDescending(row => row.Pinned);
+        IEnumerable<ConnectionSummary> HiddenSummary()
+        {
+            if (_activitySelections.GetValueOrDefault(ConnectionSummaryList) is not ConnectionSummary selected)
+                yield break;
+            var matches = readAllRows().Where(row => row.Key(grouped) == selected.Filter.Key)
+                .GroupBy(row => row.Key(grouped), StringComparer.Ordinal);
+            foreach (var group in matches) yield return BuildSummary(group);
+        }
+        var sorted = SortConnectionSummaries(summaries);
+        var visible = sorted.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase).Take(ActivityLimit).ToArray();
+        SetConnectionSummaryTrails(visible, history, capture, grouped, protocol);
+        ReplaceActivityRows(ConnectionSummaryList, visible, row => row.Filter.Key, HiddenSummary());
+        return ConnectionPeriodBox.SelectedIndex > 0
+            ? $"{visible.Length} shown · retained endpoint observations"
+            : $"{visible.Length} shown · {endpointCount} observed endpoints";
+    }
+
+    private static readonly Func<IOrderedEnumerable<ConnectionSummary>, IOrderedEnumerable<ConnectionSummary>>[] SummarySorts =
+    [
+        rows => rows.ThenByDescending(row => row.Total),
+        rows => rows.ThenByDescending(row => row.Tcp),
+        rows => rows.ThenByDescending(row => row.Udp),
+        rows => rows.ThenByDescending(row => row.Name, StringComparer.OrdinalIgnoreCase),
+        rows => rows.ThenByDescending(row => row.ObservedAt),
+        rows => rows.ThenByDescending(row => row.Traffic?.SentRate),
+        rows => rows.ThenByDescending(row => row.Traffic?.ReceivedRate),
+        rows => rows.ThenByDescending(row => row.Traffic?.SentBytes),
+        rows => rows.ThenByDescending(row => row.Traffic?.ReceivedBytes)
+    ];
+
+    private IOrderedEnumerable<ConnectionSummary> SortConnectionSummaries(IOrderedEnumerable<ConnectionSummary> summaries)
+    {
+        const int sortByName = 3;
+        var index = ConnectionSortBox.SelectedIndex;
+        if (index == sortByName && SortAscending(ConnectionSortBox))
+            return summaries.ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase);
+        return (SummarySorts.ElementAtOrDefault(index) ?? SummarySorts[0])(summaries);
+    }
+
+    private void SetConnectionSummaryTrails(ConnectionSummary[] visible, IReadOnlyList<ConnectionCapture> history,
+        ConnectionCapture capture, bool grouped, TransportProtocol? protocol)
+    {
+        var recent = history.TakeWhile(item => !ReferenceEquals(item, capture))
+            .TakeLast(19).Append(capture).Select(item =>
+                item.Connections?.Available == true ? _connectionCounts.GetValue(item, BuildEndpointCounts) : null).ToArray();
+        for (var index = 0; index < visible.Length; index++)
+        {
+            var key = visible[index].Filter.Key;
+            var counts = recent.Select(item =>
+            {
+                if (item is null) return (double?)null;
+                var values = grouped ? item.ByApp : item.ByProcess;
+                return (protocol != TransportProtocol.Udp ? values.GetValueOrDefault((key, TransportProtocol.Tcp)) : 0) +
+                       (protocol != TransportProtocol.Tcp ? values.GetValueOrDefault((key, TransportProtocol.Udp)) : 0);
+            }).ToArray();
+            var maximum = Math.Max(1, counts.Max() ?? 0);
+            visible[index] = visible[index] with { Trail = counts.Select(count => count * 100 / maximum).ToArray() };
+        }
+    }
+
+    private void ShowConnectionStatus(ConnectionCapture capture, NetworkConnectionsFrame frame, TcpTrafficSnapshot? traffic,
+        bool endpoints, bool historical, string visibleCount)
+    {
+        var scope = ConnectionScope(endpoints);
+        var momentLabel = historical ? $"At {capture.Sample.Timestamp.ToLocalTime():T} · " : "";
+        var trafficEnabled = historical || _monitoring.ProcessTraffic;
+        ConnectionsStatusText.Text = momentLabel + scope + TrafficCoverage(endpoints, trafficEnabled, traffic) +
+            visibleCount + (frame.PartiallyAvailable ? " · endpoints partial" : "");
+        ToolTip.SetTip(ConnectionsStatusText, TrafficCoverageTip(endpoints, trafficEnabled, traffic) + EndpointCoverageTip(frame));
+    }
+
+    private string ConnectionScope(bool endpoints) =>
+        endpoints && _connectionDrilldown is { } selected ? $"{selected.Name} · " : "";
+
+    private static string TrafficCoverage(bool endpoints, bool trafficEnabled, TcpTrafficSnapshot? traffic)
+    {
+        if (endpoints) return "";
+        if (!trafficEnabled) return "TCP traffic off · ";
+        return traffic is { Available: true }
+            ? $"TCP partial · {traffic.ObservedSockets} counted · " : "TCP counters unavailable · ";
+    }
+
+    private static string TrafficCoverageTip(bool endpoints, bool trafficEnabled, TcpTrafficSnapshot? traffic)
+    {
+        if (endpoints) return "";
+        if (!trafficEnabled) return "TCP traffic collection is off in Preferences. Endpoint monitoring continues.\n";
+        return "TCP partial coverage. Sent counts acknowledged payload bytes. Rates use consecutive observations; " +
+            "totals count observed bytes up to this observation. UDP/QUIC is excluded. Short-lived sockets and unreadable or shared owners can be missed. " +
+            TrafficSocketCounts(traffic) + "\n";
+    }
+
+    private static string TrafficSocketCounts(TcpTrafficSnapshot? traffic) => traffic is null ? "" :
+        $"{traffic.ObservedSockets} attributable TCP sockets · {traffic.UnattributedSockets} unmatched or unreadable." +
+        (traffic.ScanIncomplete ? " · scan incomplete." : "");
+
+    private static string EndpointCoverageTip(NetworkConnectionsFrame frame) =>
+        $"{frame.UnavailableSockets} unmatched endpoints · {frame.UnavailableProcesses} unreadable processes" +
+        (frame.LimitReached ? " · scan limit reached" : "");
 
     private static IEnumerable<ConnectionRow> ConnectionRows(ConnectionCapture capture, TransportProtocol? protocol)
     {
@@ -230,14 +316,21 @@ public partial class MainWindow
             .ToDictionary(group => group.Key, group => group.First());
         if (capture.Connections is not { Available: true } frame) return [];
         return frame.Connections.Where(connection => protocol is null || connection.Protocol == protocol)
-            .Select(connection =>
-            {
-                var owner = connection.Identity is { } identity ? owners.GetValueOrDefault(identity) : null;
-                return new ConnectionRow(owner, connection.Identity, connection.ProcessId,
-                    owner?.Name ?? $"PID {connection.ProcessId}", connection.Protocol, connection.LocalEndpoint.ToString(),
-                    connection.RemoteEndpoint?.ToString() ?? "—", connection.State?.ToString() ?? "", capture.Sample.Timestamp);
-            });
+            .Select(connection => CreateConnectionRow(connection, owners, capture.Sample.Timestamp));
     }
+
+    private static ConnectionRow CreateConnectionRow(NetworkConnection connection,
+        Dictionary<ProcessLifetimeIdentity, ProcessUsage> owners, DateTimeOffset observedAt)
+    {
+        var owner = connection.Identity is { } identity ? owners.GetValueOrDefault(identity) : null;
+        return new ConnectionRow(owner, connection.Identity, connection.ProcessId,
+            ConnectionOwnerName(owner, connection.ProcessId),
+            connection.Protocol, connection.LocalEndpoint.ToString(),
+            connection.RemoteEndpoint is { } remote ? remote.ToString() : "—",
+            connection.State is { } state ? state.ToString() : "", observedAt);
+    }
+
+    private static string ConnectionOwnerName(ProcessUsage? owner, int pid) => owner?.Name ?? $"PID {pid}";
 
     private static EndpointCounts BuildEndpointCounts(ConnectionCapture capture)
     {

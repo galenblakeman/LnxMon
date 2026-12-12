@@ -44,13 +44,25 @@ internal sealed record NamedChartPalette(Guid Id, string Name, PaletteColors Col
         foreach (var palette in palettes ?? [])
         {
             if (result.Count >= Limit) break;
-            if (palette is null || palette.Id == Guid.Empty || !ids.Add(palette.Id) ||
-                ValidName(palette.Name) is not { } name || palette.Colors is not { } colors ||
-                PaletteColors.From(colors.ToArray()) is null) continue;
-            result.Add(palette with { Name = UniqueName(name, result.Select(item => item.Name)) });
+            if (NormalizeEntry(palette, ids, result) is { } normalized)
+                result.Add(normalized);
         }
         return result.ToArray();
     }
+
+    private static NamedChartPalette? NormalizeEntry(NamedChartPalette? palette, HashSet<Guid> ids,
+        List<NamedChartPalette> existing)
+    {
+        if (palette is null || !ReserveIdentity(palette.Id, ids)) return null;
+        if (ValidName(palette.Name) is not { } name || !ValidColors(palette.Colors)) return null;
+        return palette with { Name = UniqueName(name, existing.Select(item => item.Name)) };
+    }
+
+    private static bool ReserveIdentity(Guid id, HashSet<Guid> ids) => id != Guid.Empty && ids.Add(id);
+
+    internal static bool ValidColors(PaletteColors? colors) =>
+        colors is not null && PaletteColors.From(colors.ToArray()) is not null;
+
 }
 
 internal static class ChartPaletteFile
@@ -68,29 +80,50 @@ internal static class ChartPaletteFile
 
     internal static async Task<NamedChartPalette[]> ReadAsync(string path, IReadOnlyList<NamedChartPalette> library)
     {
+        var bytes = await ReadPaletteBytesAsync(path);
+        var document = ParsePaletteDocument(bytes, library.Count);
+        return ImportEntries(document.Palettes, library);
+    }
+
+    private static async Task<byte[]> ReadPaletteBytesAsync(string path)
+    {
         await using var stream = File.OpenRead(path);
         if (stream.Length > MaximumBytes) throw new InvalidDataException("The palette file exceeds 1 MiB.");
         var bytes = new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes);
         if (stream.ReadByte() != -1) throw new InvalidDataException("The palette file changed during import.");
+        return bytes;
+    }
+
+    private static Document ParsePaletteDocument(byte[] bytes, int libraryCount)
+    {
         var start = bytes.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0;
         var document = JsonSerializer.Deserialize<Document>(bytes.AsSpan(start), Options);
-        if (document is not { Format: Format, Version: 1, Palettes.Length: > 0 } ||
-            document.Palettes.Length > NamedChartPalette.Limit - library.Count)
+        if (!CanImportDocument(document, libraryCount))
             throw new InvalidDataException("Unsupported palette file or the palette library is full.");
+        return document!;
+    }
 
+    private static bool CanImportDocument(Document? document, int libraryCount) =>
+        document is { Format: Format, Version: 1, Palettes.Length: > 0 } &&
+        document.Palettes.Length <= NamedChartPalette.Limit - libraryCount;
+
+    private static NamedChartPalette[] ImportEntries(PaletteEntry[] entries, IReadOnlyList<NamedChartPalette> library)
+    {
         var names = library.Select(entry => entry.Name).ToList();
         var imported = new List<NamedChartPalette>();
-        foreach (var entry in document.Palettes)
-        {
-            if (NamedChartPalette.ValidName(entry?.Name) is not { } name ||
-                entry?.Colors is not { } colors || PaletteColors.From(colors.ToArray()) is null)
-                throw new InvalidDataException("The palette file contains an invalid name or color.");
-            var unique = NamedChartPalette.UniqueName(name, names);
-            names.Add(unique);
-            imported.Add(new NamedChartPalette(Guid.NewGuid(), unique, colors));
-        }
+        foreach (var entry in entries)
+            imported.Add(ImportEntry(entry, names));
         return imported.ToArray();
+    }
+
+    private static NamedChartPalette ImportEntry(PaletteEntry? entry, List<string> names)
+    {
+        if (entry is null || NamedChartPalette.ValidName(entry.Name) is not { } name || !NamedChartPalette.ValidColors(entry.Colors))
+            throw new InvalidDataException("The palette file contains an invalid name or color.");
+        var unique = NamedChartPalette.UniqueName(name, names);
+        names.Add(unique);
+        return new NamedChartPalette(Guid.NewGuid(), unique, entry.Colors);
     }
 
     internal static async Task WriteAsync(string path, IReadOnlyList<NamedChartPalette> palettes)

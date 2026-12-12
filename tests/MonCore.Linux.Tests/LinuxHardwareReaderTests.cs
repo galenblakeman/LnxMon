@@ -50,7 +50,10 @@ public sealed class LinuxHardwareReaderTests
             using var reader = new LinuxHardwareReader(root);
             Write(root, device + "hwmon/hwmon9/fan1_input", "700");
             Write(root, device + "hwmon/hwmon9/fan2_input", "900");
+            Write(root, device + "hwmon/hwmon9/power1_input", "77500000");
+            Write(root, device + "mem_info_gtt_used", "512");
             var active = reader.Gpu();
+            Write(root, device + "hwmon/hwmon9/power1_average", "66250000");
             var chosen = reader.Gpu(selectedFan: active!.FanChannels[0].Id);
             var sensorsOff = reader.Gpu(sensors: false, selectedFan: active.FanChannels[0].Id);
             Write(root, device + "power/runtime_status", "suspended");
@@ -59,6 +62,9 @@ public sealed class LinuxHardwareReaderTests
             {
                 Assert.That(active?.Load, Is.EqualTo(24));
                 Assert.That(active?.Used, Is.EqualTo(1024));
+                Assert.That(active?.SharedUsed, Is.EqualTo(512));
+                Assert.That(active?.Watts, Is.EqualTo(77.5));
+                Assert.That(chosen?.Watts, Is.EqualTo(66.25));
                 Assert.That(active?.Thermal?.TemperatureCelsius, Is.EqualTo(48));
                 Assert.That(active?.ClockMhz, Is.EqualTo(400));
                 Assert.That(active?.FanRpm, Is.EqualTo(900));
@@ -67,6 +73,8 @@ public sealed class LinuxHardwareReaderTests
                 Assert.That(sensorsOff?.Thermal, Is.Null);
                 Assert.That(sensorsOff?.ClockMhz, Is.Null);
                 Assert.That(sensorsOff?.FanRpm, Is.Null);
+                Assert.That(sensorsOff?.Watts, Is.Null);
+                Assert.That(sensorsOff?.FanChannels, Has.Count.EqualTo(2));
                 Assert.That(suspended?.Id, Is.EqualTo(active?.Id));
                 Assert.That(suspended?.Load, Is.Null);
                 Assert.That(suspended?.Thermal, Is.Null);
@@ -104,6 +112,9 @@ public sealed class LinuxHardwareReaderTests
             now += 60_000;
             Write(root, sata + "/power/runtime_status", "suspended");
             Assert.That(reader.Read("nvme0n1", "sda"), Is.EqualTo(((double?)60, (double?)null)));
+            now += 60_000;
+            Write(root, nvme + "/hwmon/hwmon4/temp1_input", "150001");
+            Assert.That(reader.Read("nvme0n1", "sda"), Is.EqualTo(((double?)null, (double?)null)));
             Assert.That(reader.Read("vda", null), Is.EqualTo(((double?)null, (double?)null)));
         });
     }

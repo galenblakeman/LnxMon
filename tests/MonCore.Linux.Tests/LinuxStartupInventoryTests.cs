@@ -7,6 +7,69 @@ namespace MonCore.Linux.Tests;
 public sealed class LinuxStartupInventoryTests
 {
     [Test]
+    [NonParallelizable]
+    [Platform(Include = "Linux")]
+    public void StartupEnvironmentReadsOrderedAbsoluteConfigPathsAndSessionLists()
+    {
+        string[] names = ["XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_CURRENT_DESKTOP", "PATH"];
+        var original = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", "/fixture/home");
+            Environment.SetEnvironmentVariable("XDG_CONFIG_DIRS", "/fixture/first:relative::/fixture/second");
+            Environment.SetEnvironmentVariable("XDG_CURRENT_DESKTOP", "GNOME::KDE");
+            Environment.SetEnvironmentVariable("PATH", "/fixture/bin::/usr/bin");
+            var configured = StartupEnvironment.Current();
+            Assert.That(configured.ConfigDirectories, Is.EqualTo(new[] { "/fixture/home", "/fixture/first", "/fixture/second" }));
+            Assert.That(configured.DesktopNames, Is.EqualTo(new[] { "GNOME", "KDE" }));
+            Assert.That(configured.PathDirectories, Is.EqualTo(new[] { "/fixture/bin", "/usr/bin" }));
+
+            foreach (var name in names) Environment.SetEnvironmentVariable(name, null);
+            var fallback = StartupEnvironment.Current();
+            var home = Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Assert.That(fallback.ConfigDirectories,
+                Is.EqualTo(new[] { Path.Combine(home, ".config"), "/etc/xdg" }.Where(Path.IsPathFullyQualified)));
+            Assert.That(fallback.DesktopNames, Is.Empty);
+            Assert.That(fallback.PathDirectories, Is.Empty);
+        }
+        finally
+        {
+            foreach (var (name, value) in original) Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void CurrentUsesAnExistingAppImageUnderTheXdgConfigHome()
+    {
+        var folder = Directory.CreateTempSubdirectory("lnxmon-login-current-");
+        var previousConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var previousImage = Environment.GetEnvironmentVariable("APPIMAGE");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "LnxMon Fixture.AppImage");
+            File.WriteAllText(image, "");
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", folder.FullName);
+            Environment.SetEnvironmentVariable("APPIMAGE", image);
+
+            var startup = LinuxLoginStartup.Current(Path.Combine(folder.FullName, "unused.dll"));
+            startup.SetEnabled(true);
+            var entry = Path.Combine(folder.FullName, "autostart", "io.github.galenblakeman.LnxMon.desktop");
+            Assert.That(File.ReadAllLines(entry), Does.Contain($"Exec=\"{image}\""));
+            Assert.That(startup.IsEnabled(), Is.True);
+
+            startup.SetEnabled(false);
+            Assert.That(File.Exists(entry), Is.False);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", previousConfig);
+            Environment.SetEnvironmentVariable("APPIMAGE", previousImage);
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public void LoginStartupWritesAQuotedCommandAndPreservesUnmanagedEntries()
     {
         using var folder = new TempLoginDirectory(Directory.CreateTempSubdirectory("lnxmon-login-"));
@@ -52,6 +115,19 @@ public sealed class LinuxStartupInventoryTests
             Assert.That(inventory.Entries[0].State, Is.EqualTo(StartupState.Disabled));
             Assert.That(inventory.Entries[0].Scope, Is.EqualTo("User"));
         });
+    }
+
+    [Test]
+    public void DesktopParserIgnoresOtherSectionsAndAllowsDbusActivationWithoutExec()
+    {
+        using var files = new StartupFixture();
+        files.Write("system", "dbus.desktop",
+            "# comment\n\n[Desktop Action Other]\nName=Ignored\nExec=ignored\n" +
+            "[Desktop Entry]\nType=Application\nName= D-Bus fixture \nDBusActivatable=true\nmalformed\n");
+        var entry = LinuxStartupInventory.Scan(files.Environment()).Entries.Single();
+        Assert.That(entry.Name, Is.EqualTo("D-Bus fixture"));
+        Assert.That(entry.Command, Is.Empty);
+        Assert.That(entry.State, Is.EqualTo(StartupState.Enabled));
     }
 
     [Test]

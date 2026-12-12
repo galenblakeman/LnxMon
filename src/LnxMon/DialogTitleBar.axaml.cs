@@ -13,12 +13,15 @@ public partial class DialogTitleBar : UserControl
         if (TopLevel.GetTopLevel(this) is not Window window ||
             !e.GetCurrentPoint(window).Properties.IsLeftButtonPressed) return;
 
-        if (e.ClickCount == 2 && window.CanResize && window.CanMaximize)
+        if (CanToggleMaximize(window, e.ClickCount))
             window.WindowState = window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         else
             window.BeginMoveDrag(e);
         e.Handled = true;
     }
+
+    private static bool CanToggleMaximize(Window window, int clickCount) =>
+        clickCount == 2 && window.CanResize && window.CanMaximize;
 
     private void OnClose(object? sender, RoutedEventArgs e) => (TopLevel.GetTopLevel(this) as Window)?.Close();
 }

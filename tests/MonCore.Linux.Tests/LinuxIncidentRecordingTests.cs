@@ -58,8 +58,15 @@ public sealed class LinuxIncidentRecordingTests
             var frame = new NetworkConnectionsFrame([endpoint], NetworkAddressFamilyStatus.Success, new(false, 13))
             { Incomplete = true, UnavailableProcesses = 2 };
             var reading = new TcpTrafficReading(100, 200, 10, null);
-            var traffic = new IncidentTraffic(true, 1, 2, true,
-                [new IncidentProcessTraffic(owner.Identity, reading)], new() { [owner.ImagePath] = reading });
+            var unrelated = owner with { ImagePath = "/tmp/unrelated" };
+            var stale = new ProcessLifetimeIdentity(owner.ProcessId, owner.CreationTicks + 1, owner.LifetimeDomain);
+            Assert.That(IncidentTraffic.Capture(frame, [owner]), Is.Null);
+            new TcpTrafficSnapshot(true, 1, 2, true,
+                new Dictionary<ProcessLifetimeIdentity, TcpTrafficReading> { [owner.Identity] = reading, [stale] = reading },
+                new Dictionary<string, TcpTrafficReading> { [owner.ImagePath] = reading, [unrelated.ImagePath] = reading }).AttachTo(frame);
+            var traffic = IncidentTraffic.Capture(frame, [owner])!;
+            Assert.That(traffic.Processes.Select(process => process.Identity), Is.EqualTo(new[] { owner.Identity }));
+            Assert.That(traffic.Apps.Keys, Is.EqualTo(new[] { owner.ImagePath }));
             var service = new LinuxService("worker.service", "loaded", "active", "running", "Worker")
             { MainProcess = owner.Identity };
             var snapshot = new IncidentServiceSnapshot(first.Timestamp, new([service], null, "partial"),
@@ -151,6 +158,44 @@ public sealed class LinuxIncidentRecordingTests
         Assert.That(LinuxLiveHistoryStore.Recover(history, now, clock, TimeSpan.FromMinutes(10)), Has.Length.EqualTo(1));
         Assert.That(LinuxLiveHistoryStore.Recover(history, now, clock, TimeSpan.FromMinutes(2)), Is.Empty);
     }
+
+    [TestCase(CaptureMetric.PrimaryDisk, "primary")]
+    [TestCase(CaptureMetric.PrimaryDiskLatency, "primary")]
+    [TestCase(CaptureMetric.PrimaryDiskTemperature, "primary")]
+    [TestCase(CaptureMetric.SecondaryDisk, "secondary")]
+    [TestCase(CaptureMetric.SecondaryDiskLatency, "secondary")]
+    [TestCase(CaptureMetric.SecondaryDiskTemperature, "secondary")]
+    [TestCase(CaptureMetric.Network, "network-id")]
+    [TestCase(CaptureMetric.Gpu, "gpu-id")]
+    [TestCase(CaptureMetric.GpuTemperature, "gpu-id")]
+    [TestCase(CaptureMetric.Cpu, null)]
+    [TestCase(CaptureMetric.ApplicationNetwork, null)]
+    public void CaptureDeviceTracksOnlyDeviceSpecificMetrics(CaptureMetric metric, string? expected)
+    {
+        var sample = Sample(1, 42, 100) with
+        {
+            Resources = new ResourceSample
+            {
+                DiskName = "primary", SecondaryDiskName = "secondary",
+                NetworkId = "network-id", NetworkName = "friendly network",
+                GpuId = "gpu-id", GpuName = "friendly GPU"
+            }
+        };
+        var reader = LinuxIncidentRecording.CaptureDeviceSelector(metric);
+        Assert.That(reader?.Invoke(sample), Is.EqualTo(expected));
+        Assert.That(reader is null, Is.EqualTo(expected is null));
+    }
+
+    [TestCase(CaptureMetric.Process, CaptureMetric.Cpu)]
+    [TestCase(CaptureMetric.ApplicationCpu, CaptureMetric.Cpu)]
+    [TestCase(CaptureMetric.ServiceCpu, CaptureMetric.Cpu)]
+    [TestCase(CaptureMetric.ApplicationMemory, CaptureMetric.Memory)]
+    [TestCase(CaptureMetric.ServiceMemory, CaptureMetric.Memory)]
+    [TestCase(CaptureMetric.ApplicationNetwork, CaptureMetric.Network)]
+    [TestCase(CaptureMetric.ServiceNetwork, CaptureMetric.Network)]
+    [TestCase(CaptureMetric.SecondaryDiskLatency, CaptureMetric.SecondaryDiskLatency)]
+    public void CaptureTimelineUsesTheEquivalentAggregateForTargetedMetrics(CaptureMetric metric, CaptureMetric expected) =>
+        Assert.That(LinuxIncidentRecording.TimelineMetric(metric), Is.EqualTo(expected));
 
     private static MonitorSample Sample(int seconds, int pid, long start) =>
         new(new DateTimeOffset(2026, 12, 7, 12, 0, seconds, TimeSpan.Zero), 50,

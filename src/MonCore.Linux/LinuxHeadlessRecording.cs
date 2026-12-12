@@ -7,14 +7,30 @@ public static class LinuxHeadlessRecording
 {
     public static async Task<object> RecordAsync(string path, int durationSeconds, CancellationToken cancellationToken, string metric = "cpu")
     {
+        path = RecordingPath(path);
+        ValidateRecordingDuration(durationSeconds);
+        var captureMetric = LinuxWatchOptions.ParseMetric(metric);
+        var window = await LinuxLiveReports.SampleAsync(durationSeconds, cancellationToken);
+        return SaveSampleWindow(path, captureMetric, window, cancellationToken);
+    }
+
+    private static string RecordingPath(string path)
+    {
         path = LinuxSavedReports.IncidentPath(path);
         if (!Directory.Exists(Path.GetDirectoryName(path)))
             throw new DirectoryNotFoundException("The incident's output directory must exist.");
         if (File.Exists(path)) throw new IOException("The incident output file already exists.");
-        if (durationSeconds is < 1 or > 300) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
+        return path;
+    }
 
-        var captureMetric = LinuxWatchOptions.ParseMetric(metric);
-        var window = await LinuxLiveReports.SampleAsync(durationSeconds, cancellationToken);
+    private static void ValidateRecordingDuration(int durationSeconds)
+    {
+        if (durationSeconds is < 1 or > 300) throw new ArgumentOutOfRangeException(nameof(durationSeconds));
+    }
+
+    private static object SaveSampleWindow(string path, CaptureMetric captureMetric, LinuxLiveWindow window,
+        CancellationToken cancellationToken)
+    {
         var points = window.Samples.Select(sample => new IncidentObservation(sample, null, [], [], [])).ToArray();
         var peak = window.Samples.Select((sample, index) => (Value: CaptureRules.Value(captureMetric, sample), Index: index))
             .OrderByDescending(point => point.Value).First().Index;

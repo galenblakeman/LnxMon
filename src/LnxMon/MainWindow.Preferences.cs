@@ -30,34 +30,50 @@ public partial class MainWindow
     private async Task OpenPreferencesAsync(bool capture = false, PreferenceSection section = PreferenceSection.General)
     {
         if (!_preferencesLoaded) return;
+        var requested = capture ? PreferenceSection.AutomaticCaptures : section;
         if (_preferencesWindow is { } existing)
         {
-            existing.ShowSection(capture ? PreferenceSection.AutomaticCaptures : section);
+            existing.ShowSection(requested);
             existing.Activate();
             return;
         }
 
+        var window = CreatePreferencesWindow(requested);
+        var selection = await ShowPreferencesDialogAsync(window);
+        await HandlePreferenceSelectionAsync(window, selection);
+    }
+
+    private PreferencesWindow CreatePreferencesWindow(PreferenceSection section)
+    {
         var desktop = new DesktopPreferences(_devices, _startupView, Topmost,
             _liveRangeIndex, LiveChart.Mode, HistoryModeBox.SelectedIndex, _monitoring, _historyPreferences);
         var window = new PreferencesWindow(_appearance, _captureOptions, desktop, OperatingSystem.IsLinux(), _captureStatus, _captureReport);
         _preferencesWindow = window;
         InitializeUpdatePreferences(window);
         window.ClearTrendsRequested = () => ConfirmClearTrendsAsync(window);
-        window.ShowSection(capture ? PreferenceSection.AutomaticCaptures : section);
+        window.ShowSection(section);
         window.DeviceDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestDeviceDiscovery();
         window.FanDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestFanDiscovery();
         if (_session?.LatestFull is { } latest) UpdatePreferenceReadings(latest);
-        PreferenceSelection? selection;
+        return window;
+    }
+
+    private async Task<PreferenceSelection?> ShowPreferencesDialogAsync(PreferencesWindow window)
+    {
         try
         {
             var owner = _historyWindow ?? this;
             window.FitToWorkArea(owner);
-            selection = await window.ShowDialog<PreferenceSelection?>(owner);
+            return await window.ShowDialog<PreferenceSelection?>(owner);
         }
         finally
         {
             _preferencesWindow = null;
         }
+    }
+
+    private async Task HandlePreferenceSelectionAsync(PreferencesWindow window, PreferenceSelection? selection)
+    {
         if (selection is null || _stopping.IsCancellationRequested) return;
         if (selection.OpenLatest)
         {
@@ -67,6 +83,14 @@ public partial class MainWindow
         }
 
         var previousHistory = _historyPreferences;
+        ApplyPreferenceSelection(window, selection);
+        SavePreferences();
+        _ = CheckUpdatesIfDueAsync();
+        await Task.WhenAll(_preferencesWrite, ApplyHistoryStorageChangesAsync(previousHistory));
+    }
+
+    private void ApplyPreferenceSelection(PreferencesWindow window, PreferenceSelection selection)
+    {
         _applyingPreferences = true;
         try
         {
@@ -80,10 +104,6 @@ public partial class MainWindow
         {
             _applyingPreferences = false;
         }
-
-        SavePreferences();
-        _ = CheckUpdatesIfDueAsync();
-        await Task.WhenAll(_preferencesWrite, ApplyHistoryStorageChangesAsync(previousHistory));
     }
 
     private void UpdatePreferenceReadings(MonitorSample sample)
@@ -142,74 +162,11 @@ public partial class MainWindow
         var token = _stopping.Token;
         try
         {
-            var preferences = await Task.Run(async () =>
-            {
-                if (!File.Exists(_preferencesPath)) return null;
-                await using var file = File.OpenRead(_preferencesPath);
-                if (file.Length > 1_048_576) throw new InvalidDataException("Settings exceed 1 MiB.");
-                return await JsonSerializer.DeserializeAsync<Preferences>(file, cancellationToken: token)
-                    ?? throw new InvalidDataException("Settings are empty.");
-            });
-            if (token.IsCancellationRequested) return;
-            if (preferences is { Version: 1 })
-            {
-                _automaticUpdateChecks = preferences.AutomaticUpdateChecks;
-                _lastUpdateCheckUtc = preferences.LastUpdateCheckUtc;
-                _overviewResources = preferences.PlotResources & ChartResource.All;
-                foreach (var (mode, resources) in preferences.FocusPlotResources ?? [])
-                {
-                    var focused = ResourceHistoryChart.FocusResource(mode);
-                    if (focused != ChartResource.None) _focusResources[mode] = (resources & ChartResource.All) | focused;
-                }
-                ApplyDesktopPreferences(new DesktopPreferences(
-                    new MonitoredDevices(preferences.PrimaryDisk, preferences.SecondaryDisk, preferences.NetworkInterface,
-                        preferences.GpuId, preferences.GpuName),
-                    preferences.Startup, preferences.AlwaysOnTop, SavedRangeIndex(preferences),
-                    SavedMode(preferences.LiveChart), preferences.Chart,
-                    new LinuxMonitoringOptions(preferences.HardwareSensors, preferences.CpuFan, preferences.GpuFan, preferences.ProcessTraffic),
-                    new HistoryPreferences(preferences.HistoryRetentionMinutes, preferences.KeepHistory, preferences.KeepTrends)));
-                UpdateChartOptions();
-                _processSort = Math.Clamp(preferences.ProcessSort, 0, ProcessSorts.Length - 1);
-                _sortAscending[ProcessSortBox] = _processSort == 3 && (preferences.ProcessAscending ?? true);
-                var activityLimitIndex = Array.IndexOf(ActivityLimits, preferences.ActivityTop ?? 50);
-                if (activityLimitIndex >= 0) ActivityLimitBox.SelectedIndex = activityLimitIndex;
-                ShowActivityToolbar();
-                GroupProcessesBox.IsChecked = preferences.GroupProcesses;
-                SetMeterDetailsHeight(preferences.MetersExpanded ? MeterDetailsStrip.ExpandedHeight : 0, false);
-                CompactMenu.IsChecked = _startupView switch
-                {
-                    StartupView.Full => false,
-                    StartupView.Compact => true,
-                    _ => preferences.Compact
-                };
-                _chartCollapsed = preferences.ChartCollapsed;
-                _activityCollapsed = preferences.ActivityCollapsed;
-                _activityActionsCollapsed = preferences.ActivityActionsCollapsed;
-                UpdateActivityActionLayout();
-                ApplyDashboardPanels();
-                var library = preferences.CustomPalettes;
-                var customId = preferences.CustomPaletteId;
-                if (library is null && preferences.CustomPalette is { Length: 5 } legacy)
-                {
-                    var defaults = AppearanceCatalog.Presets[0]!.Dark;
-                    if (PaletteColors.From([.. legacy, defaults.SecondDisk, defaults.Temperature]) is { } colors)
-                    {
-                        customId = Guid.Parse("a49c21a0-8042-4c21-a90a-18553a210b87");
-                        library = [new NamedChartPalette(customId.Value, "Custom", colors)];
-                    }
-                }
-                ApplyAppearance(new MonitorAppearance(preferences.Theme, preferences.Palette, preferences.Gauge,
-                    preferences.Peak, library, customId, preferences.Temperature));
-                ApplyCaptureOptions(preferences.AutomaticCaptures, preferences.CaptureReport);
-                var pins = preferences.Pins ?? [];
-                _pins.Restore(pins.Where(pin => pin is not null && (pin.Grouped || preferences.BootId == _bootId)));
-                UpdateProcessRetention();
-                _pinnedUnits.UnionWith((preferences.PinnedUnits ?? []).Where(key => !string.IsNullOrEmpty(key)));
-            }
-            else if (preferences is not null) throw new InvalidDataException("Unsupported settings version.");
+            var preferences = await Task.Run(() => ReadPreferencesAsync(token));
+            ApplyLoadedPreferences(preferences, token);
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        catch (Exception ex) when (IsPreferencesReadError(ex))
         {
             StatusText.Text = $"Could not load settings: {ex.Message}";
         }
@@ -219,20 +176,131 @@ public partial class MainWindow
         }
     }
 
+    private void ApplyLoadedPreferences(Preferences? preferences, CancellationToken token)
+    {
+        if (!token.IsCancellationRequested && preferences is not null)
+            ApplySavedPreferences(preferences);
+    }
+
+    private static bool IsPreferencesReadError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException;
+
+    private async Task<Preferences?> ReadPreferencesAsync(CancellationToken token)
+    {
+        if (!File.Exists(_preferencesPath)) return null;
+        await using var file = File.OpenRead(_preferencesPath);
+        if (file.Length > 1_048_576) throw new InvalidDataException("Settings exceed 1 MiB.");
+        return await JsonSerializer.DeserializeAsync<Preferences>(file, cancellationToken: token)
+            ?? throw new InvalidDataException("Settings are empty.");
+    }
+
+    private void ApplySavedPreferences(Preferences preferences)
+    {
+        if (preferences.Version != 1) throw new InvalidDataException("Unsupported settings version.");
+        _automaticUpdateChecks = preferences.AutomaticUpdateChecks;
+        _lastUpdateCheckUtc = preferences.LastUpdateCheckUtc;
+        RestoreChartResources(preferences);
+        ApplyDesktopPreferences(new DesktopPreferences(
+            new MonitoredDevices(preferences.PrimaryDisk, preferences.SecondaryDisk, preferences.NetworkInterface,
+                preferences.GpuId, preferences.GpuName),
+            preferences.Startup, preferences.AlwaysOnTop, SavedRangeIndex(preferences),
+            SavedMode(preferences.LiveChart), preferences.Chart,
+            new LinuxMonitoringOptions(preferences.HardwareSensors, preferences.CpuFan, preferences.GpuFan, preferences.ProcessTraffic),
+            new HistoryPreferences(preferences.HistoryRetentionMinutes, preferences.KeepHistory, preferences.KeepTrends)));
+        UpdateChartOptions();
+        RestoreActivityPreferences(preferences);
+        RestoreDashboardPreferences(preferences);
+        ApplyAppearance(SavedAppearance(preferences));
+        ApplyCaptureOptions(preferences.AutomaticCaptures, preferences.CaptureReport);
+        RestoreSavedPins(preferences);
+    }
+
+    private void RestoreChartResources(Preferences preferences)
+    {
+        _overviewResources = preferences.PlotResources & ChartResource.All;
+        foreach (var (mode, resources) in preferences.FocusPlotResources ?? [])
+        {
+            var focused = ResourceHistoryChart.FocusResource(mode);
+            if (focused != ChartResource.None) _focusResources[mode] = (resources & ChartResource.All) | focused;
+        }
+    }
+
+    private void RestoreActivityPreferences(Preferences preferences)
+    {
+        _processSort = Math.Clamp(preferences.ProcessSort, 0, ProcessSorts.Length - 1);
+        _sortAscending[ProcessSortBox] = _processSort == 3 && (preferences.ProcessAscending ?? true);
+        var activityLimitIndex = Array.IndexOf(ActivityLimits, preferences.ActivityTop ?? 50);
+        if (activityLimitIndex >= 0) ActivityLimitBox.SelectedIndex = activityLimitIndex;
+        ShowActivityToolbar();
+        GroupProcessesBox.IsChecked = preferences.GroupProcesses;
+    }
+
+    private void RestoreDashboardPreferences(Preferences preferences)
+    {
+        SetMeterDetailsHeight(preferences.MetersExpanded ? MeterDetailsStrip.ExpandedHeight : 0, false);
+        CompactMenu.IsChecked = StartupCompactMode(preferences.Compact);
+        _chartCollapsed = preferences.ChartCollapsed;
+        _activityCollapsed = preferences.ActivityCollapsed;
+        _activityActionsCollapsed = preferences.ActivityActionsCollapsed;
+        UpdateActivityActionLayout();
+        ApplyDashboardPanels();
+    }
+
+    private bool StartupCompactMode(bool previousCompact) => _startupView switch
+    {
+        StartupView.Full => false,
+        StartupView.Compact => true,
+        _ => previousCompact
+    };
+
+    private static MonitorAppearance SavedAppearance(Preferences preferences)
+    {
+        var library = preferences.CustomPalettes;
+        var customId = preferences.CustomPaletteId;
+        if (library is null && preferences.CustomPalette is { Length: 5 } legacy && LegacyPaletteColors(legacy) is { } colors)
+        {
+            var id = Guid.Parse("a49c21a0-8042-4c21-a90a-18553a210b87");
+            customId = id;
+            library = [new NamedChartPalette(id, "Custom", colors)];
+        }
+        return new MonitorAppearance(preferences.Theme, preferences.Palette, preferences.Gauge,
+            preferences.Peak, library, customId, preferences.Temperature);
+    }
+
+    private static PaletteColors? LegacyPaletteColors(string[] legacy)
+    {
+        var defaults = AppearanceCatalog.Presets[0]!.Dark;
+        return PaletteColors.From([.. legacy, defaults.SecondDisk, defaults.Temperature]);
+    }
+
+    private void RestoreSavedPins(Preferences preferences)
+    {
+        _pins.Restore((preferences.Pins ?? []).Where(pin => pin is not null && (pin.Grouped || preferences.BootId == _bootId)));
+        UpdateProcessRetention();
+        _pinnedUnits.UnionWith((preferences.PinnedUnits ?? []).Where(key => !string.IsNullOrEmpty(key)));
+    }
+
     private static int SavedRangeIndex(Preferences preferences)
     {
         if (preferences.LiveRangeMinutes == 0) return preferences.LiveRange == 0 ? 0 : 1;
         return Math.Max(0, Array.IndexOf(ChartRangeMinutes, preferences.LiveRangeMinutes));
     }
 
-    private static HistoryChartMode SavedMode(int value) => (HistoryChartMode)value switch
+    private static readonly Dictionary<HistoryChartMode, HistoryChartMode> LegacyLiveChartModes = new()
     {
-        HistoryChartMode.Cpu => HistoryChartMode.FocusCpu,
-        HistoryChartMode.Memory => HistoryChartMode.FocusMemory,
-        HistoryChartMode.DiskActivity or HistoryChartMode.DiskThroughput or HistoryChartMode.DiskLatency => HistoryChartMode.FocusDisk,
-        HistoryChartMode.Network => HistoryChartMode.FocusNetwork,
-        _ => (HistoryChartMode)value
+        [HistoryChartMode.Cpu] = HistoryChartMode.FocusCpu,
+        [HistoryChartMode.Memory] = HistoryChartMode.FocusMemory,
+        [HistoryChartMode.DiskActivity] = HistoryChartMode.FocusDisk,
+        [HistoryChartMode.DiskThroughput] = HistoryChartMode.FocusDisk,
+        [HistoryChartMode.DiskLatency] = HistoryChartMode.FocusDisk,
+        [HistoryChartMode.Network] = HistoryChartMode.FocusNetwork
     };
+
+    private static HistoryChartMode SavedMode(int value)
+    {
+        var mode = (HistoryChartMode)value;
+        return LegacyLiveChartModes.GetValueOrDefault(mode, mode);
+    }
 
     private void SavePreferences()
     {

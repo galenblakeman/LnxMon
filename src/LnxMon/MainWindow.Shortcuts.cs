@@ -17,23 +17,43 @@ public partial class MainWindow
     {
         if (_stopping.IsCancellationRequested) return;
         if (IsVisible && WindowState != WindowState.Minimized)
+            HandleVisibleShortcutWindow();
+        else
+            RestoreShortcutWindow();
+    }
+
+    private void HandleVisibleShortcutWindow()
+    {
+        if (ShortcutDialog() is { } dialog)
         {
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
-                desktop.Windows.LastOrDefault(window => window.IsVisible && window != this && window != _historyWindow) is { } dialog)
-            {
-                dialog.Activate();
-                return;
-            }
-            if (!IsActive && _historyWindow?.IsActive != true)
-            {
-                Activate();
-                return;
-            }
-            _restoreHistory = _historyWindow?.IsVisible == true;
-            if (_restoreHistory) _historyWindow?.Hide();
-            Hide();
+            dialog.Activate();
             return;
         }
+        if (!IsActive && _historyWindow?.IsActive != true)
+        {
+            Activate();
+            return;
+        }
+
+        HideShortcutWindow();
+    }
+
+    private void HideShortcutWindow()
+    {
+        _restoreHistory = _historyWindow?.IsVisible == true;
+        if (_restoreHistory) _historyWindow?.Hide();
+        Hide();
+    }
+
+    private Window? ShortcutDialog() =>
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.Windows.LastOrDefault(IsVisibleShortcutDialog) : null;
+
+    private bool IsVisibleShortcutDialog(Window window) =>
+        window.IsVisible && window != this && window != _historyWindow;
+
+    private void RestoreShortcutWindow()
+    {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
@@ -54,34 +74,74 @@ public partial class MainWindow
 
     private void OnDashboardKeyDown(object? sender, KeyEventArgs args)
     {
-        if (args.Key == Key.M && args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Alt))
-            CompactMenu.IsChecked = !CompactMenu.IsChecked;
-        else if (args.Key == Key.Escape && CompactMenu.IsChecked)
+        if (HandleDashboardShortcut(args)) args.Handled = true;
+    }
+
+    private bool HandleDashboardShortcut(KeyEventArgs args) => args.Key switch
+    {
+        Key.M => ToggleCompactShortcut(args.KeyModifiers),
+        Key.Escape => CloseDashboardSelection(args.KeyModifiers),
+        Key.F => OpenActivitySearch(args.KeyModifiers),
+        Key.Tab => CycleActivityTab(args),
+        _ => false
+    };
+
+    private bool ToggleCompactShortcut(KeyModifiers modifiers)
+    {
+        if (modifiers != (KeyModifiers.Control | KeyModifiers.Alt)) return false;
+        CompactMenu.IsChecked = !CompactMenu.IsChecked;
+        return true;
+    }
+
+    private bool OpenActivitySearch(KeyModifiers modifiers)
+    {
+        if (modifiers != KeyModifiers.Control) return false;
+        RevealActivityForShortcut();
+        ActivitySearchBox.Focus();
+        ActivitySearchBox.SelectAll();
+        return true;
+    }
+
+    private bool CycleActivityTab(KeyEventArgs args)
+    {
+        if (!TryGetTabCycle(args, out var step)) return false;
+
+        var keepSearchFocus = ActivitySearchBox.IsKeyboardFocusWithin;
+        RevealActivityForShortcut();
+        MainTabs.SelectedIndex = (MainTabs.SelectedIndex + MainTabs.ItemCount + step) % MainTabs.ItemCount;
+        if (!keepSearchFocus && MainTabs.SelectedItem is TabItem tab) tab.Focus();
+        return true;
+    }
+
+    private bool CloseDashboardSelection(KeyModifiers modifiers)
+    {
+        if (CompactMenu.IsChecked)
+        {
             CompactMenu.IsChecked = false;
-        else if (args.Key == Key.F && args.KeyModifiers == KeyModifiers.Control)
-        {
-            RevealActivityForShortcut();
-            ActivitySearchBox.Focus();
-            ActivitySearchBox.SelectAll();
+            return true;
         }
-        else if (TryGetTabCycle(args, out var step))
-        {
-            var keepSearchFocus = ActivitySearchBox.IsKeyboardFocusWithin;
-            RevealActivityForShortcut();
-            MainTabs.SelectedIndex = (MainTabs.SelectedIndex + MainTabs.ItemCount + step) % MainTabs.ItemCount;
-            if (!keepSearchFocus && MainTabs.SelectedItem is TabItem tab) tab.Focus();
-        }
-        else if (args.Key == Key.Escape && args.KeyModifiers == KeyModifiers.None)
-        {
-            if (FocusManager?.GetFocusedElement() is ComboBox { IsDropDownOpen: true }) return;
-            if (ActivitySearchBox.IsKeyboardFocusWithin && !string.IsNullOrEmpty(ActivitySearchBox.Text))
-                ActivitySearchBox.Clear();
-            else if (_selectedMoment is not null || LiveChart.Selected is not null)
-                ResumeLiveChart();
-            else return;
-        }
-        else return;
-        args.Handled = true;
+
+        return modifiers == KeyModifiers.None && DismissDashboardSelection();
+    }
+
+    private bool DismissDashboardSelection()
+    {
+        if (FocusManager?.GetFocusedElement() is ComboBox { IsDropDownOpen: true }) return false;
+        return DismissActivitySearch() || DismissChartInspection();
+    }
+
+    private bool DismissActivitySearch()
+    {
+        if (!ActivitySearchBox.IsKeyboardFocusWithin || string.IsNullOrEmpty(ActivitySearchBox.Text)) return false;
+        ActivitySearchBox.Clear();
+        return true;
+    }
+
+    private bool DismissChartInspection()
+    {
+        if (_selectedMoment is null && LiveChart.Selected is null) return false;
+        ResumeLiveChart();
+        return true;
     }
 
     private void RevealActivityForShortcut()
@@ -92,16 +152,18 @@ public partial class MainWindow
 
     private void SelectLiveChartSample(MonitorSample sample)
     {
-        var retained = _session?.History.Samples.LastOrDefault(item => SampleKey.Of(item) == SampleKey.Of(sample));
-        if (!TrendsVisible && _historyWindow is not null && _openedIncident is null && retained is not null)
+        if (_openedIncident is not null)
         {
-            if (TrySelectHistoryChartSample(retained)) return;
-        }
-        if (_openedIncident is null)
-            InspectSample(retained ?? sample);
-        else
             LiveChart.Selected = sample;
+            return;
+        }
+
+        var retained = _session?.History.Samples.LastOrDefault(item => SampleKey.Of(item) == SampleKey.Of(sample));
+        if (!TryRouteLiveSelectionToHistory(retained)) InspectSample(retained ?? sample);
     }
+
+    private bool TryRouteLiveSelectionToHistory(MonitorSample? retained) =>
+        retained is not null && _historyWindow is not null && !TrendsVisible && TrySelectHistoryChartSample(retained);
 
     private void OpenLiveChartSnapshot(MonitorSample sample)
     {
@@ -136,7 +198,7 @@ public partial class MainWindow
     private static void StepChartMarker(ResourceHistoryChart chart, bool previous, Action<MonitorSample> select)
     {
         if (chart.Samples.Count == 0) return;
-        var cursor = chart.Selected?.Timestamp ?? DateTimeOffset.MaxValue;
+        var cursor = chart.Selected is { } sample ? sample.Timestamp : DateTimeOffset.MaxValue;
         var visible = chart.Markers.Where(marker =>
             marker.Timestamp >= chart.Samples[0].Timestamp && marker.Timestamp <= chart.Samples[^1].Timestamp);
         var next = previous

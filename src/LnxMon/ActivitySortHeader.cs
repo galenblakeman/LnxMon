@@ -53,8 +53,8 @@ public sealed class ActivitySortHeader : Button
 
         var arrow = new TextBlock { Text = ascending ? "▴" : "▾", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        content.Children.Add(Numeric ? arrow : label);
-        content.Children.Add(Numeric ? label : arrow);
+        content.Children.Add(label);
+        content.Children.Insert(Numeric ? 0 : 1, arrow);
         Content = content;
         Classes.Set("sorted", true);
         AutomationProperties.SetName(this, $"Sort by {Label}, {(ascending ? "ascending" : "descending")}");

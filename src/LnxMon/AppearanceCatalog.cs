@@ -53,21 +53,25 @@ internal static class AppearanceCatalog
         currentPalette == ClassicPaletteIndex || currentPalette == DefaultPaletteIndex(previousTheme)
             ? DefaultPaletteIndex(theme) : currentPalette;
 
+    private static readonly Dictionary<string, string> DefaultPaletteNames = new(StringComparer.Ordinal)
+    {
+        ["Candy"] = "Candy",
+        ["Copper"] = "Copper",
+        ["Gunmetal"] = "Gunmetal",
+        ["Wildberry"] = "Wildberry",
+        ["Crystal"] = "Cool Tech",
+        ["Evergreen"] = "Earth Tones",
+        ["Porcelain"] = "Earth Tones",
+        ["Frost"] = "High-Contrast",
+        ["Midnight"] = "Neon",
+        ["Prism"] = "Arcade",
+        ["Sapphire"] = "Tropical",
+        ["Slate"] = "Ocean"
+    };
+
     internal static int DefaultPaletteIndex(string theme)
     {
-        var name = theme switch
-        {
-            "Candy" or "Copper" or "Gunmetal" or "Wildberry" => theme,
-            "Crystal" => "Cool Tech",
-            "Evergreen" or "Porcelain" => "Earth Tones",
-            "Frost" => "High-Contrast",
-            "Midnight" => "Neon",
-            "Prism" => "Arcade",
-            "Sapphire" => "Tropical",
-            "Slate" => "Ocean",
-            _ => "Classic"
-        };
-
+        var name = theme is not null ? DefaultPaletteNames.GetValueOrDefault(theme, "Classic") : "Classic";
         return Array.FindIndex(Presets, preset => preset?.Name == name);
     }
 }

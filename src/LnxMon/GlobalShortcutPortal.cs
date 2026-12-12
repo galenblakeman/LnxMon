@@ -27,48 +27,85 @@ internal sealed class GlobalShortcutPortal : IDisposable
         try
         {
             await _connection.ConnectAsync().ConfigureAwait(false);
-            try { await _connection.CallMethodAsync(WriteRegistration()).ConfigureAwait(false); }
-            catch (DBusErrorReplyException ex) when (ex.ErrorName is "org.freedesktop.DBus.Error.UnknownMethod" or
-                                                     "org.freedesktop.DBus.Error.UnknownInterface") { }
-            var session = await RequestAsync("CreateSession", null).ConfigureAwait(false);
-            if (session is null || !session.TryGetValue("session_handle", out var handle)) return;
-            // The portal returns this handle as a string for compatibility.
-            var path = handle.Type == VariantValueType.ObjectPath ? handle.GetObjectPathAsString() : handle.GetString();
-            using var subscription = await _connection.AddMatchAsync(
-                new MatchRule { Type = MessageType.Signal, Sender = Service, Path = Desktop, Interface = Interface, Member = "Activated" },
-                static (message, _) =>
-                {
-                    var reader = message.GetBodyReader();
-                    return (reader.ReadObjectPathAsString(), reader.ReadString());
-                },
-                notification =>
-                {
-                    if (notification.HasValue && notification.Value == (path, ShortcutId))
-                        Dispatcher.UIThread.Post(() => { if (!_stopping.IsCancellationRequested) toggle(); });
-                }, emitOnCapturedContext: false).ConfigureAwait(false);
+            await RegisterApplicationAsync().ConfigureAwait(false);
+            var path = await CreateShortcutSessionAsync().ConfigureAwait(false);
+            if (path is null) return;
+
+            using var subscription = await WatchActivationAsync(path, toggle).ConfigureAwait(false);
             var bound = await RequestAsync("BindShortcuts", path).ConfigureAwait(false);
             if (bound is null) return;
-            var description = "Desktop portal shortcut";
-            if (bound.TryGetValue("shortcuts", out var shortcuts) && shortcuts.Count > 0)
-            {
-                var properties = shortcuts.GetItem(0).GetItem(1);
-                if (properties.GetDictionary<string, VariantValue>().TryGetValue("trigger_description", out var trigger))
-                    description = trigger.GetString();
-            }
-            Volatile.Write(ref _binding, description);
+            Volatile.Write(ref _binding, ShortcutDescription(bound));
             await Task.Delay(Timeout.Infinite, _stopping).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is DBusConnectionException or DBusErrorReplyException or DBusMessageException or IOException or
-                                   OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex) when (IsPortalError(ex))
         {
-            if (!_stopping.IsCancellationRequested)
-                System.Diagnostics.Trace.WriteLine($"Global Shortcuts portal unavailable: {ex.Message}");
+            TracePortalError(ex);
         }
         finally
         {
             Volatile.Write(ref _binding, null);
             _connection.Dispose();
         }
+    }
+
+    private async Task RegisterApplicationAsync()
+    {
+        try { await _connection.CallMethodAsync(WriteRegistration()).ConfigureAwait(false); }
+        catch (DBusErrorReplyException ex) when (IsOptionalRegistryError(ex)) { }
+    }
+
+    private static bool IsOptionalRegistryError(DBusErrorReplyException error) =>
+        error.ErrorName is "org.freedesktop.DBus.Error.UnknownMethod" or "org.freedesktop.DBus.Error.UnknownInterface";
+
+    private async Task<string?> CreateShortcutSessionAsync()
+    {
+        var response = await RequestAsync("CreateSession", null).ConfigureAwait(false);
+        return SessionPath(response);
+    }
+
+    private static string? SessionPath(Dictionary<string, VariantValue>? session)
+    {
+        if (session is null || !session.TryGetValue("session_handle", out var handle)) return null;
+        // The portal can return the handle as a string for compatibility.
+        return handle.Type == VariantValueType.ObjectPath ? handle.GetObjectPathAsString() : handle.GetString();
+    }
+
+    private async Task<IDisposable> WatchActivationAsync(string path, Action toggle) =>
+        await _connection.AddMatchAsync(
+            new MatchRule { Type = MessageType.Signal, Sender = Service, Path = Desktop, Interface = Interface, Member = "Activated" },
+            static (message, _) =>
+            {
+                var reader = message.GetBodyReader();
+                return (reader.ReadObjectPathAsString(), reader.ReadString());
+            },
+            notification =>
+            {
+                if (notification.HasValue && notification.Value == (path, ShortcutId))
+                    Dispatcher.UIThread.Post(() => { if (!_stopping.IsCancellationRequested) toggle(); });
+            }, emitOnCapturedContext: false).ConfigureAwait(false);
+
+    private static string ShortcutDescription(Dictionary<string, VariantValue> bound)
+    {
+        const string fallback = "Desktop portal shortcut";
+        if (!bound.TryGetValue("shortcuts", out var shortcuts) || shortcuts.Count == 0) return fallback;
+
+        var properties = shortcuts.GetItem(0).GetItem(1).GetDictionary<string, VariantValue>();
+        return properties.TryGetValue("trigger_description", out var trigger) ? trigger.GetString() : fallback;
+    }
+
+    private static bool IsPortalError(Exception error) =>
+        IsConnectionError(error) || IsLocalPortalError(error);
+
+    private static bool IsConnectionError(Exception error) =>
+        error is DBusConnectionException or DBusErrorReplyException or DBusMessageException or IOException;
+
+    private static bool IsLocalPortalError(Exception error) =>
+        error is OperationCanceledException or ObjectDisposedException or InvalidOperationException;
+
+    private void TracePortalError(Exception error)
+    {
+        if (!_stopping.IsCancellationRequested)
+            System.Diagnostics.Trace.WriteLine($"Global Shortcuts portal unavailable: {error.Message}");
     }
 
     private async Task<Dictionary<string, VariantValue>?> RequestAsync(string method, string? session)
