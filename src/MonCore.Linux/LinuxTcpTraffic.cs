@@ -47,6 +47,7 @@ internal sealed class LinuxTcpTraffic
         var elapsed = (timestamp - previousTimestamp) / (double)Stopwatch.Frequency;
         var continuous = previousTimestamp != 0 && elapsed is > 0 and <= 5;
         _lastTimestamp = timestamp;
+        MakeRoomForOwners(owners);
         var interval = new TrafficInterval(continuous);
         foreach (var socket in sockets)
         {
@@ -70,6 +71,30 @@ internal sealed class LinuxTcpTraffic
             IntervalStart = continuous ? previousTimestamp : null,
             IntervalIncomplete = interval.Discontinuity || disappeared
         };
+    }
+
+    private void MakeRoomForOwners(Dictionary<ulong, List<RawProcess>> owners)
+    {
+        // Each socket can add at most one process and one app. Avoid scanning owners for capacity
+        // while both dictionaries have room for every socket in the scan.
+        if (_processTotals.Count + owners.Count <= MaximumTrackedOwners &&
+            _appTotals.Count + owners.Count <= MaximumTrackedOwners)
+            return;
+
+        var current = owners.Values.SelectMany(processes => processes).Select(Owner.From).ToHashSet();
+        ReclaimCapacity(_processTotals, current);
+        ReclaimCapacity(_appTotals, current.Select(owner => owner.Path).ToHashSet(StringComparer.Ordinal));
+    }
+
+    private static void ReclaimCapacity<TKey>(Dictionary<TKey, TcpTrafficBytes> totals, HashSet<TKey> current)
+        where TKey : notnull
+    {
+        if (totals.Count + current.Count(owner => !totals.ContainsKey(owner)) <= MaximumTrackedOwners)
+            return;
+
+        // Keep totals for owners visible in this scan, including apps whose processes have changed.
+        foreach (var owner in totals.Keys.Where(owner => !current.Contains(owner)).ToArray())
+            totals.Remove(owner);
     }
 
     private sealed class TrafficInterval(bool continuous)

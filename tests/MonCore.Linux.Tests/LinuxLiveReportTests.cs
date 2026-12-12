@@ -10,6 +10,48 @@ public sealed class LinuxLiveReportTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void HardwareReportIncludesIdentifiersOnlyOnRequest(bool includeIdentifiers)
+    {
+        var sample = new MonitorSample(Start, 0, [], 0)
+        {
+            Resources = new ResourceSample
+            {
+                DiskName = "fixture-disk", SecondaryDiskName = "", GpuName = "fixture GPU",
+                NetworkName = "fixture interface", LinkBitsPerSecond = 1_000_000_000
+            }
+        };
+        var report = JsonSerializer.SerializeToElement(LinuxLiveReports.Hardware(sample, includeIdentifiers));
+        Assert.That(report.GetProperty("PrimaryDisk").GetString(), Is.EqualTo("fixture-disk"));
+        Assert.That(report.GetProperty("SecondaryDisk").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        Assert.That(report.GetProperty("Gpu").GetString(), Is.EqualTo("fixture GPU"));
+        Assert.That(report.GetProperty("NetworkInterface").GetString(), Is.EqualTo("fixture interface"));
+        Assert.That(report.GetProperty("LinkBitsPerSecond").GetInt64(), Is.EqualTo(1_000_000_000));
+        var identifiers = report.GetProperty("Identifiers");
+        Assert.That(identifiers.ValueKind, Is.EqualTo(includeIdentifiers ? JsonValueKind.Object : JsonValueKind.Null));
+        if (includeIdentifiers)
+            Assert.That(identifiers.TryGetProperty("BoardSerial", out _), Is.True);
+    }
+
+    [Test]
+    public void DevicesReportSelectsGpuByIdAndHandlesMissingMeterReadings()
+    {
+        var window = Window(null);
+        var empty = JsonSerializer.SerializeToElement(LinuxLiveReports.Devices(window));
+        Assert.That(empty.GetProperty("Gpus").GetArrayLength(), Is.Zero);
+
+        var sample = window.Latest with { Resources = new ResourceSample { GpuId = "gpu-2", GpuName = "Shared name" } };
+        var meters = new LinuxMeterReadings(Start, null, null, null, null, null, null, null, [],
+            [new("gpu-1", "Shared name"), new("gpu-2", "Shared name")]);
+        var report = JsonSerializer.SerializeToElement(LinuxLiveReports.Devices(window with { Samples = [sample], Meters = meters }));
+        var gpus = report.GetProperty("Gpus");
+        Assert.That(gpus.GetArrayLength(), Is.EqualTo(2));
+        Assert.That(gpus[0].GetProperty("Selected").GetBoolean(), Is.False);
+        Assert.That(gpus[1].GetProperty("Id").GetString(), Is.EqualTo("gpu-2"));
+        Assert.That(gpus[1].GetProperty("Selected").GetBoolean(), Is.True);
+    }
+
     [Test]
     public void FindProcessRequiresBothLifetimeTokenAndDomainWhenProvided()
     {

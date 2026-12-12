@@ -33,7 +33,7 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
         return frame;
     }
 
-    private readonly record struct TableCoverage(bool Tcp4, bool Udp4, bool Tcp6, bool Udp6)
+    internal readonly record struct TableCoverage(bool Tcp4, bool Udp4, bool Tcp6, bool Udp6)
     {
         internal bool Ipv4 => Tcp4 || Udp4;
         internal bool Ipv6 => Tcp6 || Udp6;
@@ -126,11 +126,12 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
         }
     }
 
-    private static NetworkConnectionsFrame BuildFrame(List<SocketRecord> sockets, Dictionary<ulong, List<RawProcess>> owners,
-        TableCoverage coverage, int malformed, int unavailableProcesses, bool limited)
+    internal static NetworkConnectionsFrame BuildFrame(List<SocketRecord> sockets, Dictionary<ulong, List<RawProcess>> owners,
+        TableCoverage coverage, int malformed, int unavailableProcesses, bool scanLimited)
     {
         var result = new List<NetworkConnection>();
         var unmatched = malformed;
+        var outputLimited = false;
         foreach (var socket in sockets)
         {
             if (!owners.TryGetValue(socket.Inode, out var list))
@@ -140,14 +141,15 @@ internal sealed class LinuxConnectionsReader(string procRoot, long clockTicksPer
             }
             foreach (var owner in list)
             {
-                if (result.Count >= MaximumEndpoints) { limited = true; break; }
+                if (result.Count >= MaximumEndpoints) { outputLimited = true; break; }
                 result.Add(new NetworkConnection(owner.Pid, owner.StartMicroseconds, socket.Protocol,
                     socket.Local, socket.Remote, socket.State)
                 { LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds });
             }
-            if (limited) break;
+            if (outputLimited) break;
         }
 
+        var limited = scanLimited || outputLimited;
         return new NetworkConnectionsFrame(result, new(coverage.Ipv4), new(coverage.Ipv6))
         {
             LifetimeDomain = ProcessLifetimeDomain.UnixMicroseconds,

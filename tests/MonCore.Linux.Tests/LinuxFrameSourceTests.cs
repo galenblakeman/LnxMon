@@ -148,6 +148,72 @@ public sealed class LinuxFrameSourceTests
     }
 
     [Test]
+    public void LimitedConnectionScanPublishesAllAttributedSockets()
+    {
+        var local = new IPEndPoint(IPAddress.Loopback, 80);
+        var other = new IPEndPoint(IPAddress.Loopback, 81);
+        var process = new RawProcess(42, 1, "worker", 2_000_000, 50, 0, 1, 0, "/fixture/worker", null);
+        var frame = LinuxConnectionsReader.BuildFrame(
+            [new(1, TransportProtocol.Tcp, local, null, null),
+             new(2, TransportProtocol.Tcp, other, null, null),
+             new(3, TransportProtocol.Tcp, local, null, null)],
+            new() { [1] = [process], [2] = [process] },
+            new(true, true, true, true), malformed: 0, unavailableProcesses: 0, scanLimited: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Connections.Count(), Is.EqualTo(2));
+            Assert.That(frame.UnavailableSockets, Is.EqualTo(1));
+            Assert.That(frame.Incomplete, Is.True);
+            Assert.That(frame.LimitReached, Is.True);
+        });
+    }
+
+    [Test]
+    public void ConnectionOutputLimitCountsSharedSocketsOncePerOwner()
+    {
+        var local = new IPEndPoint(IPAddress.Loopback, 80);
+        var first = new RawProcess(42, 1, "worker", 2_000_000, 50, 0, 1, 0, "/fixture/worker", null);
+        var second = first with { Pid = 43 };
+        var sockets = new List<SocketRecord>();
+        var owners = new Dictionary<ulong, List<RawProcess>>();
+        for (ulong inode = 1; inode <= 8193; inode++)
+        {
+            sockets.Add(new(inode, TransportProtocol.Tcp, local, null, TcpState.Listen));
+            owners[inode] = [first, second];
+        }
+
+        var frame = LinuxConnectionsReader.BuildFrame(sockets, owners, new(true, true, true, true),
+            malformed: 0, unavailableProcesses: 0, scanLimited: false);
+
+        Assert.That(frame.Connections.Count(connection => connection.ProcessId == first.Pid), Is.EqualTo(8192));
+        Assert.That(frame.Connections.Count(connection => connection.ProcessId == second.Pid), Is.EqualTo(8192));
+        Assert.That(frame.UnavailableSockets, Is.Zero);
+        Assert.That(frame.LimitReached, Is.True);
+        Assert.That(frame.Incomplete, Is.True);
+    }
+
+    [Test]
+    public void ConnectionScanReportsMalformedRowsAndMissingAddressFamily()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        fixture.WriteSocketTables();
+        File.AppendAllText(Path.Combine(fixture.Proc, "net", "tcp"),
+            "1: NOTHEX00:0050 00000000:0000 0A 0 0 0 0 0 124\n");
+        File.Delete(Path.Combine(fixture.Proc, "net", "tcp6"));
+        File.Delete(Path.Combine(fixture.Proc, "net", "udp6"));
+        using var source = fixture.CreateSource();
+        var frame = source.Capture(new SamplingOptions()).Connections!;
+
+        Assert.That(frame.Ipv4.Available, Is.True);
+        Assert.That(frame.Ipv6.Available, Is.False);
+        Assert.That(frame.UnavailableSockets, Is.EqualTo(2));
+        Assert.That(frame.Incomplete, Is.True);
+        Assert.That(frame.LimitReached, Is.False);
+    }
+
+    [Test]
     [Platform(Include = "Linux")]
     public void ConnectionScanDeduplicatesDescriptorsAndRejectsChangedProcessIdentity()
     {
@@ -465,7 +531,7 @@ public sealed class LinuxFrameSourceTests
     private sealed class ProcFixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "LnxMon-tests-" + Guid.NewGuid().ToString("N"));
-        private string Proc => Path.Combine(_root, "proc");
+        public string Proc => Path.Combine(_root, "proc");
         private string Sys => Path.Combine(_root, "sys");
 
         public ProcFixture()

@@ -142,6 +142,70 @@ public sealed class TcpTrafficPeriodTests
         });
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CollectorAdmitsNewOwnersAfterTurnover(bool differentApps)
+    {
+        var collector = new LinuxTcpTraffic();
+        var local = new IPEndPoint(IPAddress.Loopback, 3000);
+        var remote = new IPEndPoint(IPAddress.Loopback, 4000);
+        var socket = new SocketRecord(5, TransportProtocol.Tcp, local, remote, null);
+
+        string App(int lifetime) => differentApps ? $"{Executable}-{lifetime}" : Executable;
+        TcpTrafficSnapshot Capture(int second, int lifetime, ulong sent)
+        {
+            var owner = new RawProcess(10, 1, "example", lifetime, 0, null, null, null, App(lifetime), null);
+            return collector.Record(new(new() { [5] = new(5, (ulong)lifetime, local, remote, sent, sent * 2) }, true, true),
+                [socket], new() { [5] = [owner] }, second * Stopwatch.Frequency, ownerScanIncomplete: false);
+        }
+
+        Capture(1, 1, 100);
+        Capture(2, 1, 125);
+        for (var lifetime = 2; lifetime <= 4096; lifetime++)
+            Capture(lifetime + 1, lifetime, 100);
+
+        var baseline = Capture(4098, 4097, 100);
+        var current = Capture(4099, 4097, 110);
+        var identity = new ProcessLifetimeIdentity(10, 4097, ProcessLifetimeDomain.UnixMicroseconds);
+        Assert.Multiple(() =>
+        {
+            Assert.That(baseline.ByProcess.GetValueOrDefault(identity)?.SentRate, Is.Null);
+            Assert.That(current.ObservedSockets, Is.EqualTo(1));
+            Assert.That(current.UnattributedSockets, Is.Zero);
+            Assert.That(current.ScanIncomplete, Is.False);
+            Assert.That(current.ByProcess.GetValueOrDefault(identity)?.SentBytes, Is.EqualTo(10UL));
+            Assert.That(current.ByProcess.GetValueOrDefault(identity)?.SentRate, Is.EqualTo(10));
+            Assert.That(current.ByApp[App(4097)].SentBytes, Is.EqualTo(differentApps ? 10UL : 35UL));
+        });
+    }
+
+    [Test]
+    public void CollectorReportsPartialCoverageWhenConcurrentOwnersExceedCapacity()
+    {
+        var local = new IPEndPoint(IPAddress.Loopback, 3000);
+        var remote = new IPEndPoint(IPAddress.Loopback, 4000);
+        var sockets = new List<SocketRecord>();
+        var counters = new Dictionary<ulong, TcpSocketCounters>();
+        var owners = new Dictionary<ulong, List<RawProcess>>();
+        for (var pid = 1; pid <= 4097; pid++)
+        {
+            var inode = (ulong)pid;
+            sockets.Add(new(inode, TransportProtocol.Tcp, local, remote, null));
+            counters.Add(inode, new(inode, inode, local, remote, 100, 200));
+            owners.Add(inode, [new(pid, 1, "example", pid, 0, null, null, null, Executable, null)]);
+        }
+
+        var result = new LinuxTcpTraffic().Record(new(counters, true, true), sockets, owners,
+            Stopwatch.Frequency, ownerScanIncomplete: false);
+
+        Assert.That(result.Available, Is.True);
+        Assert.That(result.ScanIncomplete, Is.True);
+        Assert.That(result.ObservedSockets, Is.EqualTo(4096));
+        Assert.That(result.UnattributedSockets, Is.EqualTo(1));
+        Assert.That(result.ByProcess, Has.Count.EqualTo(4096));
+        Assert.That(result.ByApp.Keys, Is.EqualTo(new[] { Executable }));
+    }
+
     [Test]
     public void CollectorDoesNotAttributeAmbiguousOrMismatchedSocketCounters()
     {

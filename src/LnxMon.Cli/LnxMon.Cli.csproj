@@ -4,6 +4,7 @@
     <AssemblyName>lnxmon-cli</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="MonCore.Linux.Tests" />
     <ProjectReference Include="../MonCore.Linux/MonCore.Linux.csproj" />
   </ItemGroup>
 </Project>

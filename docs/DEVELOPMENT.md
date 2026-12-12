@@ -15,6 +15,15 @@ dotnet run --project src/LnxMon --no-restore
 
 The desktop needs a Linux X11 or Wayland session. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
 
+Collect line and branch coverage for the Linux core, CLI, and MCP server with
+the test suite. The Cobertura report lists `MonCore.Linux`, `lnxmon-cli`, and
+`lnxmon-mcp` separately.
+
+```sh
+dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore \
+  --collect "Code Coverage;Format=Cobertura"
+```
+
 ## Cut a release
 
 1. Set the stable version in `Directory.Build.props` and run the **Linux release**

@@ -199,6 +199,18 @@ public sealed class LinuxServiceInventoryTests
     }
 
     [Test]
+    public void PendingJobsPreserveTheBoundedPrefixWhenOutputExceedsTheLimit()
+    {
+        var output = string.Join('\n', Enumerable.Range(1, 4097).Select(id => $"{id} worker.service start waiting"));
+        var result = LinuxServiceInventory.ParseJobs(output);
+
+        Assert.That(result.Error, Is.EqualTo("Too many queued jobs"));
+        Assert.That(result.Jobs, Has.Count.EqualTo(4096));
+        Assert.That(result.Jobs[0], Is.EqualTo(new LinuxServiceJob(1, "worker.service", "start", "waiting")));
+        Assert.That(result.Jobs[^1].Id, Is.EqualTo(4096));
+    }
+
+    [Test]
     public void StartupUnitFilesRetainActivationTypesAndReportedEnablement()
     {
         const string json = """

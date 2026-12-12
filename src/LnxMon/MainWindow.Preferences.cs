@@ -62,7 +62,8 @@ public partial class MainWindow
     {
         try
         {
-            var owner = _historyWindow ?? this;
+            var owner = _historyWindow is { IsVisible: true } history ? history : this;
+            if (!owner.IsVisible) return null;
             window.FitToWorkArea(owner);
             return await window.ShowDialog<PreferenceSelection?>(owner);
         }

@@ -103,6 +103,18 @@
         "resolved": "6.0.2-macos.1",
         "contentHash": "GnBvxzGRnwrY38zWwM9uv158tcI4cIDnSfRbOeGnnYBz4ol1NEhpRYQoZuGXLJh5dRwR3x3RTk3IvZMaPlhlZA=="
       },
+      "lnxmon-cli": {
+        "type": "Project",
+        "dependencies": {
+          "MonCore.Linux": "[6.1.0, )"
+        }
+      },
+      "lnxmon-mcp": {
+        "type": "Project",
+        "dependencies": {
+          "MonCore.Linux": "[6.1.0, )"
+        }
+      },
       "moncore.linux": {
         "type": "Project",
         "dependencies": {
