@@ -58,7 +58,7 @@ internal static class CliProgram
     private static readonly HashSet<string> Flags = new(StringComparer.Ordinal)
     {
         "--include-endpoints", "--user", "--group", "--grouped", "--pinned-only", "--traffic", "--sensors",
-        "--no-save", "--no-settings", "--hide-names", "--cli", "--peak"
+        "--no-save", "--no-settings", "--hide-names", "--cli", "--peak", "--apps-only"
     };
 
     private static readonly Dictionary<string, string> OptionAliases = new(StringComparer.Ordinal)

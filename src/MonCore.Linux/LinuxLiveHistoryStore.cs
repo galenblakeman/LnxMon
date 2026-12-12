@@ -10,6 +10,28 @@ public sealed class LinuxLiveHistoryStore(string? path = null)
     public string Path { get; } = path ?? LinuxUsageArchiveStore.StatePath(
         System.IO.Path.Combine("history", $"live-{LinuxUsageArchiveStore.ReadBootId()}.lnxincident"));
 
+    private const string Extension = ".lnxincident";
+
+    public static bool IsCheckpointName(string name, string prefix) =>
+        name.Length == prefix.Length + 36 + Extension.Length &&
+        name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(Extension, StringComparison.Ordinal) &&
+        Guid.TryParseExact(name.AsSpan(prefix.Length, 36), "D", out _);
+
+    public void PrunePreviousBoots(string prefix)
+    {
+        var directory = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!;
+        if (!Directory.Exists(directory)) return;
+
+        var current = System.IO.Path.GetFileName(Path);
+        foreach (var file in Directory.EnumerateFiles(directory, $"{prefix}*{Extension}"))
+        {
+            var name = System.IO.Path.GetFileName(file);
+            if (name != current && IsCheckpointName(name, prefix) &&
+                (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0)
+                File.Delete(file);
+        }
+    }
+
     public Task<MonitorSample[]> LoadAsync(TimeSpan? retention = null) => Task.Run(() =>
     {
         if (!File.Exists(Path)) return [];

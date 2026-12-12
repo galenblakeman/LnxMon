@@ -119,6 +119,39 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
             worker.wait(timeout=5)
 
 
+def check_checkpoint_recovery(watch, env, state):
+    recording = state / "recovery"
+    recording.mkdir()
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    checkpoint = recording / f"cli-history-{boot}.lnxincident"
+    trends = recording / "cli-trends.json.gz"
+    old_boot = recording / "cli-history-00000000-0000-0000-0000-000000000000.lnxincident"
+    checkpoint.write_bytes(b"")
+    trends.write_bytes(b"broken trends")
+    old_boot.write_bytes(b"previous boot")
+
+    with Terminal(watch + ["--no-settings", "--record-directory", str(recording)], env) as terminal:
+        terminal.expect("Resident", "GiB")
+        terminal.quit()
+
+    assert not old_boot.exists()
+    assert (recording / "cli-history.unreadable").read_bytes() == b""
+    assert (recording / "cli-trends.unreadable").read_bytes() == b"broken trends"
+    assert checkpoint.stat().st_size > 0 and trends.stat().st_size > 0
+
+    with Terminal(watch + ["--no-settings", "--record-directory", str(recording)], env) as terminal:
+        terminal.expect("Resident", "GiB")
+        terminal.quit()
+
+    checkpoint.write_bytes(b"")
+    trends.write_bytes(b"second broken trends")
+    with Terminal(watch + ["--no-settings", "--record-directory", str(recording)], env) as terminal:
+        terminal.expect("Resident", "GiB")
+        terminal.quit()
+
+    assert (recording / "cli-trends.unreadable").read_bytes() == b"broken trends"
+    assert checkpoint.read_bytes() == b"" and trends.read_bytes() == b"second broken trends"
+
 def main(command):
     with tempfile.TemporaryDirectory() as directory:
         env = dict(os.environ, TERM="xterm-256color", XDG_STATE_HOME=directory)
@@ -209,6 +242,10 @@ def main(command):
         with Terminal(watch + ["--no-settings", "--tab", "traffic"], env) as terminal:
             terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic")
             terminal.quit()
+        for options in (["--apps-only", "--disk2", "fixture"], ["--disk2", "fixture", "--apps-only"]):
+            with Terminal(watch + ["--no-settings", *options], env) as terminal:
+                terminal.expect("App Only [A]")
+                terminal.quit()
         checkpoint, = recording.glob("cli-history-*.lnxincident")
         assert checkpoint.exists() and (recording / "cli-trends.json.gz").exists()
         incident = json.loads(subprocess.check_output(command + ["incident", "inspect", str(checkpoint), "--format", "json"], env=env))
@@ -232,6 +269,7 @@ def main(command):
             terminal.expect("History")
             terminal.quit()
 
+        check_checkpoint_recovery(watch, env, state)
         check_connection_groups(watch, env, state)
 
         blocked = subprocess.run(watch, env=dict(env, TERM="dumb"), stdin=subprocess.DEVNULL,

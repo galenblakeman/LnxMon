@@ -105,6 +105,7 @@ internal sealed class TerminalDashboard
     private int _usagePeriod = 1;
     private int _trafficSeconds;
     private (Frame Anchor, Frame First, int Seconds, TcpTrafficPeriod Totals)? _trafficPeriod;
+    private (Frame Anchor, Frame First, int Seconds, UsageLedger Ledger, double ObservedSeconds)? _historicalUsage;
     private bool _group;
     private bool _pinnedOnly;
     private bool _editing;
@@ -164,6 +165,7 @@ internal sealed class TerminalDashboard
                 writer?.Record(sample);
             }
         }, stop.Token, devices: _options.Devices, monitoring: () => Volatile.Read(ref _monitoring)));
+        Task checkpoint = Task.CompletedTask;
         _terminal.Write("\u001b[?1049h\u001b[?25l");
         try
         {
@@ -181,7 +183,11 @@ internal sealed class TerminalDashboard
                     handledKey = true;
                 }
                 await UpdateServicesAsync(stop.Token);
-                if (writer is not null) await writer.CheckpointAsync();
+                if (writer is not null && checkpoint.IsCompleted)
+                {
+                    await checkpoint;
+                    if (writer.CheckpointDue) checkpoint = Task.Run(() => SaveWatchCheckpointAsync(writer));
+                }
                 var current = (Volatile.Read(ref _frameVersion), _terminal.Width, _terminal.Height, _serviceHistory.Count);
                 if (handledKey || current != state)
                 {
@@ -202,9 +208,19 @@ internal sealed class TerminalDashboard
                 if (_services is not null) await _services;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            if (writer is not null) await writer.CheckpointAsync(force: true);
+            finally { await checkpoint; }
+            if (writer is not null) await writer.CheckpointAsync();
             _options.Save(new(_tab, _sort, _top, _group, _pinnedOnly, _bootId, _pins.Snapshot(), _filters, _tabSorts,
                 _appsOnly, _serviceWorkers, _serviceStatus, _trafficSeconds));
+        }
+    }
+
+    private static async Task SaveWatchCheckpointAsync(WatchRecorder writer)
+    {
+        try { await writer.CheckpointAsync(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"Watch checkpoint could not be saved: {ex.Message}");
         }
     }
 
@@ -850,16 +866,31 @@ internal sealed class TerminalDashboard
     private Row[] UsageRows(MonitorSample sample, List<string> lines)
     {
         var usage = _usage;
-        if (_selected is null) lines.Add($"Terminal session since {_usage.Since.ToLocalTime():T}");
+        if (_selected is not { } anchor) lines.Add($"Terminal session since {_usage.Since.ToLocalTime():T}");
         else
         {
             var period = UsageSeconds[_usagePeriod];
-            var start = sample.Timestamp.AddSeconds(-period);
-            usage = new UsageLedger(start, ProcessIdentityPolicy.ExactPaths);
-            var points = _frames.Select(frame => frame.Sample).Where(point => point.MonotonicTimestamp <= sample.MonotonicTimestamp &&
-                point.Timestamp > start).ToArray();
-            foreach (var point in points) usage.Add(point);
-            lines.Add($"History · {points.Sum(point => point.IntervalSeconds):F0}/{period}s observed · U changes period");
+            var first = _frames.Peek();
+            if (_historicalUsage is not { } cached || !ReferenceEquals(cached.Anchor, anchor) ||
+                !ReferenceEquals(cached.First, first) || cached.Seconds != period)
+            {
+                var start = sample.Timestamp.AddSeconds(-period);
+                var ledger = new UsageLedger(start, ProcessIdentityPolicy.ExactPaths);
+                double observedSeconds = 0;
+                foreach (var frame in _frames)
+                {
+                    var point = frame.Sample;
+                    if (point.MonotonicTimestamp <= sample.MonotonicTimestamp && point.Timestamp > start)
+                    {
+                        ledger.Add(point);
+                        observedSeconds += point.IntervalSeconds;
+                    }
+                }
+                cached = (anchor, first, period, ledger, observedSeconds);
+                _historicalUsage = cached;
+            }
+            usage = cached.Ledger;
+            lines.Add($"History · {cached.ObservedSeconds:F0}/{period}s observed · U changes period");
         }
         var apps = usage.Apps;
         var busyTicks = usage.MachineBusyTicks;

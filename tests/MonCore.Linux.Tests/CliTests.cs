@@ -129,7 +129,7 @@ public sealed class CliTests
             {
                 Assert.That(await writer.RecoverAsync(CancellationToken.None), Is.Empty);
                 writer.Record(sample);
-                await writer.CheckpointAsync(force: true);
+                await writer.CheckpointAsync();
                 Assert.That(File.Exists(Path.Combine(directory.FullName, "cli-trends.json.gz")), Is.True);
             }
 
@@ -138,6 +138,36 @@ public sealed class CliTests
             Assert.That(recovered, Has.Length.EqualTo(1));
             Assert.That(recovered[0].TotalCpuPercent, Is.EqualTo(27));
             Assert.That(recovered[0].MonotonicTimestamp, Is.Positive);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    [Platform(Include = "Linux")]
+    public async Task WatchRecorderSavesAndRetriesArchivesIndependently(bool blockHistory)
+    {
+        var directory = Directory.CreateTempSubdirectory("lnxmon-cli-recording-");
+        try
+        {
+            var history = Path.Combine(directory.FullName, $"cli-history-{LinuxUsageArchiveStore.ReadBootId()}.lnxincident");
+            var trends = Path.Combine(directory.FullName, "cli-trends.json.gz");
+            var blocked = blockHistory ? history : trends;
+            var writable = blockHistory ? trends : history;
+            using var writer = new WatchRecorder(directory.FullName, 60, 5);
+            await writer.RecoverAsync(CancellationToken.None);
+            Directory.CreateDirectory(blocked);
+            writer.Record(new MonitorSample(DateTimeOffset.UtcNow, 27, [], 0)
+                { MonotonicTimestamp = Stopwatch.GetTimestamp(), IntervalSeconds = 1 });
+
+            Assert.CatchAsync<Exception>(async () => await writer.CheckpointAsync());
+            Assert.That(File.Exists(writable), Is.True);
+
+            Directory.Delete(blocked);
+            File.Delete(writable);
+            await writer.CheckpointAsync();
+            Assert.That(File.Exists(blocked), Is.True);
+            Assert.That(File.Exists(writable), Is.False);
         }
         finally { directory.Delete(recursive: true); }
     }
