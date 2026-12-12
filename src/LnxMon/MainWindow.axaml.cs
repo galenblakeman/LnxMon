@@ -506,6 +506,7 @@ public partial class MainWindow : Window
         if (_session is not { } session || !CanShowLiveHistory()) return;
         var samples = session.History.Samples;
         HistoryChart.Samples = samples.ToArray();
+        UpdateHistoryLegend();
         HistoryChart.Markers = _captureMarkers.ToArray();
         _updatingHistory = true;
         HistoryList.ItemsSource = samples.Reverse().Select(s => new HistoryRow(s)).ToArray();
@@ -542,6 +543,8 @@ public partial class MainWindow : Window
     {
         _selectedMoment = sample.MonotonicTimestamp;
         HistoryChart.Selected = LiveChart.Selected = sample;
+        HistorySnapshot.Content = HistoryChart.CreateInlineReading(sample);
+        HistorySnapshot.IsVisible = true;
         _current = sample;
         ProcessMomentText.Text = $"{(_openedIncident is null ? "Retained" : "Incident")} processes at {sample.Timestamp.ToLocalTime():HH:mm:ss}";
         HistoryStatusText.Text = _openedIncident is null
@@ -571,6 +574,8 @@ public partial class MainWindow : Window
         _openedIncidentName = null;
         _selectedMoment = null;
         HistoryChart.Selected = LiveChart.Selected = null;
+        HistorySnapshot.IsVisible = false;
+        HistorySnapshot.Content = null;
         _current = _session?.LatestFull;
         if (_current is { } live) ShowDashboardSample(live);
         ProcessMomentText.Text = "Live processes";
@@ -732,6 +737,7 @@ public partial class MainWindow : Window
         var samples = recording.Observations.Select(observation => observation.Sample).ToArray();
         var rows = samples.Reverse().Select(sample => new HistoryRow(sample)).ToArray();
         HistoryChart.Samples = samples;
+        UpdateHistoryLegend();
         HistoryChart.Markers = recording.Trigger is null ? [] : [samples[recording.SelectedIndex]];
         _updatingHistory = true;
         HistoryList.ItemsSource = rows;

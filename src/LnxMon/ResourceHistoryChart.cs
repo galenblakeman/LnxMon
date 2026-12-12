@@ -79,6 +79,8 @@ public sealed partial class ResourceHistoryChart : Control
         set { if (_visibleResources != value) { _visibleResources = value; InvalidateVisual(); } }
     }
 
+    public bool ShowPointerReading { get; set; } = true;
+
     internal event Action<MonitorSample>? SampleRequested;
     internal event Action<MonitorSample>? SnapshotRequested;
     internal event Action? LiveRequested;
@@ -100,7 +102,7 @@ public sealed partial class ResourceHistoryChart : Control
         if (ReadingPlotAt(point) is not { } plot) return false;
         var sample = SampleAt(point.X, plot.Bounds);
         if (sample is not null) SnapshotRequested?.Invoke(sample);
-        ShowReading(sample, plot.Processor);
+        if (ShowPointerReading) ShowReading(sample, plot.Processor);
         return true;
     }
 
@@ -458,6 +460,10 @@ public sealed partial class ResourceHistoryChart : Control
         return FocusedOverview();
     }
 
+    internal string OverviewLegend() => string.Join(" · ", Overview
+        .Where(line => (VisibleResources & line.Resource) != 0 && HasReadings(line))
+        .Select(line => line.Resource == ChartResource.Network ? "Network receive (separate rate scale)" : $"{line.Label} (%)"));
+
     private IEnumerable<Series> FocusedOverview()
     {
         var present = Overview.Where(line => line.Resource is not (ChartResource.SecondDisk or ChartResource.Gpu) || HasReadings(line));
@@ -661,8 +667,8 @@ public sealed partial class ResourceHistoryChart : Control
     private void DrawOverviewNetworkLegend(DrawingContext context, Size plot,
         Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, IBrush labels)
     {
-        if (Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network))
-            DrawRightLabel(context, $"Network: {ChartAxes.Format(ChartUnit.Throughput, network.Maximum)}", labels, plot.Width - 4, 2, 11);
+        if (Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network) && HasReadings(Receive))
+            DrawRightLabel(context, $"Network max: {ChartAxes.Format(ChartUnit.Throughput, network.Maximum)}", labels, plot.Width - 4, 2, 11);
     }
 
     private bool ShowPaneLegend(Pane pane, Size plot) =>

@@ -163,7 +163,7 @@
       <Setter Property="Padding" Value="7,3" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
-    <Style Selector="Button.iconControl">
+    <Style Selector=":is(Button).monitorControl.iconControl">
       <Setter Property="Width" Value="28" />
       <Setter Property="Height" Value="28" />
       <Setter Property="MinHeight" Value="28" />

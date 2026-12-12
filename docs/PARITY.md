@@ -7,10 +7,10 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 | Portable core | MonCore 6.0.2-macos.1 pinned locally with package locks; MonitorSession owns sampling and retention | Reconcile a Linux-neutral upstream package after MacMon's current-core validation |
 | Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O, mounted filesystem capacity, disk latency, link speed and optional hwmon/AMDGPU readings | Physical hardware acceptance and additional drivers |
 | Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, persistent pins and selected details, searchable Connections, systemd Services and XDG Startup, full retained History chart with resource modes and a moment marker, a compact dashboard and historical gauges, session/today/last-seven-days Usage, period-aware Usage CSV and saved theme, device, chart and layout settings | Broader accessibility and localization |
-| Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints with partial-coverage reporting, system and user systemd service inventory, pending jobs, start/stop/restart requests and XDG desktop autostart, and systemd unit enablement | Other startup mechanisms and per-app traffic accounting |
-| Investigation | Ten-minute bounded in-memory observations, portable saved incident open/save with selected-moment process inspection, 35-day persisted Usage totals, same-boot live-history checkpoints, seven-day resource trends, opt-in ICMP probes and automatic captures | More rule scopes and native edge-case checks |
-| Other hosts | Headless CLI and local stdio MCP with live and saved diagnostics, incident recording and comparison, threshold watches, and CLI dashboard and resource/process CSV export | Native crash/event diagnosis and Linux equivalents for sibling-specific diagnostic sources |
-| Distribution | Separate self-contained desktop, CLI and MCP archives and Debian packages for x64 and ARM64, stable GitHub update feed, tag-driven draft workflow | First GitHub Actions rehearsal and stable publication |
+| Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints, optional observed TCP traffic by verified owner, systemd service inventory and controls, XDG autostart, and systemd unit enablement | Broader startup inventory and TCP observation coverage. UDP byte attribution is unavailable |
+| Investigation | Bounded in-memory observations, portable incidents, 35-day Usage totals, same-boot checkpoints, seven-day resource trends, opt-in ICMP and automatic resource, executable and systemd service captures | Native acceptance of scoped rules, long holds and cooldowns |
+| Other hosts | Headless CLI and local stdio MCP with live and saved diagnostics, incident recording and comparison, threshold watches, terminal dashboard and CSV export. MCP uses the local systemd journal for crash and hang diagnosis | Portable journal evidence and Linux equivalents for sibling-specific diagnostic sources |
+| Distribution | Published stable 6.1.1 with separate self-contained desktop, CLI and MCP archives and Debian packages for x64 and ARM64, stable GitHub update feed and tag-driven draft workflow | Native acceptance across more distributions and hardware |
 
 The collector has deterministic procfs fixtures for baseline/rates, PID reuse, counter rollback, missing selected devices, two-disk selection and IPv4/IPv6 connection rows. Process presentation tests cover lifetime-aware individual pins and exact-path group pins. The Usage store test covers saved days, observed coverage and changed-boot lifetime reset; the incident test covers a saved Linux process lifetime and selected-moment round trip. XDG startup fixtures cover user override, desktop filtering, `TryExec` and unreadable entries; systemd 249 JSON fixtures cover live and installed unit parsing, templates, failure states and partial responses. Native Ubuntu/WSL checks cover procfs sampling, exact process-lifetime socket attribution and partial coverage. A Linux desktop build and WSLg visual checks covered live Processes, grouped selection/details/pinning, Connections, Services with an installed-only template, Startup and its refresh, device selection, the recent timeline and selected History, and Usage. Broader distribution, hardware, sleep/wake, permission and long-run acceptance remain outstanding.
 
@@ -22,9 +22,9 @@ captures. Linux reports use systemd inventory and Linux collector semantics.
 The headless hosts read committed desktop archives and keep live sessions
 independent. Headless CSV export covers saved incident resources and processes.
 Linux-owned socket observations and reported coverage apply to Connections. The CLI and MCP can also sample observed TCP deltas from sockets with verified owners.
-The current headless tools focus on slowdown evidence and system resource
-thresholds. Platform event and crash analysis and app/service-targeted capture
-rules are separate capabilities.
+The CLI and MCP support slowdown evidence and threshold captures. MCP also reports
+crash and hang evidence from the local systemd journal. The desktop supports
+executable and systemd service capture rules. [CLI](CLI.md) · [MCP](MCP.md) · [Desktop](APP.md)
 
 [MacMon CLI](https://github.com/galenblakeman/MacMon/blob/main/docs/CLI.md) ·
 [MacMon MCP](https://github.com/galenblakeman/MacMon/blob/main/docs/MCP.md) ·
@@ -35,6 +35,15 @@ rules are separate capabilities.
 The terminal uses Linux collector data for colored resource gauges, gap-aware 60-second graphs, retained-observation navigation and six views. It supports monochrome and ASCII charts, per-view filters and sorts, executable grouping and lifetime-aware pins. CLI preferences and opt-in checkpoint/trend recordings use separate files from the desktop. Table, JSON and CSV reports remain scriptable. The release smoke checks terminal behavior through a pseudo-terminal.
 
 The Linux Services tab shows direct verified systemd main-process readings. Native launchd worker accounting, macOS bundle filtering and crash reports are platform-specific workflows. Linux terminal traffic covers observed TCP sockets. Portable upgrades follow the download/extract workflow.
+
+## December 12, 2026 native Linux follow-up
+
+The follow-up checks the Preferences owner guard and documents the History, Jobs,
+Connections and collapse-control changes against the December 11 observations.
+The verification matrix records the completed native checks and their limits.
+[December 11 comparison](comparison/native-linux-2026-12-11.md) ·
+[December 12 follow-up](comparison/native-linux-followup-2026-12-12.md) ·
+[Published 6.1.1 release](https://github.com/galenblakeman/LnxMon/releases/tag/v6.1.1)
 
 ## Native verification
 

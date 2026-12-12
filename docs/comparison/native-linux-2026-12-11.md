@@ -2,6 +2,8 @@
 
 LnxMon completed the native investigation from CPU ranking through saved incident and CSV export. The highest-impact issue was a one-off crash when opening Preferences after export. The compact layout remained usable in both themes. At minimum dashboard size, Jobs lost most of its visible inventory and truncated its status. WinMon and MacMon were compared from their local source and illustrative galleries. Their runtime behavior was outside this Linux run.
 
+[December 12 follow-up](native-linux-followup-2026-12-12.md) records the status of these findings on LnxMon 6.1.1.
+
 ## Environment and reference drift
 
 Repository root `/home/galen/Projects/LnxMon`. The working tree was initially clean. Ubuntu 26.04.1 LTS x86-64, kernel `7.0.0-48-generic`, X11 remote display `:10.0` at **2960 × 1332**, 96 × 96 DPI, effective **100% (1×)**, system text scale 1.0. English UI, host locale `en_US.UTF-8`. The report date is America/Chicago. Native screenshots show the local session clock. No changes to system display or theme settings were required.

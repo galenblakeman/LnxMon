@@ -248,23 +248,25 @@ public partial class MainWindow
     private static GridLength DashboardRowHeight(bool full, bool collapsed, GridLength expanded) =>
         full && !collapsed ? expanded : GridLength.Auto;
 
+    private const double JobsChartMinimum = 140;
+
     private void UpdateDashboardMinimumHeights()
     {
         var stacked = ActivityActionsLayout.Classes.Contains("stackedActions") && !_activityCollapsed;
         var reserveJobsSpace = ShouldReserveJobsSpace();
         LiveChartPanel.MinHeight = ChartPanelMinimum(stacked, reserveJobsSpace);
         DashboardLayout.RowDefinitions[1].MaxHeight =
-            reserveJobsSpace ? 124 + Math.Max(0, Bounds.Height - MinHeight) * 2 : double.PositiveInfinity;
+            reserveJobsSpace ? JobsChartMinimum + Math.Max(0, Bounds.Height - MinHeight) * 2 : double.PositiveInfinity;
         ActivityPanel.MinHeight = _activityCollapsed ? 0 : stacked ? 235 : 155;
     }
 
     private bool ShouldReserveJobsSpace() => CurrentActivity == ActivityTab.Jobs &&
-        ActivityActionButtons.Children.Count > 0 && HasExpandedDashboardPanels() && Bounds.Height is > 0 and <= 660;
+        HasExpandedDashboardPanels() && Bounds.Height is > 0 and <= 660;
 
     private bool HasExpandedDashboardPanels() => !_activityCollapsed && !_chartCollapsed && !CompactMenu.IsChecked;
 
     private double ChartPanelMinimum(bool stacked, bool reserveJobsSpace) =>
-        _chartCollapsed ? 0 : reserveJobsSpace ? 124 : stacked ? 130 : 156;
+        _chartCollapsed ? 0 : reserveJobsSpace ? JobsChartMinimum : stacked ? 130 : 156;
 
     private static void SetChevron(Button button, string section, bool collapsed, bool expandsUpward = false)
     {
@@ -280,7 +282,9 @@ public partial class MainWindow
             ? HistoryChartMode.Temperatures
             : (HistoryChartMode)Math.Max(HistoryModeBox.SelectedIndex, 0);
         HistoryChart.Mode = mode;
-        HistoryLegend.Text = ChartLegend(mode);
+        UpdateHistoryLegend();
+        if (HistoryChart.Selected is { } selected)
+            HistorySnapshot.Content = HistoryChart.CreateInlineReading(selected);
     }
 
     private void UpdateLiveChart()
@@ -298,7 +302,6 @@ public partial class MainWindow
 
     private static readonly Dictionary<HistoryChartMode, string> ChartLegends = new()
     {
-        [HistoryChartMode.Overview] = "CPU · Memory · Disk activity · GPU",
         [HistoryChartMode.Cpu] = "All processors · %",
         [HistoryChartMode.Memory] = "Used memory · %",
         [HistoryChartMode.DiskActivity] = "Disk 1 · Disk color   Disk 2 · Gold   %",
@@ -307,8 +310,10 @@ public partial class MainWindow
         [HistoryChartMode.Temperatures] = "CPU · Disk 1 · Disk 2 · GPU temperatures"
     };
 
-    private static string ChartLegend(HistoryChartMode mode) =>
-        ChartLegends.GetValueOrDefault(mode, "Receive · Network color   Send · Memory color   bytes/s");
+    private void UpdateHistoryLegend() =>
+        HistoryLegend.Text = HistoryChart.Mode == HistoryChartMode.Overview
+            ? HistoryChart.OverviewLegend()
+            : ChartLegends.GetValueOrDefault(HistoryChart.Mode, "Receive · Network color   Send · Memory color   bytes/s");
 
     private void ShowDashboardSample(MonitorSample sample)
     {

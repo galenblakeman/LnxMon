@@ -71,6 +71,21 @@ public sealed partial class ResourceHistoryChart
         _readingFlyout.ShowAt(this);
     }
 
+    internal Control CreateInlineReading(MonitorSample sample)
+    {
+        var readings = new List<string> { $"Snapshot · {sample.Timestamp.ToLocalTime():G}" };
+        if (sample.IsGap)
+            readings.Add(NoSample);
+        else
+            PopulateReadings(sample, null, readings, grid: null);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+        var copy = CreateReadingFooter(readings, canCopy: true, compact: true);
+        Grid.SetColumn(copy, 1);
+        row.Children.Add(Caption(string.Join("  ·  ", readings.Select(reading => reading.ReplaceLineEndings("  ")))));
+        row.Children.Add(copy);
+        return row;
+    }
+
     private Control CreateReadingCard(MonitorSample? sample, Series? processor)
     {
         var card = new StackPanel { Spacing = 8, MaxWidth = 340 };
@@ -83,7 +98,9 @@ public sealed partial class ResourceHistoryChart
         }
         else
         {
-            card.Children.Add(CreateReadingGrid(sample, processor, report));
+            var grid = new UniformGrid { Columns = 2 };
+            PopulateReadings(sample, processor, report, grid);
+            card.Children.Add(grid);
         }
         card.Children.Add(CreateReadingFooter(report, sample is not null));
         return card;
@@ -105,10 +122,9 @@ public sealed partial class ResourceHistoryChart
         }
     }
 
-    private UniformGrid CreateReadingGrid(MonitorSample sample, Series? processor, List<string> report)
+    private void PopulateReadings(MonitorSample sample, Series? processor, List<string> report, UniformGrid? grid)
     {
         var resources = sample.Resources;
-        var readings = new UniformGrid { Columns = 2 };
         AddReading("CPU", Percent(sample.TotalCpuPercent), "MonitorCpu");
         AddReading("Memory", Percent(resources.MemoryPercent), "MonitorMemory");
         AddReading("GPU", Percent(resources.GpuPercent), "MonitorGpu");
@@ -120,8 +136,10 @@ public sealed partial class ResourceHistoryChart
             AddReading(Device("Disk", resources.SecondaryDiskName), Percent(resources.SecondaryDiskActivePercent),
                 "MonitorSecondDisk", DiskReadingRate(resources.SecondaryDiskBytesPerSecond));
         if (processor is not null) AddSeries(processor);
-        foreach (var detail in _readingDetails) AddSeries(detail);
-        return readings;
+        var details = grid is null
+            ? GetSeries().Where(line => (VisibleResources & line.Resource) != 0 && HasReadingDetail(line))
+            : _readingDetails;
+        foreach (var detail in details) AddSeries(detail);
 
         double? TotalNetworkRate() => resources is { ReceiveBytesPerSecond: { } receive, SendBytesPerSecond: { } send }
             ? receive + send : resources.ReceiveBytesPerSecond ?? resources.SendBytesPerSecond;
@@ -133,6 +151,8 @@ public sealed partial class ResourceHistoryChart
 
         void AddReading(string label, string value, string accent, string? detail = null)
         {
+            report.Add(detail is null ? $"{label}: {value}" : $"{label}: {value}{Environment.NewLine}{detail}");
+            if (grid is null) return;
             var tile = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 12, 6) };
             tile.Children.Add(Caption(label));
             var number = new TextBlock
@@ -145,8 +165,7 @@ public sealed partial class ResourceHistoryChart
             number.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable(accent));
             tile.Children.Add(number);
             if (detail is not null) tile.Children.Add(Caption(detail));
-            readings.Children.Add(tile);
-            report.Add(detail is null ? $"{label}: {value}" : $"{label}: {value}{Environment.NewLine}{detail}");
+            grid.Children.Add(tile);
         }
 
     }
@@ -154,13 +173,11 @@ public sealed partial class ResourceHistoryChart
     private static bool IsReadingClipboardError(Exception error) =>
         error is InvalidOperationException or IOException or TimeoutException;
 
-    private Control CreateReadingFooter(List<string> report, bool canCopy)
+    private Control CreateReadingFooter(List<string> report, bool canCopy, bool compact = false)
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         var copy = new Button { Content = "Copy Snapshot", IsEnabled = canCopy && clipboard is not null };
         copy.Classes.Add("monitorControl");
-        var live = new Button { Content = "Return to live" };
-        live.Classes.Add("monitorControl");
         var status = Caption("");
         status.IsVisible = false;
         copy.Click += async (_, _) =>
@@ -177,6 +194,9 @@ public sealed partial class ResourceHistoryChart
             }
             status.IsVisible = true;
         };
+        if (compact) return new StackPanel { Spacing = 4, Children = { copy, status } };
+        var live = new Button { Content = "Return to live" };
+        live.Classes.Add("monitorControl");
         live.Click += (_, _) =>
         {
             _readingFlyout?.Hide();

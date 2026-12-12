@@ -263,7 +263,7 @@ public partial class MainWindow
 
     private void ShowServiceInventoryStatus(LinuxServiceInventoryResult inventory, int shown, string timestamp, bool hasWorkers)
     {
-        ServicesStatusText.Text = (inventory.Error ?? ($"{shown} shown · " +
+        ServicesStatusText.Text = (inventory.Error ?? ($"{shown} rows shown · {inventory.Services.Count} {(_serviceManager == 1 ? "user" : "system")} units · " +
             $"{inventory.Services.Count(service => service.Active == "active")} active · " +
             $"{inventory.Services.Count(service => service.Active == "failed")} failed" +
             (inventory.Warning is null ? "" : " · partial"))) + timestamp;

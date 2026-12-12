@@ -9,6 +9,7 @@ namespace LnxMon;
 public partial class MainWindow
 {
     private ConnectionFilter? _connectionDrilldown;
+    private string? _connectionEmptyMessage;
     private readonly ConditionalWeakTable<ConnectionCapture, EndpointCounts> _connectionCounts = new();
 
     private sealed record EndpointCounts(Dictionary<(string Key, TransportProtocol Protocol), int> ByProcess,
@@ -91,8 +92,14 @@ public partial class MainWindow
         ClearConnectionDrilldown.IsVisible = endpoints && _connectionDrilldown is not null;
     }
 
-    private void ShowMissingConnectionCapture(ConnectionCapture? capture) =>
-        ClearConnectionRows(capture is null ? "No endpoint observation for this moment" : "Connection tables unavailable");
+    private void ShowMissingConnectionCapture(ConnectionCapture? capture)
+    {
+        var moment = _selectedMoment is not null && _current is { } sample
+            ? $"At {sample.Timestamp.ToLocalTime():G} · " : "";
+        _connectionEmptyMessage = capture is null ? "No endpoint observation" : "Connection tables unavailable";
+        ClearConnectionRows(moment + _connectionEmptyMessage);
+        if (SelectedActivityRow is null) UpdateActivitySelection(null);
+    }
 
     private void RenderConnections(ConnectionCapture capture, NetworkConnectionsFrame frame,
         IReadOnlyList<ConnectionCapture> history, bool endpoints, bool historical)
@@ -135,7 +142,10 @@ public partial class MainWindow
         var visibleCount = endpoints
             ? ShowConnectionEndpoints(rows, query, ReadAllRows)
             : ShowConnectionSummaries(rows, query, ReadAllRows, RowTraffic, history, capture, protocol, frame.Connections.Count);
+        _connectionEmptyMessage = (endpoints ? ConnectionsList : ConnectionSummaryList).ItemCount > 0 ? null
+            : !ReadAllRows().Any() ? "No endpoints observed" : "No connections match the current filters";
         ShowConnectionStatus(capture, frame, traffic, endpoints, historical, visibleCount);
+        if (SelectedActivityRow is null) UpdateActivitySelection(null);
     }
 
     private TransportProtocol? SelectedConnectionProtocol() => ConnectionProtocolBox.SelectedIndex switch
@@ -275,10 +285,11 @@ public partial class MainWindow
         bool endpoints, bool historical, string visibleCount)
     {
         var scope = ConnectionScope(endpoints);
-        var momentLabel = historical ? $"At {capture.Sample.Timestamp.ToLocalTime():T} · " : "";
+        var momentLabel = historical ? $"At {capture.Sample.Timestamp.ToLocalTime():G} · " : "";
         var trafficEnabled = historical || _monitoring.ProcessTraffic;
-        ConnectionsStatusText.Text = momentLabel + scope + TrafficCoverage(endpoints, trafficEnabled, traffic) +
-            visibleCount + (frame.PartiallyAvailable ? " · endpoints partial" : "");
+        ConnectionsStatusText.Text = momentLabel + scope + (_connectionEmptyMessage ?? visibleCount) +
+            (frame.PartiallyAvailable ? " · Endpoint coverage partial" : "") +
+            TrafficCoverage(endpoints, trafficEnabled, traffic);
         ToolTip.SetTip(ConnectionsStatusText, TrafficCoverageTip(endpoints, trafficEnabled, traffic) + EndpointCoverageTip(frame));
     }
 
@@ -288,9 +299,10 @@ public partial class MainWindow
     private static string TrafficCoverage(bool endpoints, bool trafficEnabled, TcpTrafficSnapshot? traffic)
     {
         if (endpoints) return "";
-        if (!trafficEnabled) return "TCP traffic off · ";
+        if (!trafficEnabled) return " · TCP traffic off";
         return traffic is { Available: true }
-            ? $"TCP partial · {traffic.ObservedSockets} counted · " : "TCP counters unavailable · ";
+            ? $" · TCP traffic partial ({traffic.ObservedSockets} counted; UDP bytes unavailable)"
+            : " · TCP counters unavailable";
     }
 
     private static string TrafficCoverageTip(bool endpoints, bool trafficEnabled, TcpTrafficSnapshot? traffic)

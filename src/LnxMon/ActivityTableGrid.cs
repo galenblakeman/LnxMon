@@ -58,7 +58,7 @@ public sealed class ActivityTableGrid : Grid
 
     private static readonly Dictionary<ActivityColumns, (string Widths, int Spacing)> ColumnLayouts = new()
     {
-        [ActivityColumns.Jobs] = ("35,*,100,95,62,80,77", 5),
+        [ActivityColumns.Jobs] = ("35,*,68,78,55,72,68", 5),
         [ActivityColumns.Connections] = ("29,*,72,72,32,32,67,88,88", 4),
         [ActivityColumns.Endpoints] = ("1.1*,70,1.4*,1.4*,110", 8),
         [ActivityColumns.Usage] = ("*,85,53,78,75,99,71,64", 6),

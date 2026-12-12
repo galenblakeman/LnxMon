@@ -294,7 +294,7 @@ public partial class MainWindow
     {
         ActivityTab.Process => "Select a process",
         ActivityTab.Jobs => "Select a job",
-        ActivityTab.Connections => "Select a connection",
+        ActivityTab.Connections => _connectionEmptyMessage ?? "Select a connection",
         ActivityTab.Usage => "Select a usage entry",
         _ => "Select a startup entry"
     };
