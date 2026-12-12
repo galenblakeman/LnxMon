@@ -46,8 +46,8 @@ internal sealed class LinuxDiskTemperatures(string sysRoot, Func<long>? clock = 
             if (!MatchesSensorOwner(driver, owner, block, parent, device)) continue;
             if (LinuxHardwareReader.Text(owner, "power/runtime_status") is "suspended" or "suspending" or "resuming")
                 return null;
-            if (LinuxHardwareReader.Number(directory, "temp1_input") is >= -40_000 and <= 150_000 and var value)
-                return value / 1000d;
+            if (LinuxHardwareReader.Temperature(directory, "temp1_input") is { } celsius)
+                return celsius;
         }
 
         return null;

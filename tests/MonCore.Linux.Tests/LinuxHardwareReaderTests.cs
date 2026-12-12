@@ -115,6 +115,9 @@ public sealed class LinuxHardwareReaderTests
             now += 60_000;
             Write(root, nvme + "/hwmon/hwmon4/temp1_input", "150001");
             Assert.That(reader.Read("nvme0n1", "sda"), Is.EqualTo(((double?)null, (double?)null)));
+            now += 60_000;
+            Write(root, nvme + "/hwmon/hwmon4/temp1_input", "0");
+            Assert.That(reader.Read("nvme0n1", "sda"), Is.EqualTo(((double?)null, (double?)null)));
             Assert.That(reader.Read("vda", null), Is.EqualTo(((double?)null, (double?)null)));
         });
     }

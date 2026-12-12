@@ -243,7 +243,7 @@ internal sealed class LinuxHardwareReader : IDisposable
     private static ulong? Bytes(string directory, string name) =>
         ulong.TryParse(Text(directory, name), CultureInfo.InvariantCulture, out var bytes) ? bytes : null;
 
-    private static double? Temperature(string directory, string name) =>
+    internal static double? Temperature(string directory, string name) =>
         Number(directory, name) is >= 1_000 and <= 150_000 and var millidegrees ? millidegrees / 1000d : null;
 }
 

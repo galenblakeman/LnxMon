@@ -21,6 +21,8 @@ import time
 
 
 class Terminal:
+    screen = re.compile(rb"\x1b\[H(.*?)\x1b\[J", re.DOTALL)
+
     def __init__(self, argv, env, width=128, height=28):
         self.master, slave = pty.openpty()
         self.resize(width, height)
@@ -40,6 +42,7 @@ class Terminal:
     def expect(self, *tokens):
         deadline = time.monotonic() + 8
         output = b""
+        expected = tuple(token.encode() for token in tokens)
         while time.monotonic() < deadline:
             if not select.select([self.master], [], [], .2)[0]:
                 continue
@@ -52,8 +55,12 @@ class Terminal:
             if not chunk:
                 break
             output += chunk
-            if all(token.encode() in output for token in tokens):
+            if expected == (b"\x1b[?1049l",) and expected[0] in output:
                 return output.decode(errors="replace")
+            # A PTY read may end mid-screen, even when the renderer writes a full frame.
+            for screen in self.screen.finditer(output):
+                if all(token in screen[0] for token in expected):
+                    return screen[0].decode(errors="replace")
         raise AssertionError((tokens, output[-3000:].decode(errors="replace")))
 
     def quit(self):
