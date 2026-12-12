@@ -457,14 +457,19 @@ public sealed class LinuxFrameSourceTests
         session.Record(next, next);
         Assert.That(session.Usage.Apps.Single().GpuSeconds, Is.EqualTo(0.04).Within(0.000001));
 
+        // Keep the interval within one UTC day and account for the archive's 100 ns timestamp precision.
+        var archiveEnd = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        var archivedSeconds = (archiveEnd - archiveEnd.AddSeconds(-next.IntervalSeconds)).TotalSeconds;
+        var expectedArchivedGpuSeconds = 0.04 * archivedSeconds / next.IntervalSeconds;
         var archive = new UsageArchive(TimeZoneInfo.Utc, ProcessIdentityPolicy.ExactPaths, "boot");
-        archive.Add(first);
-        archive.Add(next);
+        archive.Add(next with { Timestamp = archiveEnd });
         var store = new LinuxUsageArchiveStore(fixture.UsagePath, "boot");
+        var day = DateOnly.FromDateTime(archiveEnd.UtcDateTime);
+        var savedGpuSeconds = archive.Query(day, day).Period.Apps.Single().GpuSeconds;
+        Assert.That(savedGpuSeconds, Is.EqualTo(expectedArchivedGpuSeconds).Within(0.000001));
         await store.SaveAsync(archive.Export());
         var restored = await store.LoadAsync();
-        var day = DateOnly.FromDateTime(next.Timestamp.UtcDateTime);
-        Assert.That(restored.Query(day, day).Period.Apps.Single().GpuSeconds, Is.EqualTo(0.04).Within(0.000001));
+        Assert.That(restored.Query(day, day).Period.Apps.Single().GpuSeconds, Is.EqualTo(savedGpuSeconds));
 
         fixture.Write(112, 112, 16, 200, 100, 100);
         fixture.WriteGpuClient(110_000_000);

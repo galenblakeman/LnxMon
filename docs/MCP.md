@@ -51,7 +51,7 @@ A client using the common `mcpServers` layout can configure:
 | `list_processes` | Sort by cpu, memory, io, gpu, threads or handles, filter by name/PID, cap rows with `limit` 1–200. |
 | `get_process_details` | Positive `pid`. Optionally require the pair `expectedStartToken` and `expectedDomain` from a prior process result. Tokens accept the existing integer form or an exact decimal string. |
 | `sample_performance` | `durationSeconds` 1–60. `outputIntervalSeconds` 1–10 must divide the duration. Optional PID and lifetime identity. Each bucket adds per-metric minimum, weighted average, maximum and coverage. |
-| `get_performance_history` | Up to 120 seconds from the current MCP connection. `top` 1–20. Exact PID filtering requires both identity fields. Reads existing observations. |
+| `get_performance_history` | Up to 120 seconds from the current MCP connection. `top` 1–20. Exact PID filtering requires both identity fields. If the response is truncated, pass `nextBeforeUtc` as `beforeUtc` and reuse the returned `endUtc` and original `seconds`. |
 | `list_services` | System manager by default or `user: true` for the current user. Filter and limit the inventory. Sort by cpu, memory, io or name. Resource sorts or an explicit `includeWorkers` option request live service evidence. |
 | `get_usage` | Observed app totals from a fresh sample window of 1–60 seconds (default 5), or use `scope: session` for accumulated observations. |
 | `get_network_connections` | Observed TCP/UDP endpoints and scan coverage. `includeEndpoints: true` includes addresses and ports. |
@@ -59,7 +59,9 @@ A client using the common `mcpServers` layout can configure:
 
 The `system` and `process` fields in each performance bucket still show its last observation. Use the bucket's `metrics` and the response's `summary` for statistics across observations. Coverage is a fraction from 0 to 1. Gaps and unavailable readings contribute no observed time. A metric whose device changes reports `targetsChanged` and a null average.
 
-Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-active`. Session scope reads completed live observations in the current MCP connection, without starting another sample. Its totals cover observed intervals and skip overlapping intervals from concurrent requests. To examine a short traffic burst, request `get_process_network_traffic` with `durationSeconds: 10` and `sort: received`, then compare attributed bytes alongside the reported coverage.
+Retained history keeps up to 1,000 processes per observation, ranked by CPU. A `partial` result can indicate response truncation, missing PID matches in compacted observations, or a process ranking by another metric that may omit eligible processes.
+
+Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-active`. Session scope reads completed live observations in the current MCP connection, without starting another sample. Requests that add to session history collect one window at a time. To examine a short traffic burst, request `get_process_network_traffic` with `durationSeconds: 10` and `sort: received`, then compare attributed bytes alongside the reported coverage.
 
 ## Saved evidence
 

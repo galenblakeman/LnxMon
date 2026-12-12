@@ -81,9 +81,11 @@ internal static class LiveTools
                 var window = await recent.SampleAsync(duration, ct);
                 return PerformanceBuckets.Report(window, duration, interval, pid, token, domain);
             }),
-        new("get_performance_history", "Read up to 120 seconds of retained samples from this MCP connection.",
+        new("get_performance_history", "Read up to 120 seconds of retained samples from this MCP connection. " +
+            "If truncated, pass nextBeforeUtc as beforeUtc and reuse endUtc and seconds.",
             [Integer("seconds", 1, 120), Integer("top", 1, 20),
-                new("endUtc", "string", MaxLength: 40), new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
+                new("endUtc", "string", MaxLength: 40), new("beforeUtc", "string", MaxLength: 40),
+                new("sort", "string", Choices: ["cpu", "memory", "io", "gpu", "threads", "handles"]),
                 Pid, Token, Domain],
             (a, _) =>
             {
@@ -91,7 +93,8 @@ internal static class LiveTools
                 if (pid is not null && token is null)
                     throw new ArgumentException("For retained history, provide pid with its expectedStartToken and expectedDomain.");
                 var end = a.String("endUtc") is { } text ? LinuxSavedReports.ParseInstant(text) : DateTimeOffset.UtcNow;
-                return Task.FromResult(recent.Report(a.Int("seconds") ?? 120, end, a.String("sort") ?? "cpu",
+                DateTimeOffset? before = a.String("beforeUtc") is { } cursor ? LinuxSavedReports.ParseInstant(cursor) : null;
+                return Task.FromResult(recent.Report(a.Int("seconds") ?? 120, end, before, a.String("sort") ?? "cpu",
                     a.Int("top") ?? 5, pid, token, domain));
             }),
         new("list_services", "List observed systemd services from the system or current-user manager.",
@@ -172,55 +175,71 @@ internal static class LiveTools
         var sample = sort is "cpu" or "memory" or "io" || workers is not null;
         var window = sample && matches.Any(service => service.MainProcess is not null)
             ? await sampleResources(sort is "cpu" or "io" ? 5 : 1, ct) : null;
-        var latest = window?.Latest.Processes.ToDictionary(process => process.Identity);
-        var groups = workers != false && latest is not null
-            ? latest.Keys.Select(identity => (Identity: identity, Group: readGroup(identity)))
-                .Where(row => row.Group is not null).ToArray() : [];
+        var latest = window?.Latest.Processes.ToDictionary(process => process.Identity) ?? [];
+        var groups = workers != false
+            ? latest.Keys.ToDictionary(identity => identity, readGroup) : [];
+        var membersByGroup = groups.Where(row => row.Value is not null)
+            .SelectMany(row => GroupAndAncestors(row.Value!).Select(path => (Path: path, Identity: row.Key)))
+            .ToLookup(row => row.Path, row => row.Identity, StringComparer.Ordinal);
+        var intervals = window?.Samples.Skip(1).Where(reading => !reading.IsGap && reading.IntervalSeconds > 0)
+            .Select(reading => (reading.IntervalSeconds, Processes: reading.Processes.ToDictionary(process => process.Identity)))
+            .ToArray() ?? [];
         var rows = matches.Select(service =>
         {
-            var main = service.MainProcess is { } identity ? latest?.GetValueOrDefault(identity) : null;
-            var root = main is not null ? groups.FirstOrDefault(row => row.Identity == main.Identity).Group : null;
+            var main = service.MainProcess is { } identity ? latest.GetValueOrDefault(identity) : null;
+            var root = main is not null ? groups.GetValueOrDefault(main.Identity) : null;
             // Match the manager's verified main-process cgroup and all descendants of this unit.
             var unitRoot = root is null ? null : ServiceGroupRoot(root, service.Unit);
-            var members = unitRoot is not null ? groups.Where(row => row.Group == unitRoot ||
-                row.Group!.StartsWith(unitRoot + "/", StringComparison.Ordinal)).Select(row => row.Identity).ToHashSet() :
-                main is null ? [] : new HashSet<ProcessLifetimeIdentity> { main.Identity };
-            var samples = window?.Samples.Skip(1).Where(reading => !reading.IsGap && reading.IntervalSeconds > 0);
-            var observations = samples?.Select(reading => (reading.IntervalSeconds,
-                Processes: reading.Processes.Where(process => members.Contains(process.Identity)).ToArray())).ToArray() ?? [];
-            var current = latest?.Values.Where(process => members.Contains(process.Identity)).ToArray() ?? [];
-            return new
+            var members = unitRoot is not null ? membersByGroup[unitRoot].ToArray() :
+                main is null ? [] : new[] { main.Identity };
+            var current = members.Select(member => latest[member]).ToArray();
+            var observations = intervals.Select(reading => (reading.IntervalSeconds,
+                Processes: members.Select(member => reading.Processes.GetValueOrDefault(member)).OfType<ProcessUsage>().ToArray()))
+                .ToArray();
+            var metrics = current.Length == 0 ? null : new
             {
-                service.Unit, service.Load, service.Active, service.Sub, service.Description,
-                service.Enablement, service.MainProcess,
-                MetricsScope = unitRoot is null ? "mainProcess" : "observedCgroupProcesses",
-                WorkersAvailable = unitRoot is not null,
-                MetadataTruncated = current.Length > 200,
-                Workers = unitRoot is null ? null : current.Where(process => process.Identity != main!.Identity)
-                    .Take(200).Select(LinuxLiveReports.Process).ToArray(),
-                Metrics = current.Length == 0 ? null : new
-                {
-                    Cpu = ObservedAverage(observations, process => process.ObservedCpuPercent),
-                    ResidentBytes = current.All(process => process.WorkingSetBytes is not null)
-                        ? current.Sum(process => (double)process.WorkingSetBytes!.Value) : (double?)null,
-                    Io = ObservedAverage(observations, process => process.IoBytesPerSecond)
-                }
+                Cpu = ObservedAverage(observations, process => process.ObservedCpuPercent),
+                ResidentBytes = current.All(process => process.WorkingSetBytes is not null)
+                    ? current.Sum(process => (double)process.WorkingSetBytes!.Value) : (double?)null,
+                Io = ObservedAverage(observations, process => process.IoBytesPerSecond)
             };
+            return new { Service = service, Current = current, WorkersAvailable = unitRoot is not null, Metrics = metrics };
         }).ToArray();
         var ordered = sort switch
         {
             "cpu" => rows.OrderByDescending(row => row.Metrics?.Cpu),
             "memory" => rows.OrderByDescending(row => row.Metrics?.ResidentBytes),
             "io" => rows.OrderByDescending(row => row.Metrics?.Io),
-            "name" => rows.OrderBy(row => row.Unit, StringComparer.OrdinalIgnoreCase),
+            "name" => rows.OrderBy(row => row.Service.Unit, StringComparer.OrdinalIgnoreCase),
             _ => rows.AsEnumerable()
         };
         return new
         {
             Scope = user ? "user" : "system", result.Available, result.Error, result.Warning,
             IncludeWorkers = workers ?? true, WorkersAvailable = rows.Any(row => row.WorkersAvailable),
-            Matched = matches.Length, Services = ordered.Take(a.Int("limit") ?? 50).ToArray()
+            Matched = matches.Length, Services = ordered.Take(a.Int("limit") ?? 50).Select(row => new
+            {
+                row.Service.Unit, row.Service.Load, row.Service.Active, row.Service.Sub, row.Service.Description,
+                row.Service.Enablement, row.Service.MainProcess,
+                MetricsScope = row.WorkersAvailable ? "observedCgroupProcesses" : "mainProcess",
+                row.WorkersAvailable,
+                MetadataTruncated = row.Current.Length > 200,
+                Workers = row.WorkersAvailable ? row.Current.Where(process => process.Identity != row.Service.MainProcess)
+                    .Take(200).Select(LinuxLiveReports.Process).ToArray() : null,
+                row.Metrics
+            }).ToArray()
         };
+    }
+
+    private static IEnumerable<string> GroupAndAncestors(string path)
+    {
+        while (path.Length > 0)
+        {
+            yield return path;
+            var separator = path.LastIndexOf('/');
+            if (separator <= 0) yield break;
+            path = path[..separator];
+        }
     }
 
     private static string? ServiceGroupRoot(string path, string unit)

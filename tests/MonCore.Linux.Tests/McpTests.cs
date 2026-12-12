@@ -139,6 +139,40 @@ public sealed class McpTests
     }
 
     [Test]
+    [Platform(Include = "Linux")]
+    public async Task OverlappingSampleRequestsKeepBothWindowsInSessionUsage()
+    {
+        await ExerciseServer(async (send, write, read) =>
+        {
+            await send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
+            await write("""
+                {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"sample_performance","arguments":{"durationSeconds":4}}}
+                """);
+            await Task.Delay(TimeSpan.FromSeconds(1.5));
+            await write("""
+                {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sample_performance","arguments":{"durationSeconds":1}}}
+                """);
+            var replies = new[] { await read(), await read() }.ToDictionary(reply => reply.GetProperty("id").GetInt32());
+            var longSample = Structured(replies[2]);
+            var shortSample = Structured(replies[3]);
+            Assert.That(shortSample.GetProperty("startedAt").GetDateTimeOffset(),
+                Is.GreaterThanOrEqualTo(longSample.GetProperty("endedAt").GetDateTimeOffset()));
+
+            var usage = Structured(await send("""
+                {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_usage","arguments":{"scope":"session"}}}
+                """));
+            var expected = longSample.GetProperty("observedSeconds").GetDouble() +
+                shortSample.GetProperty("observedSeconds").GetDouble();
+            Assert.That(usage.GetProperty("observedSeconds").GetDouble(), Is.EqualTo(expected).Within(0.001));
+            var history = Structured(await send("""
+                {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_performance_history","arguments":{"top":1}}}
+                """));
+            var first = history.GetProperty("samples")[0].GetProperty("system").GetProperty("timestamp").GetDateTimeOffset();
+            Assert.That(first, Is.EqualTo(longSample.GetProperty("startedAt").GetDateTimeOffset()));
+        });
+    }
+
+    [Test]
     public async Task EntryPointHandlesVersionUsageAndStdioEndOfFile()
     {
         var original = (Console.In, Console.Out, Console.Error);
@@ -167,7 +201,7 @@ public sealed class McpTests
     [Test]
     public async Task StdioIgnoresNotificationsAndKeepsServingAfterCancellation()
     {
-        await ExerciseServer(async (send, write) =>
+        await ExerciseServer(async (send, write, _) =>
         {
             Assert.That(ErrorCode(await send("[]")), Is.EqualTo(-32600));
             const string initialize = """
@@ -231,9 +265,10 @@ public sealed class McpTests
     private static int ErrorCode(JsonElement response) => response.GetProperty("error").GetProperty("code").GetInt32();
 
     private static Task ExerciseServer(Func<Func<string, Task<JsonElement>>, Task> test) =>
-        ExerciseServer((send, _) => test(send));
+        ExerciseServer((send, _, _) => test(send));
 
-    private static async Task ExerciseServer(Func<Func<string, Task<JsonElement>>, Func<string, ValueTask>, Task> test)
+    private static async Task ExerciseServer(
+        Func<Func<string, Task<JsonElement>>, Func<string, ValueTask>, Func<Task<JsonElement>>, Task> test)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var requests = Channel.CreateUnbounded<string>();
@@ -248,15 +283,20 @@ public sealed class McpTests
             await test(async request =>
             {
                 await requests.Writer.WriteAsync(request, timeout.Token);
-                using var response = JsonDocument.Parse(await responses.Reader.ReadAsync(timeout.Token));
-                return response.RootElement.Clone();
-            }, request => requests.Writer.WriteAsync(request, timeout.Token));
+                return await Read();
+            }, request => requests.Writer.WriteAsync(request, timeout.Token), Read);
         }
         finally
         {
             requests.Writer.Complete();
             try { await server; }
             finally { Console.SetOut(original); }
+        }
+
+        async Task<JsonElement> Read()
+        {
+            using var response = JsonDocument.Parse(await responses.Reader.ReadAsync(timeout.Token));
+            return response.RootElement.Clone();
         }
     }
 

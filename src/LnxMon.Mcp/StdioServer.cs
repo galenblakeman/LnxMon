@@ -220,32 +220,47 @@ internal sealed class StdioServer
             }, Json);
             if (Encoding.UTF8.GetByteCount(message) <= MaximumToolResponseBytes) return message;
 
-            if (rows is null || rows.Count <= 1)
+            if (rows is null || rows.Count <= 1 || !TrimRows(data, rows, tool))
             {
                 var error = ToolError("The tool result exceeds the response size limit. Request fewer rows.");
                 return JsonSerializer.Serialize(new { Jsonrpc = "2.0", Id = id, Result = error }, Json);
             }
-
-            TrimRows(data, rows, tool);
         }
     }
 
-    private static void TrimRows(JsonObject data, JsonArray rows, string? tool)
+    private static bool TrimRows(JsonObject data, JsonArray rows, string? tool)
     {
         var remove = Math.Max(1, rows.Count / 4);
-        var keepNewest = tool is "get_performance_history" or "get_resource_trends";
+        var performanceHistory = tool == "get_performance_history";
+        var keepNewest = performanceHistory || tool == "get_resource_trends";
+        if (performanceHistory)
+        {
+            // Keep observations with the same timestamp together across an exclusive cursor.
+            var boundary = rows[remove]!["system"]!["timestamp"];
+            while (remove > 0 && JsonNode.DeepEquals(rows[remove - 1]!["system"]!["timestamp"], boundary))
+                remove--;
+            if (remove == 0)
+            {
+                while (remove < rows.Count && JsonNode.DeepEquals(rows[remove]!["system"]!["timestamp"], boundary))
+                    remove++;
+                if (remove == rows.Count) return false;
+            }
+        }
         for (var index = 0; index < remove; index++)
             rows.RemoveAt(keepNewest ? 0 : rows.Count - 1);
         data["truncated"] = true;
-        if (data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
+        if (performanceHistory || data["status"]?.GetValue<string>() == "ok") data["status"] = "partial";
         if (tool == "get_resource_trends")
             data["nextBeforeUtc"] = rows[0]!["minuteUtc"]!.DeepClone();
+        if (performanceHistory)
+            data["nextBeforeUtc"] = rows[0]!["system"]!["timestamp"]!.DeepClone();
         if (data["offset"] is JsonValue offset)
         {
             var next = offset.GetValue<int>() + rows.Count;
             data["hasMore"] = true;
             data[tool == "read_incident_bundle" ? "nextStartIndex" : "nextOffset"] = next;
         }
+        return true;
     }
 
     private static void Result(JsonElement id, object result) =>

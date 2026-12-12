@@ -12,14 +12,15 @@ public sealed class McpReportTests
     private static readonly DateTimeOffset Start = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    [TestCase(null, null, 0, "z.service", false)]
-    [TestCase("name", null, 0, "a.service", false)]
-    [TestCase("cpu", null, 5, "a.service", true)]
-    [TestCase("io", null, 5, "z.service", true)]
-    [TestCase("memory", false, 1, "z.service", false)]
-    [TestCase(null, true, 1, "z.service", true)]
+    [TestCase(null, null, 0, "z.service", false, 3)]
+    [TestCase("name", null, 0, "a.service", false, 3)]
+    [TestCase("cpu", null, 5, "a.service", true, 3)]
+    [TestCase("cpu", null, 5, "a.service", true, 1)]
+    [TestCase("io", null, 5, "z.service", true, 3)]
+    [TestCase("memory", false, 1, "z.service", false, 3)]
+    [TestCase(null, true, 1, "z.service", true, 3)]
     public async Task ServicesRankObservedLifetimesAndIncludeOnlyWorkersInTheUnit(
-        string? sort, bool? includeWorkers, int seconds, string first, bool grouped)
+        string? sort, bool? includeWorkers, int seconds, string first, bool grouped, int limit)
     {
         var main = Process(41, "main", 5, 80, 30);
         var other = Process(42, "other", 10, 20, 4);
@@ -33,7 +34,7 @@ public sealed class McpReportTests
         ], null);
         var sample = Sample(1, "disk", 30, main, other, worker, reused);
         var sampling = new List<int>();
-        var options = new Dictionary<string, object> { ["filter"] = "fixture", ["user"] = true };
+        var options = new Dictionary<string, object> { ["filter"] = "fixture", ["user"] = true, ["limit"] = limit };
         if (sort is not null) options["sort"] = sort;
         if (includeWorkers is not null) options["includeWorkers"] = includeWorkers;
         var tool = LiveTools.Catalog(new()).Single(tool => tool.Name == "list_services");
@@ -61,7 +62,8 @@ public sealed class McpReportTests
         Assert.That(sampling, Is.EqualTo(seconds == 0 ? Array.Empty<int>() : new[] { seconds }));
         Assert.That(report.GetProperty("scope").GetString(), Is.EqualTo("user"));
         var rows = report.GetProperty("services");
-        Assert.That(rows.GetArrayLength(), Is.EqualTo(3));
+        Assert.That(report.GetProperty("matched").GetInt32(), Is.EqualTo(3));
+        Assert.That(rows.GetArrayLength(), Is.EqualTo(limit));
         Assert.That(rows[0].GetProperty("unit").GetString(), Is.EqualTo(first));
         var row = rows.EnumerateArray().Single(row => row.GetProperty("unit").GetString() == "a.service");
         Assert.That(row.GetProperty("workersAvailable").GetBoolean(), Is.EqualTo(grouped));
@@ -72,8 +74,11 @@ public sealed class McpReportTests
             Assert.That(row.GetProperty("metrics").GetProperty("cpu").GetDouble(), Is.EqualTo(30));
         }
 
-        var stale = rows.EnumerateArray().Single(row => row.GetProperty("unit").GetString() == "stale.service");
-        Assert.That(stale.GetProperty("metrics").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        if (limit == 3)
+        {
+            var stale = rows.EnumerateArray().Single(row => row.GetProperty("unit").GetString() == "stale.service");
+            Assert.That(stale.GetProperty("metrics").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        }
     }
 
     [TestCase(true, null, "unavailable", null)]
@@ -134,6 +139,71 @@ public sealed class McpReportTests
         var result = Format(new { samples = new[] { new string('x', 150_000) } }, "get_performance_history");
         Assert.That(result.GetProperty("isError").GetBoolean(), Is.True);
         Assert.That(result.GetProperty("content")[0].GetProperty("text").GetString(), Does.Contain("response size limit"));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task OversizePerformanceHistoryCanPageBackToAnOlderPidMatch(bool duplicateTimestamps)
+    {
+        var recent = new RecentSamples();
+        var disk = new string('d', 24_000);
+        var process = Process(41, "worker", 1, 10, 0);
+        var samples = Enumerable.Range(0, 8)
+            .Select(index => Sample(index, disk, 0, index == 0 ? [process] : []) with
+            {
+                Timestamp = Start.AddSeconds(duplicateTimestamps && index < 3 ? 0 : index)
+            }).ToArray();
+        recent.Retain(samples);
+        var tool = LiveTools.Catalog(recent).Single(tool => tool.Name == "get_performance_history");
+        var values = new Dictionary<string, object>
+        {
+            ["pid"] = process.ProcessId, ["expectedStartToken"] = process.Identity.StartToken,
+            ["expectedDomain"] = "UnixMicroseconds", ["endUtc"] = Start.AddSeconds(7)
+        };
+
+        var timestamps = new List<DateTimeOffset>();
+        var found = false;
+        var pages = 0;
+        while (true)
+        {
+            var args = new ToolArguments(JsonSerializer.SerializeToElement(values), tool.Parameters);
+            var report = await tool.Invoke(args, CancellationToken.None);
+            var content = Format(report, tool.Name).GetProperty("structuredContent");
+            var rows = content.GetProperty("samples").EnumerateArray().ToArray();
+            var page = rows.Select(row => row.GetProperty("system").GetProperty("timestamp").GetDateTimeOffset()).ToArray();
+            Assert.That(page, Is.Not.Empty);
+            Assert.That(timestamps.Intersect(page), Is.Empty);
+            timestamps.AddRange(page);
+            found |= rows.Any(row => row.GetProperty("processes").GetArrayLength() == 1);
+            pages++;
+            if (pages == 1)
+            {
+                Assert.That(found, Is.False);
+                Assert.That(content.GetProperty("truncated").GetBoolean(), Is.True);
+            }
+            if (!content.TryGetProperty("nextBeforeUtc", out var cursor)) break;
+            Assert.That(content.GetProperty("status").GetString(), Is.EqualTo("partial"));
+            Assert.That(cursor.GetDateTimeOffset(), Is.EqualTo(page[0]));
+            values["beforeUtc"] = cursor.GetString()!;
+        }
+
+        Assert.That(timestamps, Is.EquivalentTo(samples.Select(sample => sample.Timestamp)));
+        Assert.That(found, Is.True);
+    }
+
+    [TestCase("cpu", null, "available")]
+    [TestCase("memory", null, "partial")]
+    [TestCase("cpu", 1001, "partial")]
+    [TestCase("cpu", 1, "available")]
+    public void PerformanceHistoryReportsLimitsOfCpuCompaction(string sort, int? pid, string status)
+    {
+        var recent = new RecentSamples();
+        var processes = Enumerable.Range(1, 1001).Select(id => Process(id, "worker", 1002 - id, (ulong)id, 0));
+        recent.Retain([Sample(0, "disk", 0, processes.ToArray())]);
+        var report = recent.Report(120, Start, null, sort, 1, pid, 100, "UnixMicroseconds");
+        var content = JsonSerializer.SerializeToElement(report, Json);
+        Assert.That(content.GetProperty("status").GetString(), Is.EqualTo(status));
+        Assert.That(content.GetProperty("samples")[0].GetProperty("compactedProcesses").GetInt32(), Is.EqualTo(1));
     }
 
     [TestCase(null, null, "ok")]
@@ -239,6 +309,10 @@ public sealed class McpReportTests
             Assert.That(Assert.ThrowsAsync<ArgumentException>(async () => await InvokeSaved("record_incident", values))!.Message,
                 Does.Contain("require a threshold"));
             values.Remove("target");
+            values["holdSeconds"] = 3;
+            Assert.That(Assert.ThrowsAsync<ArgumentException>(async () => await InvokeSaved("record_incident", values))!.Message,
+                Does.Contain("holdSeconds"));
+            values.Remove("holdSeconds");
             values["threshold"] = -1;
             Assert.That(Assert.ThrowsAsync<ArgumentException>(async () => await InvokeSaved("record_incident", values))!.Message,
                 Does.Contain("Threshold must be positive"));

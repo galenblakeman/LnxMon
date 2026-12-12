@@ -108,8 +108,8 @@ internal static class SavedTools
                 if (a.OptionalDouble("threshold") is { } threshold)
                     return LinuxHeadlessRecording.RecordAfterThresholdAsync(path, metric, threshold,
                         a.Int("holdSeconds") ?? 3, duration ?? 60, ct, target, user);
-                if (target is not null || user)
-                    throw new ArgumentException("target and user require a threshold rule.");
+                if (target is not null || user || a.Int("holdSeconds") is not null)
+                    throw new ArgumentException("target, user, and holdSeconds require a threshold rule.");
                 return LinuxHeadlessRecording.RecordAsync(path, duration ?? 10, ct, metric);
             },
             ReadOnly: false)
