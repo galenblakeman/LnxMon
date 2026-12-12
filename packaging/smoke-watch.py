@@ -22,6 +22,7 @@ import time
 
 class Terminal:
     screen = re.compile(rb"\x1b\[H(.*?)\x1b\[J", re.DOTALL)
+    color = re.compile(rb"\x1b\[[0-9;]*m")
 
     def __init__(self, argv, env, width=128, height=28):
         self.master, slave = pty.openpty()
@@ -59,7 +60,8 @@ class Terminal:
                 return output.decode(errors="replace")
             # A PTY read may end mid-screen, even when the renderer writes a full frame.
             for screen in self.screen.finditer(output):
-                if all(token in screen[0] for token in expected):
+                visible = self.color.sub(b"", screen[0])
+                if all(token in (screen[0] if token.startswith(b"\x1b") else visible) for token in expected):
                     return screen[0].decode(errors="replace")
         raise AssertionError((tokens, output[-3000:].decode(errors="replace")))
 
@@ -107,7 +109,7 @@ with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as
         with Terminal(watch + ["--no-settings", "--tab", "connections", "--filter", "join-demo",
                                "--include-endpoints", "--no-color"], env) as terminal:
             table = terminal.expect("TCP traffic is off", "> join-demo")
-            assert re.search(r"^> join-demo +4 +— +— +2 +2", table, re.MULTILINE), table
+            assert re.search(r"^> join-demo +2 +2 +— +— +— +— +4", table, re.MULTILINE), table
             terminal.send("\n")
             terminal.expect("Observed endpoints: 4 · TCP 2 · UDP 2",
                             *(f"PID {worker.pid}" for worker in workers),
@@ -160,6 +162,7 @@ def main(command):
         state = Path(directory)
         recording = state / "recording"
         watch = command + ["watch"]
+        selected_pid = re.compile(r"^> .{25} *(\d+) +", re.MULTILINE)
         with Terminal(watch + ["--top", "10", "--record-directory", str(recording)], env) as terminal:
             screen = terminal.expect("60s 0–100%", "\x1b[38;5;208m", "Resident", "RX", "TX", "GiB", "FDs")
             while not any(level in screen for level in "▁▂▃▄▅▆▇█"):
@@ -172,19 +175,19 @@ def main(command):
             terminal.send("1")
             terminal.expect("sort cpu ·")
             terminal.send(" ")
-            terminal.expect("History")
+            terminal.expect(" · HISTORY ")
             terminal.send("\x1b[B")
-            selected = terminal.expect("History")
-            pid = re.search(r">\s+(\d+)\s", selected)[1]
+            selected = terminal.expect(" · HISTORY ")
+            pid = selected_pid.search(Terminal.color.sub(b"", selected.encode()).decode())[1]
             terminal.send("\x1b[15~")
             terminal.expect("VRAM")
             terminal.send("\x1bOP")
             restored = terminal.expect("Resident")
-            assert re.search(r">\s+" + pid + r"\s", restored), restored
+            assert selected_pid.search(Terminal.color.sub(b"", restored.encode()).decode())[1] == pid, restored
             terminal.send("p")
             terminal.expect("*")
             terminal.send(" ")
-            terminal.expect("Live")
+            terminal.expect(" · LIVE")
             terminal.send("\r")
             terminal.expect("Start token")
             terminal.send("\r")
@@ -194,9 +197,9 @@ def main(command):
             terminal.send("/__no_such_process__\r")
             terminal.expect("Filter: __no_such_process__", "No matching observations")
             terminal.send("[")
-            terminal.expect("History")
+            terminal.expect(" · HISTORY ")
             terminal.send("\x1bOS")
-            terminal.expect("History", "observed · U changes period")
+            terminal.expect(" · HISTORY ", "observed · U changes period")
             terminal.send(" ")
             terminal.expect("Terminal session since", "CPU share", "Lifetimes", "Last active", "GPU share")
             terminal.send("6")
@@ -211,8 +214,10 @@ def main(command):
             terminal.expect("[S] Not running")
             terminal.send("sw")
             terminal.expect("[S] Failed", "Workers on")
-            terminal.send("\x1b[17~")
-            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic is off", "[R] Accounting run")
+            terminal.send("\x1bOR")
+            terminal.expect("> [F3] Connections", "TCP traffic is off", "[R] Accounting run")
+            terminal.send("1")
+            terminal.expect("▸1 RX/s")
             for period in ("1 min", "5 min", "30 min", "Accounting run", "1 min"):
                 terminal.send("r")
                 terminal.expect(f"[R] {period}", "TCP traffic is off")
@@ -230,17 +235,17 @@ def main(command):
         assert settings["serviceStatus"] == 3 and settings["serviceWorkers"], settings
         assert settings["tabSorts"][2] == 3 and settings["trafficSeconds"] == 60, settings
         with Terminal(watch, env) as terminal:
-            terminal.expect("[F3 Connections]", "[R] 1 min", "TCP traffic is off")
+            terminal.expect("[F3] Connections", "[R] 1 min", "TCP traffic is off")
             terminal.quit()
         legacy = state / "legacy.json"
         legacy.write_text(json.dumps({"tab": 5, "filters": ["", "", "", "", "", "retained"],
                                       "appsOnly": [False, False, False, False, False, True],
                                       "tabSorts": [0, 0, 0, 0, 0, 1]}))
         with Terminal(watch + ["--settings", str(legacy)], env) as terminal:
-            terminal.expect("[F3 Connections]", "▸2 TX/s", "App Only [A]", "Filter: retained")
+            terminal.expect("[F3] Connections", "▸2 TX/s", "App Only [A]", "Filter: retained")
             terminal.quit()
         with Terminal(watch + ["--no-settings", "--tab", "traffic"], env) as terminal:
-            terminal.expect("[F3 Connections]", "▸1 RX/s", "TCP traffic")
+            terminal.expect("[F3] Connections", "▸1 RX/s", "TCP traffic")
             terminal.quit()
         for options in (["--apps-only", "--disk2", "fixture"], ["--disk2", "fixture", "--apps-only"]):
             with Terminal(watch + ["--no-settings", *options], env) as terminal:
@@ -266,7 +271,7 @@ def main(command):
             assert not re.search(r"\x1b\[[0-9;]*m", screen), screen
             assert not any(character in screen for character in "▁▂▃▄▅▆▇█━─"), screen
             terminal.send("[")
-            terminal.expect("History")
+            terminal.expect(" · HISTORY ")
             terminal.quit()
 
         check_checkpoint_recovery(watch, env, state)
