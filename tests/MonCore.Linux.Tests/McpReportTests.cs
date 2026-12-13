@@ -191,6 +191,25 @@ public sealed class McpReportTests
         Assert.That(found, Is.True);
     }
 
+    [Test]
+    public void PerformanceHistoryEvictsOldSamplesAndExcludesGapsFromUsageTime()
+    {
+        var recent = new RecentSamples();
+        var samples = Enumerable.Range(0, 121).Select(second => Sample(second, "disk", 0)).ToArray();
+        samples[60] = samples[60] with { IsGap = true };
+        recent.Retain(samples);
+
+        var history = JsonSerializer.SerializeToElement(
+            recent.Report(121, Start.AddSeconds(120), null, "cpu", 1, pid: null, token: null, domain: null), Json);
+        var usage = JsonSerializer.SerializeToElement(recent.Usage(1, null, "cpu-time"), Json);
+        Assert.Multiple(() =>
+        {
+            Assert.That(history.GetProperty("observations").GetInt32(), Is.EqualTo(120));
+            Assert.That(history.GetProperty("retainedFromUtc").GetDateTimeOffset(), Is.EqualTo(Start.AddSeconds(1)));
+            Assert.That(usage.GetProperty("observedSeconds").GetDouble(), Is.EqualTo(119));
+        });
+    }
+
     [TestCase("cpu", null, "available")]
     [TestCase("memory", null, "partial")]
     [TestCase("cpu", 1001, "partial")]
@@ -232,6 +251,40 @@ public sealed class McpReportTests
         Assert.That(summary.GetProperty("processResidentBytes").GetProperty("validCount").GetInt32(),
             Is.EqualTo(pid == 1 && token == 100 ? 1 : 0));
         Assert.That(report.GetProperty("samples").GetArrayLength(), Is.EqualTo(2));
+    }
+
+    [Test]
+    public async Task SavedTrendToolPagesWithoutChangingWindowCoverage()
+    {
+        var directory = Directory.CreateTempSubdirectory("lnxmon-mcp-trends-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "trends.json.gz");
+            var buckets = Enumerable.Range(0, 2).Select(minute => new ResourceTrendBucket(
+                Start.AddMinutes(minute), new Dictionary<ResourceTrendMetric, ResourceTrendValue>
+                {
+                    [ResourceTrendMetric.Cpu] = new(1800, 60, 20, 45, "", ResourceTrendBreak.None)
+                })).ToArray();
+            var end = Start.AddMinutes(2);
+            await ResourceTrendArchive.SaveAsync(path, new(3, end, buckets), CancellationToken.None);
+            var arguments = new Dictionary<string, object>
+            {
+                ["metric"] = "Cpu", ["hours"] = 1, ["endUtc"] = end.ToString("O"), ["limit"] = 1, ["filePath"] = path
+            };
+
+            var newest = await InvokeSaved("get_resource_trends", arguments);
+            Assert.That(newest.GetProperty("points")[0].GetProperty("minuteUtc").GetDateTimeOffset(), Is.EqualTo(Start.AddMinutes(1)));
+            arguments["beforeUtc"] = newest.GetProperty("nextBeforeUtc").GetString()!;
+            var older = await InvokeSaved("get_resource_trends", arguments);
+            Assert.Multiple(() =>
+            {
+                Assert.That(older.GetProperty("points")[0].GetProperty("minuteUtc").GetDateTimeOffset(), Is.EqualTo(Start));
+                Assert.That(older.GetProperty("nextBeforeUtc").ValueKind, Is.EqualTo(JsonValueKind.Null));
+                Assert.That(newest.GetProperty("observedSeconds").GetDouble(), Is.EqualTo(120));
+                Assert.That(older.GetProperty("observedSeconds").GetDouble(), Is.EqualTo(120));
+            });
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [TestCase(null, null, "cpu")]

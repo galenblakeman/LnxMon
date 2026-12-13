@@ -325,6 +325,69 @@ public sealed class LinuxFrameSourceTests
         });
     }
 
+    [TestCase(null)]
+    [TestCase("invalid row\nMemTotal: nope kB\nMemAvailable:\nCached: 128 kB\n")]
+    public void MemoryReadRecoversAfterUnavailableCounters(string? meminfo)
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        var path = Path.Combine(fixture.Proc, "meminfo");
+        if (meminfo is null)
+            File.Delete(path);
+        else
+            File.WriteAllText(path, meminfo);
+
+        using var source = fixture.CreateSource();
+        var unavailable = source.Capture(new SamplingOptions());
+        Assert.That(unavailable.Full.Resources.UsedMemoryBytes, Is.Null);
+
+        fixture.Write(130, 970, 60, 200, 15, 1600);
+        var recovered = source.Capture(new SamplingOptions());
+        Assert.That(recovered.Full.Resources.UsedMemoryBytes, Is.EqualTo(512UL * 1024));
+    }
+
+    [TestCase("intr 42\n")]
+    [TestCase("cpu invalid 0 0 900\n")]
+    public void CpuReadRecoversAfterUnavailableCounters(string stat)
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        File.WriteAllText(Path.Combine(fixture.Proc, "stat"), stat);
+
+        using var source = fixture.CreateSource();
+        var unavailable = source.Capture(new SamplingOptions());
+        Assert.Multiple(() =>
+        {
+            Assert.That(unavailable.Error, Is.EqualTo(SamplingError.CpuUnavailable));
+            Assert.That(unavailable.Full.TotalCpuPercent, Is.Null);
+        });
+
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        Assert.That(source.Capture(new SamplingOptions()).Error, Is.Null);
+        fixture.Write(130, 970, 60, 200, 15, 1600);
+        var recovered = source.Capture(new SamplingOptions());
+        Assert.That(recovered.Full.TotalCpuPercent, Is.EqualTo(30).Within(0.01));
+    }
+
+    [Test]
+    public void DiskReadReestablishesRateBaselineAfterDiskstatsDisappears()
+    {
+        using var fixture = new ProcFixture();
+        fixture.Write(100, 900, 50, 200, 10, 1000);
+        using var source = fixture.CreateSource();
+        var options = new SamplingOptions();
+        source.Capture(options);
+
+        File.Delete(Path.Combine(fixture.Proc, "diskstats"));
+        Assert.That(source.Capture(options).Full.Resources.DiskReadBytesPerSecond, Is.Null);
+
+        fixture.Write(130, 970, 60, 200, 30, 1600);
+        Assert.That(source.Capture(options).Full.Resources.DiskReadBytesPerSecond, Is.Null);
+
+        fixture.Write(160, 1040, 70, 200, 35, 2200);
+        Assert.That(source.Capture(options).Full.Resources.DiskReadBytesPerSecond, Is.GreaterThan(0));
+    }
+
     [Test]
     public void PidReuseAndCounterRollbackDoNotBorrowRates()
     {

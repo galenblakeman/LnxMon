@@ -35,6 +35,32 @@ public sealed class CliTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [TestCase("invalid")]
+    [TestCase("oversized")]
+    public void WatchCanBypassUnreadableSettings(string contents)
+    {
+        var directory = Directory.CreateTempSubdirectory("lnxmon-cli-settings-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            var oversized = contents == "oversized";
+            File.WriteAllText(path, oversized ? new string(' ', 1_048_577) : "{");
+            string[] arguments = ["watch", "--settings", path];
+
+            var error = Assert.Throws<InvalidDataException>(() => WatchOptions.Parse(arguments, true, false));
+            Assert.That(error!.Message, Does.Contain(oversized ? "exceed 1 MiB" : "Use --no-settings"));
+
+            var defaults = WatchOptions.Parse([.. arguments, "--no-settings"], true, false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(defaults.SettingsPath, Is.Null);
+                Assert.That(defaults.SaveSettings, Is.False);
+                Assert.That(defaults.Preferences.Tab, Is.Zero);
+            });
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [TestCase("--record-retention 60", "require --record-directory")]
     [TestCase("--checkpoint-interval 4 --record-directory /tmp", "integer from 5 to 300")]
     [TestCase("--tab hardware --apps-only", "requires Processes")]

@@ -53,6 +53,22 @@ public sealed class CliCommandTests
     }
 
     [Test]
+    public async Task ProcessesReportFiltersRowsWithoutChangingObservedCount()
+    {
+        var unmatched = Guid.NewGuid().ToString("N");
+        var (exit, output, error) = await RunAsync(
+            ["processes", "--duration", "1", "--sort", "memory", "--filter", unmatched, "--grouped", "--format", "json"]);
+
+        Assert.That(exit, Is.Zero, error);
+        using var report = JsonDocument.Parse(output);
+        Assert.Multiple(() =>
+        {
+            Assert.That(report.RootElement.GetProperty("observedProcesses").GetInt32(), Is.Positive);
+            Assert.That(report.RootElement.GetProperty("processes").GetArrayLength(), Is.Zero);
+        });
+    }
+
+    [Test]
     public async Task IncidentAliasesSelectAndCompareSavedObservations()
     {
         var directory = Directory.CreateTempSubdirectory("lnxmon-cli-incidents-");
@@ -74,6 +90,14 @@ public sealed class CliCommandTests
             Assert.That(exit, Is.Zero, error);
             using var incident = JsonDocument.Parse(output);
             Assert.That(incident.RootElement.GetProperty("selectedIndex").GetInt32(), Is.EqualTo(1));
+
+            foreach (var (selector, value) in new[] { ("--index", "0"), ("--at", start.ToString("O")) })
+            {
+                (exit, output, error) = await RunAsync(["incident", "inspect", first, selector, value, "--format", "json"]);
+                Assert.That(exit, Is.Zero, error);
+                using var selected = JsonDocument.Parse(output);
+                Assert.That(selected.RootElement.GetProperty("selectedIndex").GetInt32(), Is.Zero);
+            }
 
             (exit, output, error) = await RunAsync(["incident", "compare", first, second, "--format", "json"]);
             Assert.That(exit, Is.Zero, error);

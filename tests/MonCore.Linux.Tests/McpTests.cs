@@ -102,6 +102,36 @@ public sealed class McpTests
     }
 
     [Test]
+    [Platform(Include = "Linux")]
+    public async Task StdioProcessDetailsRequireTheExactLifetimeWhenProvided()
+    {
+        await ExerciseServer(async send =>
+        {
+            await send("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""");
+            var pid = Environment.ProcessId;
+            Task<JsonElement> Details(int id, object arguments) => send(JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0", id, method = "tools/call",
+                @params = new { name = "get_process_details", arguments }
+            }));
+
+            var observed = Structured(await Details(2, new { pid }));
+            Assert.That(observed.GetProperty("status").GetString(), Is.EqualTo("available"));
+            var process = observed.GetProperty("process");
+            Assert.That(process.GetProperty("pid").GetInt32(), Is.EqualTo(pid));
+            var token = process.GetProperty("startToken").GetInt64();
+            var expectedDomain = process.GetProperty("domain").GetString();
+
+            var exact = Structured(await Details(3, new { pid, expectedStartToken = token, expectedDomain }));
+            Assert.That(exact.GetProperty("found").GetBoolean(), Is.True);
+
+            var mismatch = Structured(await Details(4, new { pid, expectedStartToken = token + 1, expectedDomain }));
+            Assert.That(mismatch.GetProperty("status").GetString(), Is.EqualTo("identityMismatch"));
+            Assert.That(mismatch.GetProperty("process").ValueKind, Is.EqualTo(JsonValueKind.Null));
+        });
+    }
+
+    [Test]
     public async Task StdioSamplesAndReportsHistoryAndSessionUsage()
     {
         await ExerciseServer(async send =>
