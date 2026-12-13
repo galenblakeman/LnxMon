@@ -22,6 +22,7 @@ for host in Cli Mcp; do
     test "$(find "$bundle" -mindepth 1 ! -path "$bundle/lnxmon-${host,,}" -print -quit)" = ""
     dpkg-deb -x "$output/LnxMon-$host-${version}_${architecture}.deb" "$stage/deb"
 done
+test -f "$stage/deb/usr/lib/systemd/user/lnxmon-collector.service"
 
 for layout in portable deb; do
     if [[ $layout == portable ]]; then
@@ -39,6 +40,8 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 
 cli, mcp, stage, layout = sys.argv[1:]
 snapshot = json.loads(subprocess.check_output([cli, "snapshot", "--format", "json", "--top", "2"], text=True))
@@ -76,6 +79,30 @@ def check_traffic():
                     worker.join()
 
 check_traffic()
+
+collector_state = Path(stage, layout + "-collector")
+collector_env = dict(os.environ, XDG_STATE_HOME=str(collector_state))
+archive = collector_state / "lnxmon/background/trends.json.gz"
+with subprocess.Popen([cli, "collect"], env=collector_env) as collector:
+    try:
+        deadline = time.monotonic() + 10
+        while not archive.exists() and time.monotonic() < deadline:
+            assert collector.poll() is None
+            time.sleep(0.1)
+        assert archive.exists(), "Collector did not checkpoint its first reading"
+        duplicate = subprocess.run([cli, "collect"], env=collector_env, capture_output=True, timeout=3)
+        assert duplicate.returncode == 1 and b"writer.lock" in duplicate.stderr
+    finally:
+        collector.terminate()
+        assert collector.wait(timeout=10) == 0
+
+end = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)
+trends = json.loads(subprocess.check_output([
+    cli, "history", "trends", "--hours", "1", "--end", end.isoformat(), "--metrics", "cpu",
+    "--file", str(archive), "--format", "json",
+], text=True))
+assert trends["observedMinutes"] > 0, trends
+
 incident = str(Path(stage, layout + ".lnxincident"))
 subprocess.run([cli, "record", "--file", incident, "--duration", "1"], check=True, stdout=subprocess.DEVNULL)
 

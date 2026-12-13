@@ -29,7 +29,7 @@ public sealed record LinuxStartupUnitsResult(IReadOnlyList<LinuxStartupUnit> Uni
 /// <summary>Systemd service inventory, pending jobs and explicitly requested actions.</summary>
 public static class LinuxServiceInventory
 {
-    private static string Executable => File.Exists("/usr/bin/systemctl") ? "/usr/bin/systemctl" : "/bin/systemctl";
+    internal static string Executable => File.Exists("/usr/bin/systemctl") ? "/usr/bin/systemctl" : "/bin/systemctl";
 
     public static Task<LinuxServiceInventoryResult> ReadAsync(CancellationToken cancellationToken = default) =>
         ReadAsync(user: false, cancellationToken);
@@ -227,10 +227,10 @@ public static class LinuxServiceInventory
         unit.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '@' or '\\');
 
     internal static async Task<(string? Output, string? Error)> RunAsync(string executable, bool user,
-        string[] arguments, CancellationToken cancellationToken)
+        string[] arguments, CancellationToken cancellationToken, TimeSpan? commandTimeout = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        timeout.CancelAfter(commandTimeout ?? TimeSpan.FromSeconds(5));
         using var process = new Process { StartInfo = CreateStartInfo(executable, user, arguments) };
         var started = false;
         try

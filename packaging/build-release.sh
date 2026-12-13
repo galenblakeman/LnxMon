@@ -72,6 +72,9 @@ for host in Cli Mcp; do
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
         -o "$headless_package/usr/lib/$binary"
     ln -s "../lib/$binary/$binary" "$headless_package/usr/bin/$binary"
+    if [[ $host == Cli ]]; then
+        install -Dm644 packaging/lnxmon-collector.service "$headless_package/usr/lib/systemd/user/lnxmon-collector.service"
+    fi
     cat > "$headless_package/DEBIAN/control" <<CONTROL
 Package: $binary
 Version: $version

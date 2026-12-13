@@ -145,3 +145,9 @@ Export kinds are `resources` and `processes`. Export writes the full saved incid
 - If `services --user` returns unavailable, check that the current user has a reachable systemd user manager.
 - If an archive query is empty, verify the range, time zone and state directory of the desktop that recorded it.
 - For upgrades, install the new Debian package or extract a complete new portable bundle. See [build and release](DEVELOPMENT.md) for local package checks.
+
+## Background collection
+
+The CLI Debian package installs the opt-in `lnxmon-collector.service` user unit. Enable it from desktop Preferences or run `systemctl --user enable --now lnxmon-collector.service`. Stop and disable it with `systemctl --user disable --now lnxmon-collector.service`. The service runs `lnxmon-cli collect` and writes to `lnxmon/background/trends.json.gz` under the service's XDG state directory. Configure the same `XDG_STATE_HOME` for the desktop and user manager if you override it. The default state directory is `~/.local/state`.
+
+To query the last hour of completed CPU trend minutes, run `lnxmon-cli history trends --hours 1 --metrics cpu --file PATH`. Only one collector can write to a state directory at a time.

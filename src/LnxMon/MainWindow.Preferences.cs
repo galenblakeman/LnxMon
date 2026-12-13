@@ -76,6 +76,13 @@ public partial class MainWindow
     private async Task HandlePreferenceSelectionAsync(PreferencesWindow window, PreferenceSelection? selection)
     {
         if (selection is null || _stopping.IsCancellationRequested) return;
+        if (selection.OpenBackground)
+        {
+            ShowHistoryWindow();
+            TrendSourceBox.SelectedIndex = 1;
+            HistoryTabs.SelectedItem = TrendsTab;
+            return;
+        }
         if (selection.OpenLatest)
         {
             ShowHistoryWindow();

@@ -54,6 +54,12 @@
               <TextBlock Text="History" VerticalAlignment="Center" />
             </StackPanel>
           </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Background Collection">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBlock Text="Background Collection" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Grid.Column="1" x:Name="BackgroundNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
+            </Grid>
+          </ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Hardware sensors">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
               <StackPanel Orientation="Horizontal" Spacing="9">
@@ -226,6 +232,19 @@
             <TextBlock Grid.Row="2" Text="History chart metric" VerticalAlignment="Center" />
             <ComboBox x:Name="HistoryMetricChoice" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="History chart metric" />
           </Grid>
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="BackgroundPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="26,18" Spacing="14">
+          <TextBlock Text="Background Collection" Classes="preferenceTitle" />
+          <CheckBox x:Name="CollectInBackground" IsEnabled="False"
+                    AutomationProperties.Name="Collect resource history when LnxMon is closed">
+            <TextBlock Text="Collect resource history when LnxMon is closed" TextWrapping="Wrap" />
+          </CheckBox>
+          <TextBlock Text="Collection after sign-out depends on your system’s user-service settings." TextWrapping="Wrap" Opacity="0.8" />
+          <TextBlock x:Name="BackgroundStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <Button x:Name="OpenBackgroundTrends" Content="Open background trends" Classes="monitorControl" />
+          <Button x:Name="ClearBackgroundHistory" Content="Clear background history…" Classes="monitorControl" IsEnabled="False" />
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="SensorsPage" Grid.Column="1" IsVisible="False" HorizontalScrollBarVisibility="Disabled">

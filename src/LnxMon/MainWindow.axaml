@@ -729,12 +729,15 @@
                            ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 <Button x:Name="ExportTrendButton" Grid.Column="3" Classes="monitorControl" AutomationProperties.Name="Export minutes…" Content="{local:MonitorButtonLabel Icon=Export, Text=Export minutes…}" />
               </Grid>
-              <Grid Grid.Row="1" ColumnDefinitions="Auto,2*,Auto,3*" ColumnSpacing="8">
-                <TextBlock Text="ICMP probe" VerticalAlignment="Center" />
-                <TextBox x:Name="ProbeTargetBox" Grid.Column="1" PlaceholderText="Hostname or IP address" AutomationProperties.Name="ICMP target" />
-                <Button x:Name="ProbeButton" Grid.Column="2" Classes="monitorControl" AutomationProperties.Name="Start probe" Content="{local:MonitorButtonLabel Icon=Play, Text=Start probe}" />
-                <TextBlock x:Name="ProbeStatusText" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+              <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <ComboBox x:Name="TrendSourceBox" Width="142" AutomationProperties.Name="Trend source" />
+                <Grid x:Name="TrendProbeControls" Grid.Column="1" ColumnDefinitions="Auto,2*,Auto,3*" ColumnSpacing="8">
+                  <TextBlock Text="ICMP probe" VerticalAlignment="Center" />
+                  <TextBox x:Name="ProbeTargetBox" Grid.Column="1" PlaceholderText="Hostname or IP address" AutomationProperties.Name="ICMP target" />
+                  <Button x:Name="ProbeButton" Grid.Column="2" Classes="monitorControl" AutomationProperties.Name="Start probe" Content="{local:MonitorButtonLabel Icon=Play, Text=Start probe}" />
+                  <TextBlock x:Name="ProbeStatusText" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                </Grid>
               </Grid>
               <Border Grid.Row="2" Classes="historyCard" Background="{DynamicResource MonitorPlot}" MinHeight="96">
                 <local:TrendChart x:Name="TrendPlot" AutomationProperties.Name="Minute averages and minimum–maximum ranges" />

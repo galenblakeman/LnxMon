@@ -1,6 +1,7 @@
 using System.Net.NetworkInformation;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using MonCore.Linux;
 using MonCore.Monitoring;
 
@@ -35,6 +36,12 @@ public partial class MainWindow
     private static readonly TimeSpan[] TrendRanges =
         [TimeSpan.FromHours(1), TimeSpan.FromDays(1), TimeSpan.FromDays(7)];
     private ResourceTrendArchive? _trends;
+    private ResourceTrendArchive? _backgroundTrends;
+    private DateTime? _backgroundCheckpoint;
+    private string? _backgroundTrendError;
+    private bool _loadingBackgroundTrends;
+    private bool BackgroundTrendsSelected => TrendSourceBox.SelectedIndex == 1;
+    private ResourceTrendArchive? SelectedTrends => BackgroundTrendsSelected ? _backgroundTrends : _trends;
     private readonly string _trendPath = LinuxUsageArchiveStore.StatePath("trends.json.gz");
     private Task _trendSaveTask = Task.CompletedTask;
     private long _lastTrendSave = Environment.TickCount64;
@@ -50,16 +57,63 @@ public partial class MainWindow
         UpdateTrendMetricLabels();
         TrendRangeBox.ItemsSource = new[] { "Last hour", "Last 24 hours", "Last 7 days" };
         TrendRangeBox.SelectedIndex = 0;
+        TrendSourceBox.ItemsSource = new[] { "Desktop session", "Background" };
+        TrendSourceBox.SelectedIndex = 0;
+        TrendSourceBox.SelectionChanged += async (_, _) =>
+        {
+            TrendProbeControls.IsVisible = !BackgroundTrendsSelected;
+            UpdateTrendMetricLabels();
+            RefreshTrendControls();
+            await RefreshBackgroundTrendsAsync();
+        };
+        var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        refresh.Tick += async (_, _) => await RefreshBackgroundTrendsAsync();
+        refresh.Start();
+        Closed += (_, _) => refresh.Stop();
         TrendMetricBox.SelectionChanged += (_, _) => ShowTrends();
         TrendRangeBox.SelectionChanged += (_, _) => ShowTrends();
-        HistoryTabs.SelectionChanged += (_, e) =>
+        HistoryTabs.SelectionChanged += async (_, e) =>
         {
             if (e.Source != HistoryTabs || _historyWindow is null) return;
-            if (TrendsVisible) ShowTrends();
+            if (TrendsVisible)
+            {
+                ShowTrends();
+                await RefreshBackgroundTrendsAsync();
+            }
             else if (HistoryTabs.SelectedItem == RecentTab) ShowHistory();
         };
         ProbeButton.Click += async (_, _) => await ToggleProbeAsync();
         ExportTrendButton.Click += async (_, _) => await ExportTrendsAsync();
+    }
+
+    private async Task RefreshBackgroundTrendsAsync()
+    {
+        if (!TrendsVisible || !BackgroundTrendsSelected || _loadingBackgroundTrends || _stopping.IsCancellationRequested) return;
+        _loadingBackgroundTrends = true;
+        var path = LinuxBackgroundCollection.TrendPath;
+        try
+        {
+            var info = new FileInfo(path);
+            DateTime? checkpoint = info.Exists ? info.LastWriteTimeUtc : null;
+            if (checkpoint == _backgroundCheckpoint && _backgroundTrendError is null) return;
+            var archive = checkpoint is null ? null :
+                await Task.Run(() => ResourceTrendArchive.LoadAsync(path, _stopping.Token));
+            info.Refresh();
+            if (checkpoint != (info.Exists ? info.LastWriteTimeUtc : (DateTime?)null)) return;
+            _backgroundTrends = archive;
+            _backgroundCheckpoint = checkpoint;
+            _backgroundTrendError = null;
+        }
+        catch (OperationCanceledException) when (_stopping.IsCancellationRequested) { }
+        catch (Exception error) when (IsArchiveFileError(error) || error is System.Text.Json.JsonException)
+        {
+            _backgroundTrendError = $"Background trends unavailable. {error.Message}";
+        }
+        finally
+        {
+            _loadingBackgroundTrends = false;
+            if (TrendsVisible && BackgroundTrendsSelected && !_stopping.IsCancellationRequested) ShowTrends();
+        }
     }
 
     private static bool IsTemperatureMetric(ResourceTrendMetric? metric) =>
@@ -71,9 +125,10 @@ public partial class MainWindow
 
     private void UpdateTrendMetricLabels()
     {
-        var selected = Math.Max(0, TrendMetricBox.SelectedIndex);
-        TrendMetricBox.ItemsSource = TrendMetrics.Select(TrendMetricLabel).ToArray();
-        TrendMetricBox.SelectedIndex = selected;
+        var metrics = BackgroundTrendsSelected ? TrendMetrics[..^1] : TrendMetrics;
+        var selected = TrendMetricBox.SelectedIndex;
+        TrendMetricBox.ItemsSource = metrics.Select(TrendMetricLabel).ToArray();
+        TrendMetricBox.SelectedIndex = selected >= 0 && selected < metrics.Length ? selected : 0;
     }
 
     private bool TrendsVisible => _historyWindow is not null && HistoryTabs.SelectedItem == TrendsTab;
@@ -197,7 +252,7 @@ public partial class MainWindow
         _lastTrendRefresh = Environment.TickCount64;
         var end = DateTimeOffset.UtcNow;
         var duration = TrendRanges[TrendRangeBox.SelectedIndex];
-        var buckets = _trends?.GetBuckets(end, duration) ?? [];
+        var buckets = SelectedTrends?.GetBuckets(end, duration) ?? [];
         var metric = TrendMetrics[TrendMetricBox.SelectedIndex];
         var start = end - duration;
         var rows = new List<TrendRow>();
@@ -283,6 +338,8 @@ public partial class MainWindow
 
     private string? TrendStatus(int rowCount) =>
         Environment.TickCount64 < _trendExportResultUntil ? _trendExportResult :
+            BackgroundTrendsSelected ? _backgroundTrendError ?? (rowCount == 0 ? "No observed minutes" :
+                $"Checkpoint {_backgroundCheckpoint?.ToLocalTime():g}") :
             _trendError ?? (!_historyPreferences.KeepTrends ? "Resource trends are off in Preferences." :
                 rowCount == 0 ? "No observed minutes" : "One-minute observations");
 
@@ -299,9 +356,9 @@ public partial class MainWindow
 
     private (IReadOnlyList<ResourceTrendBucket> Buckets, ResourceTrendMetric? Metric)? TrendExportSnapshot()
     {
-        if (_trends is null || TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return null;
+        if (SelectedTrends is not { } archive || TrendMetricBox.SelectedIndex < 0 || TrendRangeBox.SelectedIndex < 0) return null;
         var metric = TrendMetrics[TrendMetricBox.SelectedIndex].Metric;
-        var buckets = _trends.GetBuckets(DateTimeOffset.UtcNow, TrendRanges[TrendRangeBox.SelectedIndex]);
+        var buckets = archive.GetBuckets(DateTimeOffset.UtcNow, TrendRanges[TrendRangeBox.SelectedIndex]);
         return (buckets, metric);
     }
 

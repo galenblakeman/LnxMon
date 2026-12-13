@@ -1,0 +1,15 @@
+[Unit]
+Description=LnxMon background resource collection
+ConditionPathIsExecutable=/usr/bin/lnxmon-cli
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/bin/lnxmon-cli collect
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+UMask=0077
+
+[Install]
+WantedBy=default.target

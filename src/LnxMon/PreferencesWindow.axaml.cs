@@ -14,7 +14,7 @@ using static LnxMon.MainWindow;
 
 namespace LnxMon;
 
-internal enum PreferenceSection { General, Appearance, Devices, History, HardwareSensors, ProcessTraffic, AutomaticCaptures, Updates }
+internal enum PreferenceSection { General, Appearance, Devices, History, BackgroundCollection, HardwareSensors, ProcessTraffic, AutomaticCaptures, Updates }
 internal enum StartupView { RememberLast, Full, Compact }
 
 internal sealed record MonitoredDevices(string? PrimaryDisk = null, string? SecondaryDisk = null, string? NetworkInterface = null,
@@ -28,7 +28,7 @@ internal sealed record DesktopPreferences(MonitoredDevices Devices, StartupView 
     LinuxMonitoringOptions? Monitoring = null, HistoryPreferences? History = null);
 
 internal sealed record PreferenceSelection(MonitorAppearance Appearance, AutomaticCaptureOption[] Rules,
-    DesktopPreferences Desktop, CaptureReportOptions? CaptureReport = null, bool OpenLatest = false);
+    DesktopPreferences Desktop, CaptureReportOptions? CaptureReport = null, bool OpenLatest = false, bool OpenBackground = false);
 
 public partial class PreferencesWindow : Window
 {
@@ -137,7 +137,7 @@ public partial class PreferencesWindow : Window
                 RefreshPaletteLibrary(palette.Index, palette.Id, refreshPreview: false);
             PaintPreview();
         };
-        var pages = new[] { GeneralPage, AppearancePage, DevicesPage, HistoryPage, SensorsPage, TrafficPage, CapturePage, UpdatesPage };
+        var pages = new[] { GeneralPage, AppearancePage, DevicesPage, HistoryPage, BackgroundPage, SensorsPage, TrafficPage, CapturePage, UpdatesPage };
         Sections.SelectionChanged += (_, _) =>
         {
             for (var index = 0; index < pages.Length; index++)
@@ -145,7 +145,8 @@ public partial class PreferencesWindow : Window
             if (DevicesPage.IsVisible) SetDeviceChoices(SelectedDevices());
         };
         CancelButton.Click += (_, _) => Close();
-        SaveButton.Click += (_, _) => Commit();
+        SaveButton.Click += async (_, _) => await CommitAsync();
+        InitializeBackgroundPreferences();
         OpenLatest.Click += (_, _) => Close(new PreferenceSelection(SelectedAppearance(), [], SelectedDesktop(), OpenLatest: true));
         RefreshPreview();
     }
@@ -279,9 +280,10 @@ public partial class PreferencesWindow : Window
             : "Logical CPU readings unavailable";
     }
 
-    private void Commit()
+    private async Task CommitAsync()
     {
         if (ReadCaptureRules() is not { } rules) return;
+        if (!await ApplyBackgroundPreferenceAsync()) return;
         Close(new PreferenceSelection(SelectedAppearance(), rules, SelectedDesktop(),
             new CaptureReportOptions(EnableCaptures.IsChecked == true, (int)(CaptureCooldown.Value ?? 300),
                 CaptureFolder.Text, NotifyCapture.IsChecked == true)));

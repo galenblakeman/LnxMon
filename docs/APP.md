@@ -86,3 +86,9 @@ Incident files and CSV exports can include process names, executable paths, sock
 System and logical CPU use `/proc/stat`. Disk rates use 512-byte Linux diskstats sectors. Interface totals come from `/proc/net/dev`, with link speed from sysfs when published by the driver. Process CPU, memory and I/O use readable `/proc/<pid>` entries. Unreadable paths leave a process outside exact-path grouping. Socket coverage depends on the TCP/UDP tables and readable process file-descriptor links. TCP byte attribution additionally needs kernel socket diagnostic counters.
 
 XDG Startup follows the [Desktop Application Autostart Specification](https://specifications.freedesktop.org/autostart/latest/). State placement follows the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/). Preferences live in `preferences/settings.json` and daily Usage in `usage.json` under the LnxMon state directory. Usage is saved periodically and on normal close. A reboot clears remembered process lifetimes while preserving daily totals.
+
+## Background collection
+
+Install the LnxMon CLI Debian package to make **Preferences → Background Collection** available on a systemd desktop. Enable **Collect resource history when LnxMon is closed** and click **Save**. The user service samples machine resources every two seconds and keeps up to seven days of minute trends. It continues when the desktop closes. Collection after sign-out depends on whether the system keeps your user service manager running.
+
+Use **Open background trends** or select **Background** in Trends to see committed observations. Sleep and other collection interruptions show as gaps. Hardware readings depend on what the user service can access. Disabling collection keeps the saved archive. **Clear background history** deletes that archive and restarts collection if it was running.

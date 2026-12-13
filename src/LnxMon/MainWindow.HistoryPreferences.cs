@@ -79,13 +79,20 @@ public partial class MainWindow
     private async Task<string?> ConfirmClearTrendsAsync(Window owner)
     {
         if (!OperatingSystem.IsLinux()) return "Resource Trends are available on Linux.";
+        if (!await ConfirmHistoryClearAsync(owner, "Clear resource trends", "Clear trends",
+                "Delete all saved resource trends? If Trends is enabled, new observations will start a fresh archive.")) return null;
+        return await ClearTrendArchiveAsync() ? "Resource trends cleared." : _trendError;
+    }
+
+    internal static async Task<bool> ConfirmHistoryClearAsync(Window owner, string title, string button, string message)
+    {
         var cancel = MonitorButton.Create(MonitorIcon.Close, "Cancel");
         cancel.IsDefault = cancel.IsCancel = true;
-        var clear = MonitorButton.Create(MonitorIcon.Delete, "Clear trends", danger: true);
+        var clear = MonitorButton.Create(MonitorIcon.Delete, button, danger: true);
         var dialog = new Window
         {
             Classes = { "monitorDialog" },
-            Title = "Clear resource trends",
+            Title = title,
             Width = 410,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
@@ -97,7 +104,7 @@ public partial class MainWindow
                 {
                     new TextBlock
                     {
-                        Text = "Delete all saved resource trends? If Trends is enabled, new observations will start a fresh archive.",
+                        Text = message,
                         TextWrapping = TextWrapping.Wrap
                     },
                     new StackPanel
@@ -110,8 +117,7 @@ public partial class MainWindow
         };
         cancel.Click += (_, _) => dialog.Close(false);
         clear.Click += (_, _) => dialog.Close(true);
-        if (!await dialog.ShowDialog<bool>(owner)) return null;
-        return await ClearTrendArchiveAsync() ? "Resource trends cleared." : _trendError;
+        return await dialog.ShowDialog<bool>(owner);
     }
 
     private Task<bool> ClearTrendArchiveAsync()
@@ -148,7 +154,8 @@ public partial class MainWindow
 
     private void RefreshTrendControls()
     {
-        ProbeButton.IsEnabled = ExportTrendButton.IsEnabled = _historyPreferences.KeepTrends;
+        ProbeButton.IsEnabled = !BackgroundTrendsSelected && _historyPreferences.KeepTrends;
+        ExportTrendButton.IsEnabled = BackgroundTrendsSelected || _historyPreferences.KeepTrends;
         if (TrendsVisible) ShowTrends();
     }
 }

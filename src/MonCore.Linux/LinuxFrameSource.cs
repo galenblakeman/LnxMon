@@ -58,20 +58,28 @@ public sealed class LinuxFrameSource : IFrameSource
         ProcessMetricCapabilities.ExecutablePath | ProcessMetricCapabilities.Gpu,
         ProcessActionCapabilities.None);
 
-    public CapturedFrame Capture(SamplingOptions options)
+    public CapturedFrame Capture(SamplingOptions options) => Capture(options, resourcesOnly: false);
+
+    internal CapturedFrame CaptureResources(SamplingOptions options) => Capture(options, resourcesOnly: true);
+
+    private CapturedFrame Capture(SamplingOptions options, bool resourcesOnly)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var monitoring = _monitoring();
-        var current = _reader.Read(options, monitoring);
+        var current = _reader.Read(options, monitoring, resourcesOnly);
         var previous = _previous;
         _previous = current;
 
+        if (resourcesOnly && previous is not null &&
+            Math.Abs((current.Timestamp - previous.Timestamp - Stopwatch.GetElapsedTime(
+                previous.MonotonicTimestamp, current.MonotonicTimestamp)).TotalSeconds) > 1)
+            previous = null;
         var interval = ReadCpuInterval(current, previous);
         var gpu = _hardware.Gpu(monitoring.HardwareSensors, monitoring.GpuFan, options.GpuDeviceId) ?? EmptyGpu;
-        var processes = ReadProcessUsage(current, previous, interval);
-        var disks = ReadDisks(current, previous, interval.Elapsed, monitoring.HardwareSensors);
+        var processes = resourcesOnly ? [] : ReadProcessUsage(current, previous, interval);
+        var disks = ReadDisks(current, previous, interval.Elapsed, monitoring.HardwareSensors, resourcesOnly);
         var network = ReadNetwork(current.Network, previous?.Network, interval.Elapsed);
-        var cpuFrequency = PublishMeterReadings(current, previous, interval, gpu, monitoring);
+        var cpuFrequency = resourcesOnly ? null : PublishMeterReadings(current, previous, interval, gpu, monitoring);
         var resources = BuildResources(current, previous, interval, gpu, cpuFrequency, disks, network);
         var sample = new MonitorSample(current.Timestamp, interval.Share(current.Cpu.Idle, previous?.Cpu.Idle, idle: true),
             processes, current.UnavailableProcesses, IsGap: !interval.Valid, MonotonicTimestamp: current.MonotonicTimestamp)
@@ -80,7 +88,7 @@ public sealed class LinuxFrameSource : IFrameSource
             Resources = resources,
             IntervalSeconds = interval.Valid ? interval.Elapsed : 0,
             IntervalCpuTicks = interval.Valid ? (long)(interval.CpuDelta * 10_000_000d / _reader.ClockTicksPerSecond) : 0,
-            LogicalProcessorPercents = ReadLogicalCpu(current, previous, interval.Valid)
+            LogicalProcessorPercents = resourcesOnly ? [] : ReadLogicalCpu(current, previous, interval.Valid)
         };
         return new CapturedFrame(sample, Error: current.Cpu.Total == 0 ? SamplingError.CpuUnavailable : null)
         { Connections = current.Connections };
@@ -166,13 +174,13 @@ public sealed class LinuxFrameSource : IFrameSource
     private readonly record struct DiskObservation(string Id, Rates Rates, double? Temperature, ulong? Available, ulong? Total);
 
     private (DiskObservation Primary, DiskObservation Secondary) ReadDisks(RawFrame current, RawFrame? previous,
-        double elapsed, bool sensors)
+        double elapsed, bool sensors, bool resourcesOnly)
     {
         var primaryId = current.Disk?.Id;
         var secondaryId = current.SecondaryDisk?.Id;
         var primaryRate = Rate(current.Disk, previous?.Disk, elapsed);
         var secondaryRate = Rate(current.SecondaryDisk, previous?.SecondaryDisk, elapsed);
-        var capacity = _diskCapacity.Read(primaryId, secondaryId);
+        var capacity = resourcesOnly ? default : _diskCapacity.Read(primaryId, secondaryId);
         if (_sensorsOn != sensors) _diskTemperatures.Clear();
         _sensorsOn = sensors;
         var temperatures = sensors ? _diskTemperatures.Read(primaryId, secondaryId) : default;
@@ -370,13 +378,14 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
 
     public long ClockTicksPerSecond => clockTicksPerSecond;
 
-    public RawFrame Read(SamplingOptions options, LinuxMonitoringOptions monitoring)
+    public RawFrame Read(SamplingOptions options, LinuxMonitoringOptions monitoring, bool resourcesOnly = false)
     {
         var timestamp = DateTimeOffset.UtcNow;
         var clock = Stopwatch.GetTimestamp();
         var (cpu, cores) = ReadCpuCounters();
         var memory = ReadMemoryCounters();
-        var (processes, unavailable) = ReadProcesses(monitoring.CollectFileDescriptorCounts);
+        var (processes, unavailable) = resourcesOnly ? (new Dictionary<int, RawProcess>(), 0) :
+            ReadProcesses(monitoring.CollectFileDescriptorCounts);
         var primaryDisk = ReadDisk(options.PrimaryDrive);
         var secondaryDisk = options.SecondaryDrive is "" || options.SecondaryDrive == primaryDisk?.Id ? null :
             ReadDisk(options.SecondaryDrive, primaryDisk?.Id);
@@ -386,7 +395,8 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
             memory.TryGetValue("Cached", out var memoryCached) ? memoryCached : null,
             primaryDisk, secondaryDisk,
             _network.Read(options.NetworkInterfaceId, clock), processes, unavailable,
-            monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null, MemoryPressure(),
+            !resourcesOnly && monitoring.CollectConnections ? _connections.Read(processes, unavailable, monitoring) : null,
+            resourcesOnly ? null : MemoryPressure(),
             CompressedMemory(memory.GetValueOrDefault("Zswap"), memory.ContainsKey("Zswap")));
     }
 

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using MonCore.Linux;
 using MonCore.Monitoring;
@@ -10,6 +11,7 @@ internal static class CliProgram
         Usage: lnxmon-cli [command] [options]
         Run with no arguments in a terminal to open the dashboard.
 
+          collect      Record background resource trends until stopped
           watch        Open the terminal dashboard [--no-color] [--ascii]
                        --tab VIEW --sort SORT --top N --filter TEXT --group --pinned-only --apps-only
                        --settings PATH --no-save --no-settings --include-endpoints --traffic --sensors
@@ -139,6 +141,19 @@ internal static class CliProgram
         if (args.Length == 0 || (args[0] == "watch" && !args.Contains("--folder")))
         {
             await RunWatchAsync(args, noColor, ascii, token);
+            return;
+        }
+        if (args[0] == "collect")
+        {
+            if (args.Length != 1) throw new ArgumentException("collect takes no options.");
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Background collection requires Linux.");
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+            {
+                context.Cancel = true;
+                stop.Cancel();
+            });
+            await LinuxBackgroundCollection.RunAsync(stop.Token);
             return;
         }
         var command = args[0];
