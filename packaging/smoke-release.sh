@@ -28,10 +28,12 @@ trap cleanup EXIT
 cd "$assets"
 sha256sum --strict -c "SHA256SUMS-$runtime.txt"
 tar -xf "$bundle.tar.gz" -C "$stage"
+test "$(find "$stage/$bundle" -mindepth 1 ! -path "$stage/$bundle/LnxMon" -print -quit)" = ""
 dpkg-deb -x "LnxMon-${version}_${architecture}.deb" "$stage/package"
 desktop-file-validate "$stage"/package/usr/share/applications/*.desktop
 
 export XDG_STATE_HOME="$stage/state" XDG_CONFIG_HOME="$stage/config" XDG_DATA_HOME="$stage/data"
+export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$stage/dotnet"
 for exe in "$stage/$bundle/LnxMon" "$stage/package/usr/bin/lnxmon"; do
     "$exe" &
     app=$!

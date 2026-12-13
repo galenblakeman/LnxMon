@@ -27,7 +27,7 @@ Choose Linux x64 (amd64) or ARM64 (aarch64). Self-contained packages include the
 | CLI | Extract the `LnxMon-Cli` bundle and run `./lnxmon-cli`. | Install the `lnxmon-cli` package and run `lnxmon-cli`. | [Terminal](docs/CLI.md) |
 | MCP | Extract the `LnxMon-Mcp` bundle and register the absolute path to `lnxmon-mcp` with your client. | Install the `lnxmon-mcp` package and register `/usr/bin/lnxmon-mcp`. | [Coding agents](docs/MCP.md) |
 
-Install a downloaded Debian package with `sudo apt install ./<downloaded-file>.deb`. Keep an extracted bundle intact and verify the archive or package using its [signed build provenance](docs/DEVELOPMENT.md#verify-release-assets). CLI and MCP run headlessly with the permissions of the current user.
+Install a downloaded Debian package with `sudo apt install ./<downloaded-file>.deb`. Each release tarball contains one executable that can be moved after extraction. Verify the archive or package using its [signed build provenance](docs/DEVELOPMENT.md#verify-release-assets). CLI and MCP run headlessly with the permissions of the current user. The tarball executables unpack bundled native libraries under `~/.net` by default. Set `DOTNET_BUNDLE_EXTRACT_BASE_DIR` to a writable private directory if the process has no writable home.
 
 ## Monitor the machine
 

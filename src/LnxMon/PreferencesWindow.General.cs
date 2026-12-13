@@ -16,7 +16,7 @@ public partial class PreferencesWindow
             return;
         }
 
-        _loginStartup = LinuxLoginStartup.Current(typeof(PreferencesWindow).Assembly.Location);
+        _loginStartup = LinuxLoginStartup.Current(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         Opened += async (_, _) => await UpdateLoginStartupAsync(null);
         OpenAtLogin.IsCheckedChanged += async (_, _) =>
         {

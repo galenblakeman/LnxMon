@@ -14,10 +14,12 @@ output="$PWD/artifacts/releases/$runtime"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 unset DISPLAY WAYLAND_DISPLAY
-export XDG_STATE_HOME="$stage/state"
+export XDG_STATE_HOME="$stage/state" DOTNET_BUNDLE_EXTRACT_BASE_DIR="$stage/dotnet"
 
 for host in Cli Mcp; do
     tar -xf "$output/LnxMon-$host-$version-$runtime.tar.gz" -C "$stage"
+    bundle="$stage/LnxMon-$host-$version-$runtime"
+    test "$(find "$bundle" -mindepth 1 ! -path "$bundle/lnxmon-${host,,}" -print -quit)" = ""
     dpkg-deb -x "$output/LnxMon-$host-${version}_${architecture}.deb" "$stage/deb"
 done
 

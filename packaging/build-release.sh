@@ -26,9 +26,13 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 
 release_properties=(-p:LnxMonReleaseBuild=true -p:SelfContained=true)
+# Keep the same locked restore for folder and single-file publishes.
+portable_properties=(-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+    -p:EnableCompressionInSingleFile=false -p:DebugType=embedded -p:EnableSingleFileAnalyzer=false)
 dotnet restore "$project" --locked-mode "${release_properties[@]}"
 bundle="LnxMon-$version-$runtime"
-dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" -o "$stage/$bundle"
+dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
+    "${portable_properties[@]}" -o "$stage/$bundle"
 tar -C "$stage" -czf "$output/$bundle.tar.gz" "$bundle"
 
 package="$stage/deb"
@@ -63,6 +67,9 @@ for host in Cli Mcp; do
     install -d "$headless_package/DEBIAN" "$headless_package/usr/lib/$binary" "$headless_package/usr/bin"
     dotnet restore "$project" --locked-mode "${release_properties[@]}"
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
+        "${portable_properties[@]}" -o "$stage/$headless_bundle"
+    tar -C "$stage" -czf "$output/$headless_bundle.tar.gz" "$headless_bundle"
+    dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
         -o "$headless_package/usr/lib/$binary"
     ln -s "../lib/$binary/$binary" "$headless_package/usr/bin/$binary"
     cat > "$headless_package/DEBIAN/control" <<CONTROL
@@ -76,9 +83,6 @@ Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, l
 Homepage: https://github.com/galenblakeman/LnxMon
 Description: LnxMon $host for headless Linux resource monitoring
 CONTROL
-    mv "$headless_package/usr/lib/$binary" "$stage/$headless_bundle"
-    tar -C "$stage" -czf "$output/$headless_bundle.tar.gz" "$headless_bundle"
-    mv "$stage/$headless_bundle" "$headless_package/usr/lib/$binary"
     dpkg-deb --root-owner-group --build "$headless_package" "$output/$headless_deb"
     headless_assets+=("$headless_bundle.tar.gz" "$headless_deb")
 done
