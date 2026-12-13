@@ -71,7 +71,10 @@ internal static class CliProgram
         ["--for"] = "--hold-seconds"
     };
 
-    private static async Task<int> Main(string[] args)
+    private static int Main(string[] args) =>
+        TryWriteStartupOutput(args) ? 0 : RunWithCancellationAsync(args).GetAwaiter().GetResult();
+
+    private static async Task<int> RunWithCancellationAsync(string[] args)
     {
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler cancel = (_, e) =>
@@ -80,25 +83,33 @@ internal static class CliProgram
             stop.Cancel();
         };
         Console.CancelKeyPress += cancel;
-        try { return await RunAsync(args, stop.Token); }
+        try { return await RunCommandAsync(args, stop.Token); }
         finally { Console.CancelKeyPress -= cancel; }
     }
 
-    internal static async Task<int> RunAsync(string[] args, CancellationToken token)
+    internal static Task<int> RunAsync(string[] args, CancellationToken token) =>
+        TryWriteStartupOutput(args) ? Task.FromResult(0) : RunCommandAsync(args, token);
+
+    private static bool TryWriteStartupOutput(string[] args)
     {
         if ((args.Length == 0 && (Console.IsInputRedirected || Console.IsOutputRedirected)) ||
             (args.Length > 0 && args[^1] is "--help" or "-h"))
         {
             Console.WriteLine(help);
-            return 0;
+            return true;
         }
 
         if (args is ["--version"])
         {
             Console.WriteLine(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
-            return 0;
+            return true;
         }
 
+        return false;
+    }
+
+    private static async Task<int> RunCommandAsync(string[] args, CancellationToken token)
+    {
         try
         {
             await ExecuteAsync(args, token);
@@ -149,9 +160,14 @@ internal static class CliProgram
 
     private static void WriteReport(object report, string format)
     {
-        var output = JsonSerializer.SerializeToElement(report, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        if (format == "json") Console.WriteLine(output.GetRawText());
-        else if (format == "csv") ConsoleCsv.Write(output, Console.Out);
+        if (format == "json")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(report, JsonSerializerOptions.Web));
+            return;
+        }
+
+        var output = JsonSerializer.SerializeToElement(report, JsonSerializerOptions.Web);
+        if (format == "csv") ConsoleCsv.Write(output, Console.Out);
         else ConsoleTable.Write(output);
     }
 
