@@ -44,7 +44,7 @@ In **File → Preferences → Process Traffic**, select **Observe per-app networ
 
 ## Run performance tests
 
-Open **Tools → Performance Tests…**. Select **CPU/GPU**, **Memory**, **Disk**, or **Network**. One test runs at a time. Switch pages while it runs, and use the named **Stop** button or **F5** to stop it from any page. Results stay in the window and **Copy result** copies the selected test's readings. Closing during a run offers **Stop and close**, which waits for cleanup.
+Open **Tools → Performance Tests…**. The sidebar uses **CPU/GPU**, **Memory**, **Disk**, and **Network**. Page headings, sidebar tooltips, and the active-test footer use the full test titles. One test runs at a time. Switch pages while it runs, and use the named **Stop** button or **F5** to stop it from any page. Results stay in the window and **Copy result** copies the selected test's readings. Closing during a run offers **Stop and close**, which waits for cleanup.
 
 | Test | What it measures |
 | --- | --- |

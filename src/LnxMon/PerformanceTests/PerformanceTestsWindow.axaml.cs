@@ -13,12 +13,12 @@ namespace LnxMon.PerformanceTests;
 
 public partial class PerformanceTestsWindow : Window
 {
-    private static readonly string[] Names =
+    private static readonly string[] TestTitles =
         ["CPU/GPU Stress Test", "Memory Speed Test", "Disk Speed Test", "Network Speed Test"];
-    private static readonly string[] ShortNames = ["CPU/GPU", "Memory", "Disk", "Network"];
+    private static readonly string[] NavigationLabels = ["CPU/GPU", "Memory", "Disk", "Network"];
     private static readonly MonitorIcon[] PageIcons =
         [MonitorIcon.StressTest, MonitorIcon.MemoryTest, MonitorIcon.DiskTest, MonitorIcon.NetworkTest];
-    private readonly string?[] _results = new string?[Names.Length];
+    private readonly string?[] _results = new string?[TestTitles.Length];
     private readonly BenchmarkSeries[][] _charts =
     [
         [new("CPU load", "MonitorCpu", null), new("GPU load", "MonitorGpu", DashStyle.Dash)],
@@ -27,9 +27,9 @@ public partial class PerformanceTestsWindow : Window
         [new("Read", "MonitorDisk", null), new("Write", "MonitorGpu", DashStyle.Dash)],
         [new("Download", "MonitorNetwork", null), new("Upload", "MonitorMemory", DashStyle.Dash)]
     ];
-    private readonly string?[] _outcomes = new string?[Names.Length];
-    private readonly ListBoxItem[] _pages = Names.Select(_ => new ListBoxItem()).ToArray();
-    private readonly (string Label, string Value)[]?[] _readings = new (string, string)[]?[Names.Length];
+    private readonly string?[] _outcomes = new string?[TestTitles.Length];
+    private readonly ListBoxItem[] _pages = TestTitles.Select(_ => new ListBoxItem()).ToArray();
+    private readonly (string Label, string Value)[]?[] _readings = new (string, string)[]?[TestTitles.Length];
     private DiskPass[] _completedDiskPasses = [];
     private int _displayedPage = -1;
     private int _displayedAction = -2;
@@ -167,7 +167,7 @@ public partial class PerformanceTestsWindow : Window
             _displayedPage = page;
             PageScroll.Offset = default;
         }
-        Heading.Text = Names[page];
+        Heading.Text = TestTitles[page];
         Description.Text = page switch
         {
             0 => "Stress the CPU, a Vulkan GPU, or both. The run starts with five seconds of warm-up.",
@@ -211,13 +211,17 @@ public partial class PerformanceTestsWindow : Window
         if (_displayedAction != _active)
         {
             _displayedAction = _active;
-            var action = _active >= 0 ? $"Stop {ShortNames[_active]} test" : "Start test";
+            var action = _active >= 0 ? $"Stop {TestTitles[_active]}" : "Start test";
             Run.Content = MonitorButton.Label(_active >= 0 ? MonitorIcon.Stop : MonitorIcon.Play, action);
             AutomationProperties.SetName(Run, action);
         }
-        Status.Text = _active >= 0
-            ? (_run!.IsCancellationRequested ? $"Stopping {Names[_active]}…" : _phase ?? $"Running {Names[_active]}…")
-            : _outcomes[page];
+        Status.Text = _run switch
+        {
+            null => _outcomes[page],
+            { IsCancellationRequested: true } => $"Stopping {TestTitles[_active]}…",
+            _ when _phase is not null => $"{TestTitles[_active]} · {_phase}",
+            _ => $"Running {TestTitles[_active]}…"
+        };
     }
 
     private int FileSizeMiB => _diskSize.SelectedIndex switch { 1 => 1024, 2 => 2048, _ => 256 };

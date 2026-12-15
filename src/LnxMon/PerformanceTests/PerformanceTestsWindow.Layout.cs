@@ -11,7 +11,7 @@ public partial class PerformanceTestsWindow
 
     private void SetSidebarStatus(int page, string? status)
     {
-        var title = MonitorButton.Label(PageIcons[page], Names[page]);
+        var title = MonitorButton.Label(PageIcons[page], NavigationLabels[page]);
         var row = new StackPanel { Spacing = 3, Children = { title } };
         if (status is not null)
             row.Children.Add(new TextBlock { Text = status, FontSize = 11, Margin = new Thickness(21, 0, 0, 0) });
@@ -19,7 +19,8 @@ public partial class PerformanceTestsWindow
         var item = _pages[page];
         item.Content = row;
         item.MinHeight = 43;
-        AutomationProperties.SetName(item, Names[page]);
+        ToolTip.SetTip(item, TestTitles[page]);
+        AutomationProperties.SetName(item, TestTitles[page]);
         AutomationProperties.SetItemStatus(item, status ?? "");
     }
 
