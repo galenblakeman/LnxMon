@@ -51,7 +51,7 @@ public partial class PerformanceTestsWindow : Window
     private readonly ComboBox _duration = new() { ItemsSource = new[] { 30, 60, 120, 300 }, SelectedIndex = 1 };
     private readonly NumericUpDown _cpuLimit = new() { Minimum = 40, Maximum = 105, Increment = 1, Value = 90 };
     private readonly CheckBox _useCpuLimit = new() { Content = "Stop at a CPU temperature limit" };
-    private readonly StackPanel _stressSetup;
+    private readonly WrapPanel _stressSetup;
     private readonly RadioButton _cpuMode = new() { GroupName = "StressWorkload", Content = "CPU", IsChecked = true };
     private readonly RadioButton _gpuMode = new() { GroupName = "StressWorkload", Content = "GPU", IsEnabled = false };
     private readonly RadioButton _combinedMode = new() { GroupName = "StressWorkload", Content = "CPU + GPU", IsEnabled = false };
@@ -92,11 +92,18 @@ public partial class PerformanceTestsWindow : Window
         };
         _adapter.SelectionChanged += (_, _) => RefreshPage();
         _useGpuLimit.IsCheckedChanged += (_, _) => RefreshPage();
-        _stressSetup = new StackPanel
+        _stressSetup = new WrapPanel
         {
-            Spacing = 8,
-            Children = { SectionTitle("Configuration"), new TextBlock { Text = "Workload" }, workload, _adapterField, Labeled("Duration (seconds)", _duration),
-                SectionTitle("Temperature limits"), _useCpuLimit, _cpuLimit, _useGpuLimit, _gpuLimit, _gpuAvailability }
+            ItemSpacing = 24, LineSpacing = 10,
+            Children = {
+                new StackPanel { Spacing = 5, MaxWidth = 300, Children = {
+                    SectionTitle("Configuration"), new TextBlock { Text = "Workload" }, workload,
+                    _adapterField, Labeled("Duration (seconds)", _duration), _gpuAvailability
+                } },
+                new StackPanel { Spacing = 5, MaxWidth = 250, Children = {
+                    SectionTitle("Temperature limits"), _useCpuLimit, _cpuLimit, _useGpuLimit, _gpuLimit
+                } }
+            }
         };
         var chooseFolder = new Button { Content = "Choose test folder…" };
         chooseFolder.Click += async (_, _) =>
@@ -139,7 +146,12 @@ public partial class PerformanceTestsWindow : Window
         _consent.IsCheckedChanged += (_, _) => RefreshPage();
         for (var page = 0; page < _pages.Length; page++) SetSidebarStatus(page, null);
         Navigation.ItemsSource = _pages;
-        PageTop.SizeChanged += (_, _) => PositionReadings();
+        Footer.SizeChanged += (_, _) => PositionFooter();
+        PageScroll.SizeChanged += (_, _) =>
+        {
+            if (_displayedPage == 0) UpdateReadings(0);
+        };
+        GpuLegend.Content = CreateLegend(_gpuPhases);
         Navigation.SelectionChanged += (_, _) => RefreshPage();
         Run.Click += async (_, _) => await RunOrStopAsync();
         AddHandler(KeyDownEvent, OnRunShortcut, RoutingStrategies.Tunnel);
@@ -166,6 +178,7 @@ public partial class PerformanceTestsWindow : Window
         {
             _displayedPage = page;
             PageScroll.Offset = default;
+            ChartLegend.Content = CreateLegend(_charts[page]);
         }
         Heading.Text = TestTitles[page];
         Description.Text = page switch
@@ -193,17 +206,15 @@ public partial class PerformanceTestsWindow : Window
             0 => "Utilization over time", 1 => "Bandwidth by pass", 2 => "Throughput by pass",
             _ => "Throughput over time"
         };
-        ChartLegend.IsVisible = LiveChart.IsVisible = series.Any(line => line.Points.Count > 0);
+        LiveChart.IsVisible = series.Any(line => line.Points.Count > 0);
         ChartEmpty.IsVisible = !LiveChart.IsVisible;
         ChartEmpty.Text = page < 2 ? "The chart starts with the test." : "Throughput appears when measurements are available.";
         var legend = string.Join(" · ", series.Select(line =>
             $"{line.Name} ({(line.Dash == null ? "solid" : line.Dash == DashStyle.Dash ? "dashed" : "dotted")})"));
-        ChartLegend.Text = legend;
         var unit = page switch { 0 => "% utilization", 1 => "GB/s", 2 => "MB/s", _ => "Mbps" };
         Avalonia.Automation.AutomationProperties.SetName(LiveChart, $"{legend}, {unit}");
         LiveChart.Update(series, page is 1 or 2 ? "Pass" : "Seconds", unit);
-        GpuChart.IsVisible = GpuLegend.IsVisible = page == 0 && _gpuPhases.Any(line => line.Points.Count > 0);
-        GpuLegend.Text = "GPU throughput · Shader (solid) · Geometry (dashed) · Texture (dotted)";
+        GpuPlot.IsVisible = page == 0 && _gpuPhases.Any(line => line.Points.Count > 0);
         GpuChart.Update(_gpuPhases, "Seconds", "Frames/s");
         UpdateReadings(page);
         Copy.IsEnabled = _results[page] is not null;
@@ -215,12 +226,14 @@ public partial class PerformanceTestsWindow : Window
             Run.Content = MonitorButton.Label(_active >= 0 ? MonitorIcon.Stop : MonitorIcon.Play, action);
             AutomationProperties.SetName(Run, action);
         }
+        ActiveTitle.IsVisible = _active >= 0;
+        ActiveTitle.Text = _active >= 0 ? TestTitles[_active] : null;
         Status.Text = _run switch
         {
             null => _outcomes[page],
-            { IsCancellationRequested: true } => $"Stopping {TestTitles[_active]}…",
-            _ when _phase is not null => $"{TestTitles[_active]} · {_phase}",
-            _ => $"Running {TestTitles[_active]}…"
+            { IsCancellationRequested: true } => "Stopping…",
+            _ when _phase is not null => _phase,
+            _ => "Running…"
         };
     }
 
@@ -282,6 +295,7 @@ public partial class PerformanceTestsWindow : Window
         _phase = null;
         _results[page] = null;
         _readings[page] = null;
+        if (page == 0) _stressReadings = [];
         if (page == 2) _completedDiskPasses = [];
         if (page == 3) _networkServer.Text = "—";
         foreach (var series in _charts[page]) series.Points.Clear();
@@ -349,25 +363,33 @@ public partial class PerformanceTestsWindow : Window
         var cpuLimit = _useCpuLimit.IsChecked == true ? (double?)_cpuLimit.Value : null;
         var gpuLimit = _useGpuLimit.IsChecked == true ? (double?)_gpuLimit.Value : null;
         var elapsed = 0d;
-        double? cpuRate = null, peakCpu = null, peakGpu = null;
+        double? cpuRate = null, cpuLoad = null, gpuLoad = null;
+        double? cpuTemperature = null, gpuTemperature = null, peakCpu = null, peakGpu = null;
         var rates = new double?[3];
 
         void Show()
         {
+            var live = new List<StressReading>(2);
             var readings = new List<(string, string)> { ("Workload", $"{mode} v1"), ("Elapsed", $"{elapsed:0.0} s") };
             if (mode != "GPU")
             {
+                live.Add(new("CPU", Reading(cpuLoad, "%"), Reading(cpuTemperature, "°C"),
+                    Reading(peakCpu, "°C"), Reading(cpuRate, "M iter/s")));
                 readings.Add(("CPU throughput", Reading(cpuRate, "million iterations/s")));
                 readings.Add(("Peak CPU temperature", Reading(peakCpu, "°C")));
             }
             if (mode != "CPU")
             {
+                var currentPhaseRate = rates.LastOrDefault(rate => rate.HasValue);
+                live.Add(new("GPU", Reading(gpuLoad, "%"), Reading(gpuTemperature, "°C"),
+                    Reading(peakGpu, "°C"), Reading(currentPhaseRate, "frames/s")));
                 readings.Add(("Adapter", adapter!.Name));
                 readings.Add(("Peak GPU temperature", Reading(peakGpu, "°C")));
                 readings.Add(("Shader", Reading(rates[0], "frames/s")));
                 readings.Add(("Geometry", Reading(rates[1], "frames/s")));
                 readings.Add(("Texture", Reading(rates[2], "frames/s")));
             }
+            _stressReadings = [.. live];
             SetReadings(page, [.. readings]);
             RefreshPage();
         }
@@ -377,6 +399,8 @@ public partial class PerformanceTestsWindow : Window
             if (_run != cancellation) return;
             elapsed = Math.Max(elapsed, sample.Seconds);
             if (sample.MillionsPerSecond > 0) cpuRate = sample.MillionsPerSecond;
+            cpuLoad = sample.Utilization;
+            cpuTemperature = sample.Temperature;
             if (sample.Utilization is { } load) _charts[page][0].Points.Add(new(sample.Seconds, load));
             if (sample.Temperature is { } current) peakCpu = Math.Max(peakCpu ?? current, current);
             Show();
@@ -385,6 +409,8 @@ public partial class PerformanceTestsWindow : Window
         {
             if (_run != cancellation) return;
             elapsed = Math.Max(elapsed, sample.Seconds);
+            gpuLoad = sample.Utilization;
+            gpuTemperature = sample.Temperature;
             if (sample.Utilization is { } load) _charts[page][1].Points.Add(new(sample.Seconds, load));
             if (sample.Temperature is { } current) peakGpu = Math.Max(peakGpu ?? current, current);
             if (sample.Phase is >= 0 and < 3)
