@@ -24,6 +24,8 @@ public readonly record struct GpuStressSample(double Seconds, int Phase, double 
 
 public static class GpuStress
 {
+    public const int PreviewWidth = 256;
+    public const int PreviewHeight = 144;
     public static async Task<VulkanAdapter[]> DiscoverAsync(string workerPath, CancellationToken token)
     {
         if (!File.Exists(workerPath)) return [];
@@ -50,7 +52,7 @@ public static class GpuStress
     }
 
     public static async Task<string> RunAsync(string workerPath, VulkanAdapter adapter, int seconds, double? temperatureLimit,
-        IProgress<GpuStressSample> progress, CancellationToken token)
+        IProgress<GpuStressSample> progress, CancellationToken token, IProgress<byte[]>? preview = null)
     {
         using var sensors = new LinuxHardwareReader("/sys");
 
@@ -69,7 +71,10 @@ public static class GpuStress
         }
 
         token.ThrowIfCancellationRequested();
-        using var worker = Start(workerPath, adapter.Id, seconds.ToString(CultureInfo.InvariantCulture));
+        var duration = seconds.ToString(CultureInfo.InvariantCulture);
+        using var worker = preview is null
+            ? Start(workerPath, adapter.Id, duration)
+            : Start(workerPath, adapter.Id, duration, "--preview");
         var error = worker.StandardError.ReadToEndAsync();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(seconds + 20));
@@ -82,6 +87,18 @@ public static class GpuStress
                 sampleDeadline.CancelAfter(TimeSpan.FromSeconds(5));
                 var line = await worker.StandardOutput.ReadLineAsync(sampleDeadline.Token).ConfigureAwait(false);
                 if (line is null) break;
+                if (line.StartsWith("P\t", StringComparison.Ordinal))
+                {
+                    const int pixelBytes = PreviewWidth * PreviewHeight * 4;
+                    if (preview is not null && line.Length == 2 + pixelBytes / 3 * 4)
+                    {
+                        var pixels = new byte[pixelBytes];
+                        if (Convert.TryFromBase64Chars(line.AsSpan(2), pixels, out var written) && written == pixels.Length)
+                            preview.Report(pixels);
+                    }
+                    continue;
+                }
+
                 var fields = line.Split('\t');
                 if (fields.Length != 3 ||
                     !double.TryParse(fields[0], CultureInfo.InvariantCulture, out var elapsed) ||

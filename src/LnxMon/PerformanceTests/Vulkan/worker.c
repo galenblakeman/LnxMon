@@ -219,7 +219,31 @@ static VkPipeline make_pipeline(VkDevice device, VkPipelineLayout layout)
     return pipeline;
 }
 
-static int run(Adapter adapter, long duration)
+enum { preview_width = WIDTH / 2, preview_height = HEIGHT / 2, preview_bytes = preview_width * preview_height * 4 };
+
+static void publish_preview(const unsigned char *pixels)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char frame[preview_bytes];
+    for (int y = 0; y < preview_height; ++y)
+        for (int x = 0; x < preview_width; ++x)
+            memcpy(frame + 4 * (y * preview_width + x), pixels + 4 * (2 * y * WIDTH + 2 * x), 4);
+
+    char encoded[2 + preview_bytes / 3 * 4 + 1] = {'P', '\t'};
+    for (int from = 0, to = 2; from < preview_bytes; from += 3, to += 4)
+    {
+        unsigned value = ((unsigned)frame[from] << 16) | ((unsigned)frame[from + 1] << 8) | frame[from + 2];
+        encoded[to] = alphabet[value >> 18];
+        encoded[to + 1] = alphabet[(value >> 12) & 63];
+        encoded[to + 2] = alphabet[(value >> 6) & 63];
+        encoded[to + 3] = alphabet[value & 63];
+    }
+    encoded[sizeof(encoded) - 1] = '\n';
+    fwrite(encoded, 1, sizeof(encoded), stdout);
+    fflush(stdout);
+}
+
+static int run(Adapter adapter, long duration, int preview)
 {
     float priority = 1;
     VkDeviceQueueCreateInfo queue_create = {
@@ -237,7 +261,8 @@ static int run(Adapter adapter, long duration)
     CHECK(vkCreateDevice(adapter.handle, &create, NULL, &device));
     VkQueue queue;
     vkGetDeviceQueue(device, adapter.queue_family, 0, &queue);
-    Image target = make_image(device, adapter.handle, WIDTH, HEIGHT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    Image target = make_image(device, adapter.handle, WIDTH, HEIGHT,
+                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (preview ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0));
     Image texture = make_image(device, adapter.handle, TEXTURE_SIZE, TEXTURE_SIZE,
                                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     VkSamplerCreateInfo sampler_create = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
@@ -312,7 +337,8 @@ static int run(Adapter adapter, long duration)
 
     const uint32_t texture_bytes = TEXTURE_SIZE * TEXTURE_SIZE * 4;
     VkBufferCreateInfo staging_create = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = texture_bytes, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = texture_bytes,
+        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | (preview ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0)
     };
     VkBuffer staging;
     CHECK(vkCreateBuffer(device, &staging_create, NULL, &staging));
@@ -358,12 +384,13 @@ static int run(Adapter adapter, long duration)
     CHECK(vkEndCommandBuffer(command));
     CHECK(vkQueueSubmit(queue, 1, &submit, fence));
     CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(5000000000)));
-    vkDestroyBuffer(device, staging, NULL);
-    vkFreeMemory(device, staging_memory, NULL);
+    if (preview)
+        CHECK(vkMapMemory(device, staging_memory, 0, WIDTH * HEIGHT * 4, 0, &mapped));
 
     double start = clock_seconds();
     double phase_start = start + 5;
     double last_report = start;
+    double last_preview = start - 1;
     int phase = -1;
     uint32_t frames = 0;
     uint32_t frame = 0;
@@ -399,12 +426,40 @@ static int run(Adapter adapter, long duration)
         vkCmdPushConstants(command, layout, push.stageFlags, 0, sizeof(constants), constants);
         vkCmdDraw(command, phase == 1 ? GEOMETRY_VERTICES : 3, 1, 0, 0);
         vkCmdEndRendering(command);
+        int capture = preview && now - last_preview >= 0.25;
+        if (capture)
+        {
+            transition(command, target.handle, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            VkBufferImageCopy readback = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                          .imageExtent = {WIDTH, HEIGHT, 1}};
+            vkCmdCopyImageToBuffer(command, target.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, 1, &readback);
+            VkBufferMemoryBarrier host_read = {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_HOST_READ_BIT, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .buffer = staging, .size = VK_WHOLE_SIZE
+            };
+            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, 0, NULL, 1, &host_read, 0, NULL);
+            transition(command, target.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                       VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        }
         CHECK(vkEndCommandBuffer(command));
         CHECK(vkQueueSubmit(queue, 1, &submit, fence));
         CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(2000000000)));
         ++frames;
+        if (capture)
+        {
+            publish_preview(mapped);
+            last_preview = now;
+        }
     }
 
+    if (preview) vkUnmapMemory(device, staging_memory);
+    vkDestroyBuffer(device, staging, NULL);
+    vkFreeMemory(device, staging_memory, NULL);
     vkDestroyFence(device, fence, NULL);
     vkDestroyCommandPool(device, commands, NULL);
     vkDestroyPipeline(device, pipeline, NULL);
@@ -423,7 +478,8 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     int list = argc == 2 && strcmp(argv[1], "--list") == 0;
     char *end = NULL;
-    long duration = argc == 3 ? strtol(argv[2], &end, 10) : 0;
+    int preview = argc == 4 && strcmp(argv[3], "--preview") == 0;
+    long duration = argc == 3 || preview ? strtol(argv[2], &end, 10) : 0;
     if (!list && (duration < 10 || duration > 600 || !end || *end)) return 2;
     VkApplicationInfo application = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LnxMon GPU Stress",
@@ -445,7 +501,7 @@ int main(int argc, char **argv)
         if (list) printf("%s\t%s\t%s\n", adapter.key, adapter.pci, adapter.name);
         else if (!strcmp(adapter.key, argv[1]))
         {
-            result = parent_gone() ? 0 : run(adapter, duration);
+            result = parent_gone() ? 0 : run(adapter, duration, preview);
             break;
         }
     }

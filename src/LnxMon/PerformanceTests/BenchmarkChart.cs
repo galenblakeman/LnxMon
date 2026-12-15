@@ -31,7 +31,7 @@ public sealed class BenchmarkChart : Control
         var foreground = Brush("MonitorText", Brushes.Gray);
         var grid = new Pen(foreground, 0.4);
         var plot = new Rect(47, 23, Bounds.Width - 60, Bounds.Height - 52);
-        var maxX = Math.Max(1, _series.Max(series => series.Points.LastOrDefault().X));
+        var maxX = Math.Max(0.001, _series.Max(series => series.Points.LastOrDefault().X));
         var maxY = Math.Max(0.01, _series.SelectMany(series => series.Points).Max(point => point.Value) * 1.05);
         for (var tick = 0; tick <= 4; tick++)
         {
@@ -41,7 +41,7 @@ public sealed class BenchmarkChart : Control
             context.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
             Label(context, (maxY * fraction).ToString("0.##"), new Point(1, y - 8), foreground);
             if (tick is 0 or 2 or 4)
-                Label(context, (maxX * fraction).ToString("0.#"), new Point(x - 8, plot.Bottom + 4), foreground);
+                Label(context, (maxX * fraction).ToString(maxX < 1 ? "0.###" : "0.#"), new Point(x - 8, plot.Bottom + 4), foreground);
         }
         Label(context, _verticalUnit, new Point(1, 0), foreground);
         Label(context, _horizontalUnit, new Point(plot.Left, Bounds.Height - 14), foreground);

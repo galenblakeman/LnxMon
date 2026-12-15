@@ -4,6 +4,7 @@ using System.Globalization;
 namespace MonCore.Linux.PerformanceTests;
 
 public sealed record DiskPass(double WriteRate, double ReadRate);
+public readonly record struct DiskThroughputSample(int Pass, bool IsWrite, double Seconds, double MegabytesPerSecond);
 
 public static class DiskBenchmark
 {
@@ -23,7 +24,7 @@ public static class DiskBenchmark
         "ntfs" or "ntfs3" or "jfs" or "bcachefs" or "nilfs2" or "reiserfs";
 
     public static async Task<DiskPass[]> RunAsync(string worker, string folder, int sizeMiB, int count,
-        IProgress<DiskPass> progress, CancellationToken token)
+        IProgress<DiskPass> progress, CancellationToken token, IProgress<DiskThroughputSample>? throughput = null)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         if (!File.Exists(worker)) throw new IOException("The bundled disk test worker is unavailable.");
@@ -43,7 +44,7 @@ public static class DiskBenchmark
             for (var index = 0; index < count; index++)
             {
                 token.ThrowIfCancellationRequested();
-                var pass = await MeasureAsync(worker, path, sizeMiB, token).ConfigureAwait(false);
+                var pass = await MeasureAsync(worker, path, sizeMiB, index + 1, throughput, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 progress.Report(passes[index] = pass);
             }
@@ -56,7 +57,8 @@ public static class DiskBenchmark
         }
     }
 
-    private static async Task<DiskPass> MeasureAsync(string worker, string directory, int sizeMiB, CancellationToken token)
+    private static async Task<DiskPass> MeasureAsync(string worker, string directory, int sizeMiB, int pass,
+        IProgress<DiskThroughputSample>? throughput, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(worker)
@@ -69,12 +71,21 @@ public static class DiskBenchmark
         };
 
         using var process = Process.Start(info) ?? throw new IOException("Could not start the disk test worker.");
-        var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromMinutes(5));
+        string[]? summary = null;
         try
         {
+            while (await process.StandardOutput.ReadLineAsync(deadline.Token).ConfigureAwait(false) is { } line)
+            {
+                var fields = line.Split('\t');
+                if (fields.Length == 2)
+                    summary = fields;
+                else if (fields.Length == 3 && fields[0] is "W" or "R" &&
+                    ParseRate(fields[1], out var seconds) && ParseRate(fields[2], out var rate))
+                    throughput?.Report(new(pass, fields[0] == "W", seconds, rate));
+            }
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -82,18 +93,16 @@ public static class DiskBenchmark
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             await process.WaitForExitAsync().ConfigureAwait(false);
-            await Task.WhenAll(output, error).ConfigureAwait(false);
+            await error.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             throw new TimeoutException("The disk test pass did not finish within five minutes.");
         }
 
         var detail = (await error.ConfigureAwait(false)).Trim();
-        var sample = (await output.ConfigureAwait(false)).Trim();
         if (process.ExitCode != 0)
             throw new IOException(detail.Length > 0 ? detail : "The disk test worker did not complete.");
 
-        var values = sample.Split('\t');
-        if (values.Length != 2 || !ParseRate(values[0], out var write) || !ParseRate(values[1], out var read))
+        if (summary is null || !ParseRate(summary[0], out var write) || !ParseRate(summary[1], out var read))
             throw new IOException("The disk test worker returned invalid measurements.");
         return new(write, read);
     }

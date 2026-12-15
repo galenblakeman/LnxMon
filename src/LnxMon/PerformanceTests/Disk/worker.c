@@ -30,6 +30,17 @@ static uint64_t timestamp(void)
     return (uint64_t)time.tv_sec * UINT64_C(1000000000) + (uint64_t)time.tv_nsec;
 }
 
+enum { sample_blocks = 16 };
+
+static void report_sample(char phase, int blocks, uint64_t elapsed, uint64_t *previous)
+{
+    const uint64_t interval = elapsed - *previous;
+    if (!interval) return;
+    printf("%c\t%.9f\t%.6f\n", phase, elapsed / 1e9, (double)blocks * block_size * 1000 / interval);
+    fflush(stdout);
+    *previous = elapsed;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2 || (strcmp(argv[1], "256") && strcmp(argv[1], "1024") && strcmp(argv[1], "2048")))
@@ -60,7 +71,7 @@ int main(int argc, char **argv)
         data[word] = random ^= random << 17;
     }
 
-    uint64_t write_ns = 0;
+    uint64_t write_ns = 0, previous_write = 0;
     for (int block = 0; block < blocks; ++block)
     {
         // Distinguish every 4 KiB page without timing buffer preparation.
@@ -74,6 +85,8 @@ int main(int argc, char **argv)
             if (written >= 0) errno = EIO;
             return failed("Write direct test file", 1);
         }
+        if ((block + 1) % sample_blocks == 0 && block + 1 < blocks)
+            report_sample('W', sample_blocks, write_ns, &previous_write);
     }
 
     const uint64_t flush_start = timestamp();
@@ -81,18 +94,22 @@ int main(int argc, char **argv)
     do { flushed = fdatasync(file); } while (flushed < 0 && errno == EINTR);
     if (flushed < 0) return failed("Flush direct test file", 0);
     write_ns += timestamp() - flush_start;
+    report_sample('W', sample_blocks, write_ns, &previous_write);
 
-    const uint64_t read_start = timestamp();
+    uint64_t read_ns = 0, previous_read = 0;
     for (int block = 0; block < blocks; ++block)
     {
+        const uint64_t start = timestamp();
         const ssize_t received = pread(file, buffer, block_size, (off_t)block * block_size);
+        read_ns += timestamp() - start;
         if (received != block_size)
         {
             if (received >= 0) errno = EIO;
             return failed("Read direct test file", 1);
         }
+        if ((block + 1) % sample_blocks == 0)
+            report_sample('R', sample_blocks, read_ns, &previous_read);
     }
-    const uint64_t read_ns = timestamp() - read_start;
     if (close(file) < 0) return failed("Close direct test file", 0);
     free(buffer);
     const double bytes = (double)blocks * block_size;

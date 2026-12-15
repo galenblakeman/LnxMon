@@ -17,7 +17,21 @@
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10" MinHeight="{Binding Viewport.Height, ElementName=PageScroll}">
           <StackPanel Spacing="8">
             <TextBlock x:Name="Description" TextWrapping="Wrap" />
-            <ContentControl x:Name="Setup" />
+            <Grid x:Name="SetupArea" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+              <ContentControl x:Name="Setup" Grid.ColumnSpan="2" />
+              <Border x:Name="GpuPreviewPanel" IsVisible="False" Background="{DynamicResource MonitorPlot}"
+                      BorderBrush="{DynamicResource MonitorDivider}" BorderThickness="1" CornerRadius="4" Padding="8"
+                      VerticalAlignment="Top">
+                <StackPanel Spacing="5">
+                  <TextBlock Text="GPU preview" FontWeight="SemiBold" />
+                  <Panel Height="144" MaxWidth="256">
+                    <Image x:Name="GpuPreview" Stretch="Uniform" AutomationProperties.Name="Rendered Vulkan workload" />
+                    <TextBlock x:Name="GpuPreviewHint" Text="The preview starts with the GPU test."
+                               TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </Panel>
+                </StackPanel>
+              </Border>
+            </Grid>
             <ContentControl x:Name="Readings" />
           </StackPanel>
           <Border Grid.Row="1" Background="{DynamicResource MonitorPlot}" BorderBrush="{DynamicResource MonitorDivider}"
@@ -26,6 +40,8 @@
               <WrapPanel ItemSpacing="16" LineSpacing="4">
                 <TextBlock x:Name="ChartHeading" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <ContentControl x:Name="ChartLegend" />
+                <ComboBox x:Name="DiskChartPass" MinWidth="110" IsVisible="False" AutomationProperties.Name="Chart pass"
+                          ToolTip.Tip="Select a disk test pass" />
               </WrapPanel>
               <Panel Grid.Row="1" MinHeight="135">
                 <local:BenchmarkChart x:Name="LiveChart" IsHitTestVisible="False" />

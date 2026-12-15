@@ -149,9 +149,18 @@ public partial class PerformanceTestsWindow : Window
         Footer.SizeChanged += (_, _) => PositionFooter();
         PageScroll.SizeChanged += (_, _) =>
         {
-            if (_displayedPage == 0) UpdateReadings(0);
+            if (_displayedPage == 0)
+            {
+                PositionGpuPreview();
+                UpdateReadings(0);
+            }
         };
         GpuLegend.Content = CreateLegend(_gpuPhases);
+        DiskChartPass.SelectionChanged += (_, _) =>
+        {
+            if (_displayedPage == 2) UpdatePrimaryChart(2);
+        };
+        Closed += (_, _) => ResetGpuPreview();
         Navigation.SelectionChanged += (_, _) => RefreshPage();
         Run.Click += async (_, _) => await RunOrStopAsync();
         AddHandler(KeyDownEvent, OnRunShortcut, RoutingStrategies.Tunnel);
@@ -200,20 +209,8 @@ public partial class PerformanceTestsWindow : Window
             ? "M-Lab collects and publishes your public IP address and test results. See measurementlab.net/privacy/."
             : "Cloudflare receives your public IP address and measurement traffic. See cloudflare.com/privacypolicy/.";
         _networkSetup.IsEnabled = _active != 3;
-        var series = _charts[page];
-        ChartHeading.Text = page switch
-        {
-            0 => "Utilization over time", 1 => "Bandwidth by pass", 2 => "Throughput by pass",
-            _ => "Throughput over time"
-        };
-        LiveChart.IsVisible = series.Any(line => line.Points.Count > 0);
-        ChartEmpty.IsVisible = !LiveChart.IsVisible;
-        ChartEmpty.Text = page < 2 ? "The chart starts with the test." : "Throughput appears when measurements are available.";
-        var legend = string.Join(" · ", series.Select(line =>
-            $"{line.Name} ({(line.Dash == null ? "solid" : line.Dash == DashStyle.Dash ? "dashed" : "dotted")})"));
-        var unit = page switch { 0 => "% utilization", 1 => "GB/s", 2 => "MB/s", _ => "Mbps" };
-        Avalonia.Automation.AutomationProperties.SetName(LiveChart, $"{legend}, {unit}");
-        LiveChart.Update(series, page is 1 or 2 ? "Pass" : "Seconds", unit);
+        UpdatePrimaryChart(page);
+        PositionGpuPreview();
         GpuPlot.IsVisible = page == 0 && _gpuPhases.Any(line => line.Points.Count > 0);
         GpuChart.Update(_gpuPhases, "Seconds", "Frames/s");
         UpdateReadings(page);
@@ -235,6 +232,25 @@ public partial class PerformanceTestsWindow : Window
             _ when _phase is not null => _phase,
             _ => "Running…"
         };
+    }
+
+    private void UpdatePrimaryChart(int page)
+    {
+        DiskChartPass.IsVisible = page == 2 && _diskSeries.Count > 0;
+        var series = page == 2 ? SelectedDiskSeries() : _charts[page];
+        ChartHeading.Text = page switch
+        {
+            0 => "Utilization over time", 1 => "Bandwidth by pass", 2 => "Throughput over time",
+            _ => "Throughput over time"
+        };
+        LiveChart.IsVisible = series.Any(line => line.Points.Count > 0);
+        ChartEmpty.IsVisible = !LiveChart.IsVisible;
+        ChartEmpty.Text = page < 2 ? "The chart starts with the test." : "Throughput appears when measurements are available.";
+        var legend = string.Join(" · ", series.Select(line =>
+            $"{line.Name} ({(line.Dash == null ? "solid" : line.Dash == DashStyle.Dash ? "dashed" : "dotted")})"));
+        var unit = page switch { 0 => "% utilization", 1 => "GB/s", 2 => "MB/s", _ => "Mbps" };
+        Avalonia.Automation.AutomationProperties.SetName(LiveChart, $"{legend}, {unit}");
+        LiveChart.Update(series, page == 1 ? "Pass" : page == 2 ? "Seconds from phase start" : "Seconds", unit);
     }
 
     private int FileSizeMiB => _diskSize.SelectedIndex switch { 1 => 1024, 2 => 2048, _ => 256 };
@@ -295,8 +311,18 @@ public partial class PerformanceTestsWindow : Window
         _phase = null;
         _results[page] = null;
         _readings[page] = null;
-        if (page == 0) _stressReadings = [];
-        if (page == 2) _completedDiskPasses = [];
+        if (page == 0)
+        {
+            _stressReadings = [];
+            ResetGpuPreview();
+        }
+        if (page == 2)
+        {
+            _completedDiskPasses = [];
+            _diskSeries.Clear();
+            DiskChartPass.ItemsSource = new[] { "Latest pass" };
+            DiskChartPass.SelectedIndex = 0;
+        }
         if (page == 3) _networkServer.Text = "—";
         foreach (var series in _charts[page]) series.Points.Clear();
         if (page == 0)
@@ -438,11 +464,15 @@ public partial class PerformanceTestsWindow : Window
             }
         }
 
+        var preview = new Progress<byte[]>(pixels =>
+        {
+            if (_run == cancellation && !cancellation.IsCancellationRequested) ShowGpuPreview(pixels);
+        });
         var workloads = new List<Task<string>>();
         if (mode != "GPU")
             workloads.Add(Supervise(() => Task.Run(() => CpuStress.RunAsync(seconds, cpuLimit, cpuProgress, combined.Token))));
         if (mode != "CPU")
-            workloads.Add(Supervise(() => Task.Run(() => GpuStress.RunAsync(BundledWorker.Vulkan.Value, adapter!, seconds, gpuLimit, gpuProgress, combined.Token))));
+            workloads.Add(Supervise(() => Task.Run(() => GpuStress.RunAsync(BundledWorker.Vulkan.Value, adapter!, seconds, gpuLimit, gpuProgress, combined.Token, preview))));
         var all = Task.WhenAll(workloads);
         try { await all; }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && all.IsCanceled) { }
@@ -503,12 +533,16 @@ public partial class PerformanceTestsWindow : Window
         {
             if (_run != cancellation) return;
             passes.Add(pass);
-            _charts[page][0].Points.Add(new(passes.Count, pass.ReadRate));
-            _charts[page][1].Points.Add(new(passes.Count, pass.WriteRate));
             ShowPasses();
             RefreshPage();
         });
-        var completed = await Task.Run(() => DiskBenchmark.RunAsync(BundledWorker.Disk.Value, folder, size, count, progress, cancellation.Token));
+        var throughput = new Progress<DiskThroughputSample>(sample =>
+        {
+            if (_run != cancellation || cancellation.IsCancellationRequested) return;
+            AddDiskSample(sample);
+        });
+        var completed = await Task.Run(() =>
+            DiskBenchmark.RunAsync(BundledWorker.Disk.Value, folder, size, count, progress, cancellation.Token, throughput));
         passes = completed.ToList();
         ShowPasses();
         return "Completed";
