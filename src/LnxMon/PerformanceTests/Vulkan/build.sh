@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --check-tools ]]; then
+    command -v glslangValidator >/dev/null
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    printf '#include <vulkan/vulkan.h>\nint main(void) { return 0; }\n' |
+        "${CC:-cc}" -x c - -o "$scratch/probe" -lvulkan
+    exit
+fi
+
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 output=${1:?Supply an output directory}
 mkdir -p "$output"

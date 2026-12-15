@@ -15,12 +15,7 @@ dotnet run --project src/LnxMon --no-restore
 
 Desktop checks use Linux X11. Native Wayland remains unverified. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
 
-The desktop release builds an architecture-specific Vulkan worker with a C11 compiler, `libvulkan-dev` and `glslang-tools`. For local testing, build it into the desktop output folder and then start the desktop:
-
-```sh
-bash src/LnxMon/PerformanceTests/Vulkan/build.sh src/LnxMon/bin/Debug/net10.0
-dotnet run --project src/LnxMon --no-restore
-```
+A native Linux Debug build automatically compiles and embeds the Vulkan worker when a C compiler, `libvulkan-dev`, and `glslang-tools` are available. The build prints a warning when those tools are missing. Desktop release packaging builds the worker for each target architecture.
 
 A local Linux build embeds the disk worker automatically when `cc` is available. The release embeds both workers so the portable archive still contains one executable. The Vulkan worker needs the Vulkan loader and a hardware Vulkan 1.3 graphics driver. For a smoke check, run the Vulkan worker with `--list` and confirm that software devices are excluded. From the desktop, verify that CPU and GPU samples continue when you switch to another test, that Stop owns the run slot through cleanup, and that Stop and close closes the window after the worker exits.
 

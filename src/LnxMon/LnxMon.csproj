@@ -33,6 +33,25 @@
                         Condition="Exists('$(IntermediateOutputPath)lnxmon-disk-worker')" />
     </ItemGroup>
   </Target>
+  <Target Name="CompileLocalVulkanWorker"
+          Inputs="$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/build.sh;$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/worker.c;$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/workload.vert;$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/workload.frag"
+          Outputs="$(IntermediateOutputPath)vulkan/lnxmon-vulkan-worker">
+    <Exec Command="bash &quot;$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/build.sh&quot; --check-tools"
+          IgnoreExitCode="true" StandardOutputImportance="Low" StandardErrorImportance="Low">
+      <Output TaskParameter="ExitCode" PropertyName="VulkanToolsExitCode" />
+    </Exec>
+    <Exec Condition="'$(VulkanToolsExitCode)' == '0'"
+          Command="bash &quot;$(MSBuildProjectDirectory)/PerformanceTests/Vulkan/build.sh&quot; &quot;$(IntermediateOutputPath)vulkan&quot;" />
+    <Warning Condition="'$(VulkanToolsExitCode)' != '0'"
+             Text="GPU stress testing in a Debug build requires a C compiler, Vulkan development headers and library, and glslangValidator. Packaged releases already include the Vulkan worker." />
+  </Target>
+  <Target Name="EmbedLocalVulkanWorker" BeforeTargets="AssignTargetPaths" DependsOnTargets="CompileLocalVulkanWorker"
+          Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$(Configuration)' == 'Debug' And '$(DesignTimeBuild)' != 'true' And '$(LnxMonVulkanWorker)' == '' And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == '$(NETCoreSdkRuntimeIdentifier)')">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)vulkan/lnxmon-vulkan-worker" LogicalName="LnxMon.VulkanWorker"
+                        Condition="Exists('$(IntermediateOutputPath)vulkan/lnxmon-vulkan-worker')" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
