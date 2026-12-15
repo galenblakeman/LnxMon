@@ -1,8 +1,8 @@
 # LnxMon parity status
 
-## Current status · December 14, 2026
+## Current status · December 15, 2026
 
-Local main at `76514b2` plus the [X11 follow-up](comparison/native-linux-followup-2026-12-14.md) changes builds **6.1.2** with Avalonia 12.1.4 and MonCore 6.1.1-shared.2. GitHub published [6.1.2](https://github.com/galenblakeman/LnxMon/releases/tag/v6.1.2) from the earlier tag at `944a946`. Later local changes include single-file portable builds, background collection and live chart backfill, and the desktop Performance Tests window.
+The source version is **6.2.0** with Avalonia 12.1.4 and MonCore 6.1.1-shared.2. Since [6.1.2](https://github.com/galenblakeman/LnxMon/releases/tag/v6.1.2), the project has added single-file portable builds, opt-in background collection, live chart backfill and [desktop performance tests](APP.md#run-performance-tests) with Vulkan previews and per-pass disk charts. The [December 14 X11 follow-up](comparison/native-linux-followup-2026-12-14.md) records the earlier desktop checks.
 
 The dashboard now initializes both chevrons on first launch. Short Jobs plots separate the network scale from the traces and reduce tick density. The December 12 work covered Preferences ownership, Overview network readings, inventory context, inline History snapshots and saved Connections coverage. The [desktop checks](DEVELOPMENT.md#desktop-regression-checks) exercise both themes separately from the 382 Linux core, CLI and MCP tests. Audited locked restore and x64 packaging passed. Native Wayland, WSLg retesting, screen readers, physical hardware accuracy and broader distribution coverage remain open.
 

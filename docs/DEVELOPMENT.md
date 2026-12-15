@@ -44,7 +44,7 @@ In Dark and Light it checks both collapse buttons on first display, after collap
 1. Set the stable version in `Directory.Build.props` and run the **Linux release**
    workflow on the branch to rehearse the build. It runs tests and builds, checksums
    and smoke-tests both package formats on native Linux x64 and ARM64 runners.
-2. Once the release commit is on GitHub, push its matching tag, such as `v6.1.0`.
+2. Once the release commit is on GitHub, push its matching tag, such as `v6.2.0`.
    The workflow signs build provenance for all assets with GitHub Artifact
    Attestations and verifies it before creating the draft. A mismatch
    between the tag and the project version fails validation.
@@ -67,11 +67,11 @@ instructions to their manager. Flatpak and Snap are detected at runtime.
 ## Verify release assets
 
 In a directory containing the downloaded release assets, use an authenticated
-GitHub CLI to verify the build provenance and both checksum manifests.
+GitHub CLI to verify the build provenance and both checksum manifests. Set `tag` to the version you downloaded.
 
 ```sh
 repo=galenblakeman/LnxMon
-tag=v6.1.0
+tag=v6.2.0
 (
     set -e
     for asset in ./*.tar.gz ./*.deb ./SHA256SUMS-*.txt; do

@@ -6,12 +6,11 @@ Find out what is slowing down your Linux system. LnxMon puts CPU, memory, disk, 
 
 ![LnxMon dashboard showing resource gauges, recent activity and a ranked demonstration process](docs/example/dashboard.png)
 
-## What’s new in 6.1.0
+## What’s new in 6.2.0
 
-- The desktop adds Small multiples and Compact layouts, an optional ICMP probe in Trends, and automatic capture rules for applications and systemd services.
-- The terminal Connections view combines owned endpoints and TCP traffic. Press R to show observed byte totals for the accounting run or the last 1, 5 or 30 minutes.
-- The MCP server adds performance buckets with per-metric coverage, calendar usage queries, and centered paging around the selected moment of a saved incident.
-- Hardware monitoring adds fan channel selection and shows supported AMD CPU temperatures and GPU clocks.
+- [Keep collecting while the desktop is closed](docs/example/README.md#review-activity-while-the-desktop-was-closed). The optional user service saves up to seven days of minute trends. Reopen LnxMon on the same boot to see up to an hour of recent resource readings on the live chart.
+- [Run performance tests](docs/APP.md#run-performance-tests) from **Tools**. Watch CPU utilization and a Vulkan GPU preview, measure memory bandwidth and latency, [compare disk passes](docs/example/README.md#compare-disk-passes), or test your internet connection.
+- Each portable archive now contains a single executable. Extract it and move it to the directory where you want to run it.
 
 ## Other platforms
 

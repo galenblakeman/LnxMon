@@ -205,7 +205,7 @@
           "Avalonia.Desktop": "[12.1.4, )",
           "Avalonia.Themes.Fluent": "[12.1.4, )",
           "MonCore": "[6.1.1-shared.2, 6.1.1-shared.2]",
-          "MonCore.Linux": "[6.1.2, )"
+          "MonCore.Linux": "[6.2.0, )"
         }
       },
       "moncore.linux": {

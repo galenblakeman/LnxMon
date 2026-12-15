@@ -10,7 +10,7 @@ Portable and source builds can check the stable GitHub feed under **Preferences 
 
 ## Check current activity
 
-Gauges show the latest resource readings above the chart. Choose Overlay, Small multiples, Heatmap, Logical processors, Temperatures or a resource focus from **Chart**. Use the cog to select resources and the 2m, 10m, 30m and 60m chips to change the live chart window. Longer windows fill as observations arrive. **Pause** holds the displayed chart while collection continues.
+Gauges show the latest resource readings above the chart. Choose Overlay, Small multiples, Heatmap, Logical processors, Temperatures or a resource focus from **Chart**. Use the cog to select resources and the 2m, 10m, 30m and 60m chips to change the live chart window. Longer windows fill as observations arrive. [Background collection](#background-collection) can fill gaps from earlier in the same boot. **Pause** holds the displayed chart while collection continues.
 
 Left-click a recorded interval in any resource chart layout to open a snapshot. On the live chart, the dashboard holds the selected readings while sampling continues. In **Logical processors**, click within a processor's plot to include its individual reading. Use **Copy Snapshot** to copy the timestamp and readings, or **Return to live** to resume the dashboard.
 
@@ -52,6 +52,10 @@ Open **Tools → Performance Tests…**. The sidebar uses **CPU/GPU**, **Memory*
 | Memory | Single-threaded read, write and copy bandwidth and dependent-load latency. Two 256 MiB buffers require at least 2 GiB available to the process. |
 | Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. The plot shows read and write throughput from each phase’s start. Overlay all passes, follow the latest pass, or choose a specific pass. Highlight a pass from the legend to compare it with the others. Write timing includes the flush. Defaults are 256 MiB and three passes. |
 | Network | Download, upload and latency using M-Lab NDT7 or Cloudflare HTTPS after you accept the selected provider's disclosure. Read each provider’s Privacy and Terms links before consenting. Download and upload use independent chart scales, and the two providers measure latency differently. |
+
+For comparable results, keep the workload settings and power profile the same between runs. Save the readings with **Copy result** before closing the window. See [Compare disk passes](example/README.md#compare-disk-passes) for a worked example.
+
+If the GPU option is unavailable, check for a hardware Vulkan 1.3 device, its driver and the Vulkan loader. Software adapters are excluded. For source builds, check that the [Vulkan worker was built](DEVELOPMENT.md).
 
 ## Customize the monitor
 
@@ -100,6 +104,13 @@ XDG Startup follows the [Desktop Application Autostart Specification](https://sp
 
 ## Background collection
 
-The LnxMon desktop Debian package makes **Preferences → Background Collection** available on a systemd desktop. Enable **Collect resource history when LnxMon is closed** and click **Save**. The user service samples machine resources every two seconds and keeps up to seven days of minute trends. It continues when the desktop closes. Collection after sign-out depends on whether the system keeps your user service manager running.
+The desktop Debian package installs a systemd user service. In **File → Preferences → Background Collection**, enable **Collect resource history when LnxMon is closed** and click **Save**. Check for **Collecting** and a recent reading. The service samples every two seconds. Collection after sign-out depends on whether your user service manager keeps running. For a portable installation, you can [run the collector from a terminal](CLI.md#background-collection).
 
-Use **Open background trends** or select **Background** in Trends to see committed observations. Sleep and other collection interruptions show as gaps. Hardware readings depend on what the user service can access. When you reopen LnxMon during the same boot, the live chart fills the time it was closed with up to one hour of recent background resource readings. The latest few seconds can appear after the next checkpoint. Process details are available for desktop observations. Disabling collection keeps the saved archives. **Clear background history** deletes both background archives and restarts collection if it was running.
+| Where to look | What you can recover |
+| --- | --- |
+| Live chart | Up to one hour of recent resource readings from the same boot. The last few seconds may appear after the next checkpoint. |
+| **Open background trends** or **Trends → Background** | Up to seven days of saved minute summaries. Sleep and collection interruptions leave gaps. Hardware readings depend on the service’s access to sensors. |
+
+Background samples do not include process details or add to daily Usage totals. Keep the desktop open for [automatic captures](#capture-and-export-evidence) with process evidence.
+
+Turning collection off preserves both background archives. **Clear background history** deletes both and restarts collection if it was running.

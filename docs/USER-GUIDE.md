@@ -14,6 +14,8 @@
 | --- | --- | --- | --- |
 | Check a slowdown now | [Review live activity](APP.md#check-current-activity) | [Snapshot or diagnose](CLI.md#query-live-activity) | [Ask for a diagnosis](MCP.md#start-with-a-symptom) |
 | Look back at a spike | [History and Trends](APP.md#inspect-history-and-trends) | [Query saved evidence](CLI.md#query-saved-evidence) | [Check recorder coverage and history](MCP.md#saved-evidence) |
+| Review resources while the desktop was closed | [Enable background collection](APP.md#background-collection) | [Query the background archive](CLI.md#background-collection) | [Check background coverage](MCP.md#background-trends) |
+| Benchmark this machine | [Run performance tests](APP.md#run-performance-tests) · [Compare disk passes](example/README.md#compare-disk-passes) | — | — |
 | Keep the next occurrence | [Automatic captures](APP.md#capture-and-export-evidence) | [Record or watch](CLI.md#record-and-watch) | [Record or watch](MCP.md#record-and-watch) |
 | Find who is sending data | [Enable per-app TCP accounting](APP.md#enable-per-app-tcp-accounting) | [Monitor connections and traffic](CLI.md#monitor-connections-and-tcp-traffic) | [Request TCP evidence](MCP.md#live-tools) |
 | Compare intermittent network lag | [Run an ICMP probe in Trends](APP.md#inspect-history-and-trends) | [Compare TCP traffic windows](CLI.md#monitor-connections-and-tcp-traffic) | [Check saved resource trends](MCP.md#saved-evidence) |

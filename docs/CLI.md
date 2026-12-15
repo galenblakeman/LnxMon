@@ -144,10 +144,20 @@ Export kinds are `resources` and `processes`. Export writes the full saved incid
 - If live readings are unavailable, check access to `/proc` and `/sys` and give counter-based rates time to warm up.
 - If `services --user` returns unavailable, check that the current user has a reachable systemd user manager.
 - If an archive query is empty, verify the range, time zone and state directory of the desktop that recorded it.
-- For upgrades, install the new Debian package or extract a complete new portable bundle. See [build and release](DEVELOPMENT.md) for local package checks.
+- For upgrades, install the new Debian package or replace the portable executable with the one from the new archive. See [build and release](DEVELOPMENT.md) for local package checks.
 
 ## Background collection
 
-The desktop Debian package installs the opt-in `lnxmon-collector.service` user unit. Enable it from desktop Preferences or run `systemctl --user enable --now lnxmon-collector.service`. Stop and disable it with `systemctl --user disable --now lnxmon-collector.service`. The service runs `lnxmon --collect` and writes to `lnxmon/background/trends.json.gz` under the service's XDG state directory. Configure the same `XDG_STATE_HOME` for the desktop and user manager if you override it. The default state directory is `~/.local/state`.
+Choose one collector per state directory.
 
-To query the last hour of completed CPU trend minutes, run `lnxmon-cli history trends --hours 1 --metrics cpu --file PATH`. Use `lnxmon-cli collect` to run a foreground collector from the CLI. Only one collector can write to a state directory at a time.
+- **Desktop Debian package.** Enable the [background service](APP.md#background-collection) in Preferences or run `systemctl --user enable --now lnxmon-collector.service`. Check it with `systemctl --user status lnxmon-collector.service`. To stop it and disable future starts, run `systemctl --user disable --now lnxmon-collector.service`.
+- **CLI only.** Run `lnxmon-cli collect` in the foreground. Leave it running for a few minutes, then press Ctrl+C to save and stop. This works without the desktop package.
+
+Read CPU and memory for the last hour of completed UTC minutes. Use the same `XDG_STATE_HOME` as the collector. If you customized it, check that the systemd user manager and your shell agree.
+
+```sh
+archive="${XDG_STATE_HOME:-$HOME/.local/state}/lnxmon/background/trends.json.gz"
+lnxmon-cli history trends --hours 1 --metrics Cpu,MemoryPercent --file "$archive" --format json
+```
+
+Check each metric’s `observedSeconds` and `coverage` before comparing averages or peaks. A new recording may have no completed minutes yet. Omit `--file` to query regular desktop trends. Use [watch recording](#keep-watch-history-and-trends) if you need process samples too.

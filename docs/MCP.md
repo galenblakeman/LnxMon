@@ -4,7 +4,7 @@
 
 ## Install and register
 
-Use the x64 or ARM64 `LnxMon-Mcp` tarball or `lnxmon-mcp` Debian package from [GitHub Releases](https://github.com/galenblakeman/LnxMon/releases). Extract the complete tarball into a stable directory, or install the Debian package. Register its absolute executable path with a local stdio client.
+Use the x64 or ARM64 `LnxMon-Mcp` tarball or `lnxmon-mcp` Debian package from [GitHub Releases](https://github.com/galenblakeman/LnxMon/releases). Extract the single executable into a stable directory, or install the Debian package. Register its absolute executable path with a local stdio client.
 
 ```sh
 codex mcp add lnxmon -- /absolute/path/to/lnxmon-mcp
@@ -16,7 +16,7 @@ claude mcp add --scope user --transport stdio lnxmon -- /absolute/path/to/lnxmon
 claude mcp list
 ```
 
-Start a new client session after registration. For a source build, use `dotnet` as the command and the absolute path to `src/LnxMon.Mcp/bin/Debug/net10.0/lnxmon-mcp.dll` as its argument. Use the .NET version selected by [global.json](../global.json). A packaged host includes the runtime. To upgrade a portable server, replace the complete bundle and reconnect the client.
+Start a new client session after registration. For a source build, use `dotnet` as the command and the absolute path to `src/LnxMon.Mcp/bin/Debug/net10.0/lnxmon-mcp.dll` as its argument. Use the .NET version selected by [global.json](../global.json). A packaged host includes the runtime. To upgrade a portable server, replace the executable and reconnect the client.
 
 A client using the common `mcpServers` layout can configure:
 
@@ -79,6 +79,14 @@ Usage accepts `sort` values `cpu-time`, `io`, `gpu-time`, `processes` and `last-
 | `diagnose_system` | `symptom` accepts `slow` (default), `crash`, or `freeze`. Crash and freeze queries accept an optional `application` filter and use 30 days of journal records or ±15 seconds around `incidentUtc`. Timestamp diagnosis can search a `captureFolder` and include retained MCP observations. Use `includeNames: false` to withhold application, unit, contributor, and device names. |
 
 Timestamp bounds include an explicit UTC offset or Z. Saved history and trends use an inclusive start and exclusive end. Archive tools with a `filePath` parameter accept an absolute local path. They use standard desktop files by default. The detailed checkpoint is current-boot evidence.
+
+### Background trends
+
+To investigate a period when the desktop was closed, use the [background collector](CLI.md#background-collection) archive. Its default location is `~/.local/state/lnxmon/background/trends.json.gz`. Supply the expanded absolute path as `filePath` on **each** call. If the collector uses a custom `XDG_STATE_HOME`, substitute that directory for `~/.local/state`.
+
+> Check the background archive with `get_recorder_status`. Then call `get_resource_trends` on the same file with `metric: Cpu` and `hours: 1`. Report the busiest observed minute, its UTC timestamp and the coverage for the hour. Flag any gaps.
+
+The archive contains resource summaries. To attribute a spike to a process, look for an overlapping detailed desktop recording or saved incident.
 
 ## Crash and hang evidence
 

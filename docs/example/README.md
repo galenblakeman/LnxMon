@@ -4,6 +4,8 @@
 
 - [Find the process behind recent activity](#find-the-process-behind-recent-activity)
 - [Look back at a spike](#look-back-at-a-spike)
+- [Review activity while the desktop was closed](#review-activity-while-the-desktop-was-closed)
+- [Compare disk passes](#compare-disk-passes)
 - [Capture the next spike](#capture-the-next-spike)
 - [Check connection coverage](#check-connection-coverage)
 - [Review activity after an app exits](#review-activity-after-an-app-exits)
@@ -28,6 +30,22 @@
 ![LnxMon History with a selected observation and its resource snapshot](history.png)
 
 Press **F7** to open **History**. Select a row in the retained observations or move the slider to inspect a moment. Use the incident metric when choosing which resource to emphasize, and **Save incident** to keep the recording. If detailed history has aged out, use **Trends** for minute summaries. [History and capture guide](../APP.md#inspect-history-and-trends)
+
+## Review activity while the desktop was closed
+
+1. On a systemd desktop with the LnxMon Debian package, open **File → Preferences → Background Collection**. Enable **Collect resource history when LnxMon is closed** and save. Reopen preferences and check for **Collecting** and a recent reading.
+2. Close LnxMon for a few minutes while you run a familiar workload, such as a project build. Stay signed in. Reopen LnxMon and select **10m** on the live chart to see the interval.
+3. In **Trends**, choose **Background**. Compare the CPU peak with the minute average and check how much of the interval was observed. A short burst can raise the peak with little effect on the average.
+
+The collector records machine resources. To identify a process next time, leave the desktop open and [set a capture rule](#capture-the-next-spike). You can also read the background archive from the [CLI](../CLI.md#background-collection) or [MCP](../MCP.md#background-trends).
+
+## Compare disk passes
+
+1. Open **Tools → Performance Tests… → Disk**. Choose a writable folder on the filesystem you want to measure. Check free space and planned writes. The default three passes write 768 MiB in total using a 256 MiB temporary file.
+2. Choose **Start test**. Follow **Latest pass** during the run, then switch to **All passes** and highlight a pass in the legend. Each read or write curve starts at zero seconds for that phase.
+3. Compare **Median read** and **Median write** with the individual rates in **Copy result**. If one pass is much slower, repeat with the same settings when other disk activity is low.
+
+The test uses direct I/O and includes the flush in write timing. If the filesystem rejects direct I/O, choose another supported filesystem. [Performance test guide](../APP.md#run-performance-tests)
 
 ## Capture the next spike
 
@@ -112,7 +130,7 @@ With MCP registered, ask your agent to call `diagnose_system` with `symptom: cra
 
 ## Regenerate the screenshots
 
-The gallery was captured on Linux x64 in an isolated X11 display. The activity was sampled from a real test host with a short demonstration workload. Screenshot readings and background process names vary by host. The screenshots illustrate the interface and workflow. Use [native verification](../PARITY.md#native-verification) for hardware acceptance results.
+The gallery was captured on Linux x64 in an isolated X11 display. The activity was sampled from a real test host with a short demonstration workload. Screenshot readings and background process names vary by host. The screenshots illustrate the interface and workflow. Use [native verification](../PARITY.md#historical-native-verification--december-7) for hardware acceptance results.
 
 1. Build or extract the desktop and CLI programs. Open the desktop in a test Linux graphical session. Set `XDG_STATE_HOME` to a fresh temporary directory for the app launch if you want an empty history and default preferences.
 2. From the repository root, start the example workload under a recognizable process name. The script runs for 150 seconds by default and sends only loopback TCP traffic.
