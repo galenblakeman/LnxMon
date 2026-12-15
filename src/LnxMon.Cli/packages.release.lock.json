@@ -2,15 +2,53 @@
   "version": 1,
   "dependencies": {
     "net10.0": {
+      "MonCore.Terminal": {
+        "type": "Direct",
+        "requested": "[6.1.1-shared.2, 6.1.1-shared.2]",
+        "resolved": "6.1.1-shared.2",
+        "contentHash": "OXKBd1LhhR2IoAJAtIT+9hveJLNjRIZQuArECAPjnR3d/Qi3UZBx1bqPxMNLcvS2zeQxPq60mU1Yd6y2e9CA7Q==",
+        "dependencies": {
+          "MonCore.Headless": "[6.1.1-shared.2]",
+          "Spectre.Console": "0.57.2",
+          "System.CommandLine": "2.0.15"
+        }
+      },
       "MonCore": {
         "type": "Transitive",
-        "resolved": "6.0.2-macos.1",
-        "contentHash": "GnBvxzGRnwrY38zWwM9uv158tcI4cIDnSfRbOeGnnYBz4ol1NEhpRYQoZuGXLJh5dRwR3x3RTk3IvZMaPlhlZA=="
+        "resolved": "6.1.1-shared.2",
+        "contentHash": "p2Teo8VefcmEGvkw0eNrFx/6iPLwyFTFoIexHmPKQuRMqxUK/r+ELgbApBc3OfUlTFsBEZAMYSGbqDn1qOrChA=="
+      },
+      "MonCore.Headless": {
+        "type": "Transitive",
+        "resolved": "6.1.1-shared.2",
+        "contentHash": "oqiJn0geoKxydWxcXGBkeN5awDCFZITQMzcFugx9Xop5/2M++Pg6BfJn6pVa8eHICwEFIFxr96dMxH4CX3a+5g==",
+        "dependencies": {
+          "MonCore": "[6.1.1-shared.2]"
+        }
+      },
+      "Spectre.Console": {
+        "type": "Transitive",
+        "resolved": "0.57.2",
+        "contentHash": "wzsB+P9i6F9G+cFOJxRotCiQWNSzZVAMxi8YMiHlGXXU1JLMXGp7zSSqBMmROZS2bzpK5jk+Saa7Evp8HwqhKg==",
+        "dependencies": {
+          "Spectre.Console.Ansi": "0.57.2"
+        }
+      },
+      "Spectre.Console.Ansi": {
+        "type": "Transitive",
+        "resolved": "0.57.2",
+        "contentHash": "Y1+u73shwP+JYHmrkdN6bSt2kaGBEAafhi2nrecczbXdFRey+k7J/WF9YPfcB0rqivv2S8fmif6FSBq9m/AFvw=="
+      },
+      "System.CommandLine": {
+        "type": "Transitive",
+        "resolved": "2.0.15",
+        "contentHash": "zsnY7Ex2dPmbS/Nrg5RUKJFCEMbHeP9TdzmTJrsNh59mgr8ulba1SHmE1SVgmVqivvr79kV1GAlInC44F4ggEg=="
       },
       "moncore.linux": {
         "type": "Project",
         "dependencies": {
-          "MonCore": "[6.0.2-macos.1, 6.0.2-macos.1]"
+          "MonCore": "[6.1.1-shared.2, 6.1.1-shared.2]",
+          "MonCore.Headless": "[6.1.1-shared.2, 6.1.1-shared.2]"
         }
       }
     },

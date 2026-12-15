@@ -7,6 +7,13 @@ namespace MonCore.Linux.Tests;
 [Platform(Include = "Linux")]
 public sealed class CliDashboardTests
 {
+    [Test]
+    public void PanelTextStripsTerminalAndBidiControlsBeforeClippingToCells()
+    {
+        var panels = new ResourcePanels(color: false, ascii: false);
+        Assert.That(panels.Style("\u001bA\u202e界BC", ResourcePanels.Default, 4), Is.EqualTo("A界…"));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task WatchRendersViewsAndAppliesKeyboardCommands(bool color)

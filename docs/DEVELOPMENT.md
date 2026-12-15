@@ -13,7 +13,7 @@ dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore
 dotnet run --project src/LnxMon --no-restore
 ```
 
-Desktop checks use Linux X11. Native Wayland remains unverified. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
+Desktop checks use Linux X11. Native Wayland remains unverified. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore packages are in `dependencies/packages`.
 
 A native Linux Debug build automatically compiles and embeds the Vulkan worker when a C compiler, `libvulkan-dev`, and `glslang-tools` are available. The build prints a warning when those tools are missing. Desktop release packaging builds the worker for each target architecture.
 
@@ -54,7 +54,8 @@ In Dark and Light it checks both collapse buttons on first display, after collap
 
 Run `bash packaging/build-release.sh linux-x64` or substitute `linux-arm64` to
 build locally. Assets go under `artifacts/releases/<runtime>`. Use a matching
-Linux desktop or Xvfb for `bash packaging/smoke-release.sh linux-x64`. Run
+Linux desktop with `bash packaging/smoke-release.sh linux-x64 --current-display`
+or omit `--current-display` to use Xvfb. Run
 `bash packaging/smoke-headless.sh linux-x64` to check the CLI and MCP tarballs
 and extracted Debian packages without a display. The release dependency locks
 under `src` cover both Linux runtimes.
@@ -88,4 +89,35 @@ with its filename and the matching release tag.
 
 ## Dependency provenance
 
-`MonCore 6.0.2-macos.1` was copied from the sibling MacMon pinned local feed. Its package SHA-256 is `DC5F7A8BDA37D0E11172ED96CA99ADF29172AEE8FFAC5DF1411A0BA2CB116437`. MacMon's new-core handoff was still awaiting complete native validation when this pin was made. Replace this package only with a separately versioned, validated shared build; do not reuse its identity for different bytes.
+LnxMon consumes **MonCore, MonCore.Headless and MonCore.Terminal 6.1.1-shared.2**.
+The [WinMon source](https://github.com/galenblakeman/WinMon/tree/37d859f77c6311060f4e56adca882ec7a80b1cb9)
+was packaged on Windows with SDK 10.0.405. Copy the original archives from
+[artifact commit d529177fa9b3d9d2ba5fac3f71a890545bfadaba](https://github.com/galenblakeman/WinMon/tree/d529177fa9b3d9d2ba5fac3f71a890545bfadaba/handoff/shared-moncore/6.1.1-shared.2)
+to `dependencies/packages`. The unchanged [upstream manifest](../dependencies/shared-packages.json)
+records SHA-256 and Base64 SHA-512 for each package, including the unused MonCore.Mcp.
+Check both digests before updating references. Never repack an existing identity.
+The previous `MonCore 6.0.2-macos.1` from MacMon remains available with SHA-256
+`dc5f7a8bda37d0e11172ed96ca99adf29172aee8ffac5df1411a0ba2cb116437`.
+
+For an intentional update, refresh the exact project references, source mappings,
+manifest and both sets of locks together. Run the locked build above after refreshing.
+
+```sh
+dotnet restore LnxMon.slnx --force-evaluate -m:1
+for host in LnxMon LnxMon.Cli LnxMon.Mcp; do
+  project="src/$host/$host.csproj"
+  dotnet restore "$project" --force-evaluate -p:LnxMonReleaseBuild=true -p:SelfContained=true
+  dotnet restore "$project" --locked-mode -p:LnxMonReleaseBuild=true -p:SelfContained=true
+done
+```
+
+Headless groups processes with exact Unix paths and checks PID lifetimes. Linux
+keeps name/PID filtering, per-sample sorting, device selection and opt-in TCP
+collection. MonitorSession owns sampling. The Linux hosts retain their observation
+windows, explicit gaps and boot-scoped state. Terminal clips and sanitizes dashboard
+text. Linux graphs stop at device changes and preserve unreadable intervals.
+
+The Linux MCP server counts the entire UTF-8 JSON-RPC envelope against 256 KiB
+and trims timestamp groups together to preserve exclusive cursors. MonCore.Mcp
+counts only the tool result. A shared budget that accepts an envelope size callback
+would let Linux reuse the loop without weakening the wire limit.
