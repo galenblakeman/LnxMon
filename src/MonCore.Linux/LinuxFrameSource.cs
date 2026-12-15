@@ -594,7 +594,7 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         Counter(left) is { } first && Counter(right) is { } second && first <= ulong.MaxValue - second
             ? first + second : null;
 
-    private static RawCpu ParseCpu(string line)
+    internal static RawCpu ParseCpu(string line)
     {
         var counters = line.AsSpan();
         Span<Range> fields = stackalloc Range[10];

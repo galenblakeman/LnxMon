@@ -48,10 +48,10 @@ Open **Tools → Performance Tests…**. The sidebar uses **CPU/GPU**, **Memory*
 
 | Test | What it measures |
 | --- | --- |
-| CPU/GPU | CPU arithmetic throughput and optional offscreen Vulkan shader, geometry and texture throughput on one hardware Vulkan 1.3 adapter. The GPU preview shows frames from the selected adapter during a GPU run. CPU is the default. Optional temperature limits require an available sensor for the processor being tested. |
+| CPU/GPU | CPU arithmetic throughput and optional offscreen Vulkan shader, geometry and texture throughput on one hardware Vulkan 1.3 adapter. The CPU preview shows utilization by logical processor, and the GPU preview shows frames from the selected adapter. The chart overlays available temperatures and any configured stop limits. CPU is the default. Optional temperature limits require an available sensor for the processor being tested. |
 | Memory | Single-threaded read, write and copy bandwidth and dependent-load latency. Two 256 MiB buffers require at least 2 GiB available to the process. |
-| Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. The plot shows read and write throughput from each phase’s start. Use the pass selector to inspect a pass after it appears. Write timing includes the flush. Defaults are 256 MiB and three passes. |
-| Network | Download, upload and latency using M-Lab NDT7 or Cloudflare HTTPS after you accept the selected provider's disclosure. The two providers measure latency differently. |
+| Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. The plot shows read and write throughput from each phase’s start. Overlay all passes, follow the latest pass, or choose a specific pass. Highlight a pass from the legend to compare it with the others. Write timing includes the flush. Defaults are 256 MiB and three passes. |
+| Network | Download, upload and latency using M-Lab NDT7 or Cloudflare HTTPS after you accept the selected provider's disclosure. Read each provider’s Privacy and Terms links before consenting. Download and upload use independent chart scales, and the two providers measure latency differently. |
 
 ## Customize the monitor
 

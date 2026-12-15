@@ -25,7 +25,7 @@ public partial class PerformanceTestsWindow : Window
         [new("Read", "MonitorMemory", null), new("Write", "MonitorDisk", DashStyle.Dash),
             new("Copy", "MonitorGpu", DashStyle.Dot)],
         [new("Read", "MonitorDisk", null), new("Write", "MonitorGpu", DashStyle.Dash)],
-        [new("Download", "MonitorNetwork", null), new("Upload", "MonitorMemory", DashStyle.Dash)]
+        [new("Download (left)", "MonitorNetwork", null), new("Upload (right)", "MonitorMemory", DashStyle.Dash) { RightAxis = true }]
     ];
     private readonly string?[] _outcomes = new string?[TestTitles.Length];
     private readonly ListBoxItem[] _pages = TestTitles.Select(_ => new ListBoxItem()).ToArray();
@@ -39,6 +39,8 @@ public partial class PerformanceTestsWindow : Window
         Content = new TextBlock { Text = "I agree to contact this provider and transfer test data", TextWrapping = TextWrapping.Wrap }
     };
     private readonly TextBlock _networkServer = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly HyperlinkButton _privacyLink = new() { Content = "Privacy" };
+    private readonly HyperlinkButton _termsLink = new() { Content = "Terms" };
     private readonly TextBlock _disclosure = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel _networkSetup;
     private string _diskFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -130,11 +132,13 @@ public partial class PerformanceTestsWindow : Window
             Children = { new WrapPanel { ItemSpacing = 24, LineSpacing = 8, Children = {
                 Labeled("Provider", _provider),
                 new StackPanel { Spacing = 4, MaxWidth = 230, Children = { new TextBlock { Text = "Tested against" }, _networkServer } }
-            } }, _disclosure, _consent }
+            } }, _disclosure, _consent,
+                new WrapPanel { ItemSpacing = 8, Children = { _privacyLink, _termsLink } } }
         };
         _provider.SelectionChanged += (_, _) =>
         {
             _consent.IsChecked = false;
+            UpdateNetworkPolicy();
             _networkServer.Text = "—";
             _results[3] = _outcomes[3] = null;
             foreach (var series in _charts[3]) series.Points.Clear();
@@ -142,6 +146,7 @@ public partial class PerformanceTestsWindow : Window
             SetSidebarStatus(3, null);
             RefreshPage();
         };
+        UpdateNetworkPolicy();
         _networkServer.Text = "—";
         _consent.IsCheckedChanged += (_, _) => RefreshPage();
         for (var page = 0; page < _pages.Length; page++) SetSidebarStatus(page, null);
@@ -156,6 +161,7 @@ public partial class PerformanceTestsWindow : Window
             }
         };
         GpuLegend.Content = CreateLegend(_gpuPhases);
+        TemperatureLegend.Content = CreateLegend(_temperatures);
         DiskChartPass.SelectionChanged += (_, _) =>
         {
             if (_displayedPage == 2) UpdatePrimaryChart(2);
@@ -187,7 +193,9 @@ public partial class PerformanceTestsWindow : Window
         {
             _displayedPage = page;
             PageScroll.Offset = default;
-            ChartLegend.Content = CreateLegend(_charts[page]);
+            ChartLegend.Content = page == 2
+                ? new TextBlock { Text = "Read (solid) · Write (dashed)" }
+                : CreateLegend(_charts[page]);
         }
         Heading.Text = TestTitles[page];
         Description.Text = page switch
@@ -205,9 +213,6 @@ public partial class PerformanceTestsWindow : Window
         _gpuLimit.IsEnabled = _useGpuLimit.IsChecked == true;
         _diskSetup.IsEnabled = _active != 2;
         if (page == 2) RefreshDiskBudget();
-        _disclosure.Text = _provider.SelectedIndex == 0
-            ? "M-Lab collects and publishes your public IP address and test results. See measurementlab.net/privacy/."
-            : "Cloudflare receives your public IP address and measurement traffic. See cloudflare.com/privacypolicy/.";
         _networkSetup.IsEnabled = _active != 3;
         UpdatePrimaryChart(page);
         PositionGpuPreview();
@@ -237,7 +242,16 @@ public partial class PerformanceTestsWindow : Window
     private void UpdatePrimaryChart(int page)
     {
         DiskChartPass.IsVisible = page == 2 && _diskSeries.Count > 0;
-        var series = page == 2 ? SelectedDiskSeries() : _charts[page];
+        DiskPassLegend.IsVisible = DiskChartPass.IsVisible && DiskChartPass.SelectedIndex == 0;
+        var hasTemperatures = page == 0 &&
+            (_temperatures.Any(line => line.Points.Count > 0) || _temperatureGuides.Length > 0);
+        TemperatureLegend.IsVisible = hasTemperatures;
+        var series = page switch
+        {
+            0 when hasTemperatures => [.. _charts[0], .. _temperatures],
+            2 => SelectedDiskSeries(),
+            _ => _charts[page]
+        };
         ChartHeading.Text = page switch
         {
             0 => "Utilization over time", 1 => "Bandwidth by pass", 2 => "Throughput over time",
@@ -250,7 +264,22 @@ public partial class PerformanceTestsWindow : Window
             $"{line.Name} ({(line.Dash == null ? "solid" : line.Dash == DashStyle.Dash ? "dashed" : "dotted")})"));
         var unit = page switch { 0 => "% utilization", 1 => "GB/s", 2 => "MB/s", _ => "Mbps" };
         Avalonia.Automation.AutomationProperties.SetName(LiveChart, $"{legend}, {unit}");
-        LiveChart.Update(series, page == 1 ? "Pass" : page == 2 ? "Seconds from phase start" : "Seconds", unit);
+        LiveChart.Update(series, page == 1 ? "Pass" : page == 2 ? "Seconds from phase start" : "Seconds", unit,
+            DiskPassLegend.IsVisible && _highlightedDiskPass > 0 ? _diskSeries[_highlightedDiskPass - 1] : null,
+            rightUnit: page == 3 ? "Mbps" : hasTemperatures ? "°C" : null,
+            rightGuides: hasTemperatures ? _temperatureGuides : null);
+    }
+
+    private void UpdateNetworkPolicy()
+    {
+        var cloudflare = _provider.SelectedIndex == 1;
+        _disclosure.Text = cloudflare
+            ? "Cloudflare receives your public IP address and measurement traffic."
+            : "M-Lab collects and publishes your public IP address and test results.";
+        _privacyLink.NavigateUri = new Uri(cloudflare
+            ? "https://www.cloudflare.com/privacypolicy/" : "https://www.measurementlab.net/privacy/");
+        _termsLink.NavigateUri = new Uri(cloudflare
+            ? "https://www.cloudflare.com/website-terms/" : "https://www.measurementlab.net/aup/");
     }
 
     private int FileSizeMiB => _diskSize.SelectedIndex switch { 1 => 1024, 2 => 2048, _ => 256 };
@@ -314,13 +343,15 @@ public partial class PerformanceTestsWindow : Window
         if (page == 0)
         {
             _stressReadings = [];
-            ResetGpuPreview();
+            ResetStressPreview();
         }
         if (page == 2)
         {
             _completedDiskPasses = [];
             _diskSeries.Clear();
-            DiskChartPass.ItemsSource = new[] { "Latest pass" };
+            _highlightedDiskPass = 0;
+            DiskPassLegend.Children.Clear();
+            DiskChartPass.ItemsSource = new[] { "All passes", "Latest pass" };
             DiskChartPass.SelectedIndex = 0;
         }
         if (page == 3) _networkServer.Text = "—";
@@ -388,6 +419,12 @@ public partial class PerformanceTestsWindow : Window
         var adapter = _adapter.SelectedItem as VulkanAdapter;
         var cpuLimit = _useCpuLimit.IsChecked == true ? (double?)_cpuLimit.Value : null;
         var gpuLimit = _useGpuLimit.IsChecked == true ? (double?)_gpuLimit.Value : null;
+        var guides = new List<BenchmarkGuide>(2);
+        if (mode != "GPU" && cpuLimit is { } cpuThreshold)
+            guides.Add(new("CPU stop", "MonitorCpu", cpuThreshold));
+        if (mode != "CPU" && gpuLimit is { } gpuThreshold)
+            guides.Add(new("GPU stop", "MonitorGpu", gpuThreshold));
+        _temperatureGuides = [.. guides];
         var elapsed = 0d;
         double? cpuRate = null, cpuLoad = null, gpuLoad = null;
         double? cpuTemperature = null, gpuTemperature = null, peakCpu = null, peakGpu = null;
@@ -428,7 +465,12 @@ public partial class PerformanceTestsWindow : Window
             cpuLoad = sample.Utilization;
             cpuTemperature = sample.Temperature;
             if (sample.Utilization is { } load) _charts[page][0].Points.Add(new(sample.Seconds, load));
-            if (sample.Temperature is { } current) peakCpu = Math.Max(peakCpu ?? current, current);
+            ShowCpuPreview(sample.Cores);
+            if (sample.Temperature is { } current)
+            {
+                peakCpu = Math.Max(peakCpu ?? current, current);
+                _temperatures[0].Points.Add(new(sample.Seconds, current));
+            }
             Show();
         });
         var gpuProgress = new Progress<GpuStressSample>(sample =>
@@ -438,7 +480,11 @@ public partial class PerformanceTestsWindow : Window
             gpuLoad = sample.Utilization;
             gpuTemperature = sample.Temperature;
             if (sample.Utilization is { } load) _charts[page][1].Points.Add(new(sample.Seconds, load));
-            if (sample.Temperature is { } current) peakGpu = Math.Max(peakGpu ?? current, current);
+            if (sample.Temperature is { } current)
+            {
+                peakGpu = Math.Max(peakGpu ?? current, current);
+                _temperatures[1].Points.Add(new(sample.Seconds, current));
+            }
             if (sample.Phase is >= 0 and < 3)
             {
                 rates[sample.Phase] = sample.FramesPerSecond;

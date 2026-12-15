@@ -3,7 +3,12 @@ using System.Globalization;
 
 namespace MonCore.Linux.PerformanceTests;
 
-public readonly record struct CpuStressSample(double Seconds, double MillionsPerSecond, double? Temperature, double? Utilization);
+public readonly record struct CpuCoreSample(int Id, double? Utilization);
+
+public readonly record struct CpuStressSample(double Seconds, double MillionsPerSecond, double? Temperature, double? Utilization)
+{
+    public IReadOnlyList<CpuCoreSample> Cores { get; init; } = [];
+}
 
 public static class CpuStress
 {
@@ -58,10 +63,11 @@ public static class CpuStress
 
                 var reading = Temperature();
                 var current = CpuCounters();
-                double? utilization = current.Total > previous.Total && current.Idle >= previous.Idle
-                    ? 100 * (1 - (double)(current.Idle - previous.Idle) / (current.Total - previous.Total)) : null;
+                var utilization = Utilization(current.Total, previous.Total);
+                var cores = current.Cores.Select(core =>
+                    new CpuCoreSample(core.Key, Utilization(core.Value, previous.Cores.GetValueOrDefault(core.Key)))).ToArray();
                 previous = current;
-                progress.Report(new(elapsed, rate, reading, utilization));
+                progress.Report(new CpuStressSample(elapsed, rate, reading, utilization) { Cores = cores });
                 if (temperatureLimit is not { } limit) continue;
                 if (reading is not null && reading < limit) continue;
                 outcome = reading is null ? "Stopped · CPU temperature unavailable" : "Stopped · CPU temperature limit";
@@ -96,17 +102,36 @@ public static class CpuStress
         }
     }
 
-    private static (ulong Total, ulong Idle) CpuCounters()
+    private static double? Utilization(RawCpu? current, RawCpu? previous)
+    {
+        if (current is null || previous is null || current.Total <= previous.Total || current.Idle < previous.Idle)
+            return null;
+        var total = current.Total - previous.Total;
+        var idle = current.Idle - previous.Idle;
+        return idle <= total ? 100 * (1 - (double)idle / total) : null;
+    }
+
+    private static (RawCpu? Total, Dictionary<int, RawCpu> Cores) CpuCounters()
     {
         try
         {
-            var fields = File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var values = fields.Skip(1).Take(8).Select(field => ulong.Parse(field, CultureInfo.InvariantCulture)).ToArray();
-            return (values.Aggregate(0UL, (sum, value) => sum + value), values[3] + values[4]);
+            RawCpu? total = null;
+            var cores = new Dictionary<int, RawCpu>();
+            foreach (var line in File.ReadLines("/proc/stat"))
+            {
+                if (line.StartsWith("cpu ", StringComparison.Ordinal))
+                    total = LinuxProcReader.ParseCpu(line);
+                else if (line.StartsWith("cpu", StringComparison.Ordinal) && line.IndexOf(' ') is > 3 and var end &&
+                    int.TryParse(line.AsSpan(3, end - 3), NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+                    cores[id] = LinuxProcReader.ParseCpu(line);
+                else break;
+            }
+
+            return (total, cores);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return default;
+            return (null, []);
         }
     }
 
