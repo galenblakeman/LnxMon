@@ -4,7 +4,7 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 
 | Area | Current status | Next work |
 | --- | --- | --- |
-| Portable core | MonCore 6.0.2-macos.1 pinned locally with package locks; MonitorSession owns sampling and retention | Reconcile a Linux-neutral upstream package after MacMon's current-core validation |
+| Portable core | MonCore 6.1.1-shared.2 pinned to the canonical WinMon archive with package locks; MonitorSession owns sampling and retention | Native desktop smoke acceptance |
 | Resource collector | CPU/logical CPU, memory, two distinct selected block devices, one selected interface, processes and process disk I/O, mounted filesystem capacity, disk latency, link speed and optional hwmon/AMDGPU readings | Physical hardware acceptance and additional drivers |
 | Desktop | Live gauges/readouts, disk and interface selectors, process search/sort, exact-path grouping, persistent pins and selected details, searchable Connections, systemd Services and XDG Startup, full retained History chart with resource modes and a moment marker, a compact dashboard and historical gauges, session/today/last-seven-days Usage, period-aware Usage CSV and saved theme, device, chart and layout settings | Broader accessibility and localization |
 | Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints, optional observed TCP traffic by verified owner, systemd service inventory and controls, XDG autostart, and systemd unit enablement | Broader startup inventory and TCP observation coverage. UDP byte attribution is unavailable |

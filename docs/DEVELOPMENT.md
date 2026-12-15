@@ -74,3 +74,5 @@ with its filename and the matching release tag.
 ## Dependency provenance
 
 `MonCore 6.0.2-macos.1` was copied from the sibling MacMon pinned local feed. Its package SHA-256 is `DC5F7A8BDA37D0E11172ED96CA99ADF29172AEE8FFAC5DF1411A0BA2CB116437`. MacMon's new-core handoff was still awaiting complete native validation when this pin was made. Replace this package only with a separately versioned, validated shared build; do not reuse its identity for different bytes.
+
+The active pin is `MonCore 6.1.1-shared.2` from WinMon commit `37d859f77c6311060f4e56adca882ec7a80b1cb9`. The vendored canonical archive has SHA-256 `569f6580af69c21dca4bb5c3bc3da212c8777d39d3bf6c9ff26ad6f1e74e5623` and NuGet content hash `p2Teo8VefcmEGvkw0eNrFx/6iPLwyFTFoIexHmPKQuRMqxUK/r+ELgbApBc3OfUlTFsBEZAMYSGbqDn1qOrChA==`. Refresh the regular and Linux release locks together when updating the archive. LnxMon continues to use its native CLI and MCP hosts.

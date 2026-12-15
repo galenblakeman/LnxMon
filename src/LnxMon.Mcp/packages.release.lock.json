@@ -4,13 +4,13 @@
     "net10.0": {
       "MonCore": {
         "type": "Transitive",
-        "resolved": "6.0.2-macos.1",
-        "contentHash": "GnBvxzGRnwrY38zWwM9uv158tcI4cIDnSfRbOeGnnYBz4ol1NEhpRYQoZuGXLJh5dRwR3x3RTk3IvZMaPlhlZA=="
+        "resolved": "6.1.1-shared.2",
+        "contentHash": "p2Teo8VefcmEGvkw0eNrFx/6iPLwyFTFoIexHmPKQuRMqxUK/r+ELgbApBc3OfUlTFsBEZAMYSGbqDn1qOrChA=="
       },
       "moncore.linux": {
         "type": "Project",
         "dependencies": {
-          "MonCore": "[6.0.2-macos.1, 6.0.2-macos.1]"
+          "MonCore": "[6.1.1-shared.2, 6.1.1-shared.2]"
         }
       }
     },
