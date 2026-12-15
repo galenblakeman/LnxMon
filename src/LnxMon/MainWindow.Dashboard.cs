@@ -339,7 +339,7 @@ public partial class MainWindow
         var cpuDetail = DashboardCpuDetail(sample, liveReadings);
         ShowPercent(CpuGauge, observation => observation.TotalCpuPercent, cpuDetail);
         ShowPercent(MemoryGauge, observation => observation.Resources.MemoryPercent,
-            $"{Size(resources.UsedMemoryBytes)} / {Size(resources.TotalMemoryBytes)}",
+            MemorySubtitle(resources),
             observation => observation.Resources.UsedMemoryBytes is { } bytes ? Size(bytes) : null);
         ShowPercent(DiskGauge, observation => observation.Resources.DiskName == resources.DiskName
                 ? observation.Resources.DiskActivePercent : null,

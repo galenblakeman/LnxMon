@@ -125,21 +125,36 @@ public sealed partial class ResourceHistoryChart
     private void PopulateReadings(MonitorSample sample, Series? processor, List<string> report, UniformGrid? grid)
     {
         var resources = sample.Resources;
-        AddReading("CPU", Percent(sample.TotalCpuPercent), "MonitorCpu");
-        AddReading("Memory", Percent(resources.MemoryPercent), "MonitorMemory");
-        AddReading("GPU", Percent(resources.GpuPercent), "MonitorGpu");
+        AddReading("CPU", Percent(sample.TotalCpuPercent), "MonitorCpu",
+            WithTemperature(resources.CpuClockMhz is { } mhz ? MainWindow.CpuSpeed(mhz / 1000) : null,
+                resources.CpuTemperature?.Celsius));
+        AddReading("Memory", Percent(resources.MemoryPercent), "MonitorMemory",
+            resources.UsedMemoryBytes is null && resources.TotalMemoryBytes is null
+                ? null : MainWindow.MemorySubtitle(resources));
+        var gpuTemperature = resources.GpuThermals.FirstOrDefault()?.TemperatureCelsius;
+        AddReading("GPU", Percent(resources.GpuPercent), "MonitorGpu",
+            gpuTemperature is { } celsius ? TemperatureDisplay.Format(celsius, TemperatureUnit)
+                : string.IsNullOrWhiteSpace(resources.GpuName) ? null : resources.GpuName);
         AddReading(Device("Network", resources.NetworkName), Rate(TotalNetworkRate()), "MonitorNetwork",
             NetworkReadingDetail(resources));
         AddReading(Device("Disk", resources.DiskName), Percent(resources.DiskActivePercent), "MonitorDisk",
-            DiskReadingRate(resources.DiskBytesPerSecond));
+            WithTemperature(DiskReadingRate(resources.DiskBytesPerSecond), resources.DiskTemperatureCelsius));
         if (!string.IsNullOrWhiteSpace(resources.SecondaryDiskName))
             AddReading(Device("Disk", resources.SecondaryDiskName), Percent(resources.SecondaryDiskActivePercent),
-                "MonitorSecondDisk", DiskReadingRate(resources.SecondaryDiskBytesPerSecond));
+                "MonitorSecondDisk", WithTemperature(DiskReadingRate(resources.SecondaryDiskBytesPerSecond),
+                    resources.SecondaryDiskTemperatureCelsius));
         if (processor is not null) AddSeries(processor);
         var details = grid is null
             ? GetSeries().Where(line => (VisibleResources & line.Resource) != 0 && HasReadingDetail(line))
             : _readingDetails;
-        foreach (var detail in details) AddSeries(detail);
+        foreach (var detail in details)
+        {
+            // Observed temperatures are already shown with their resource readings above.
+            if (detail.Unit == ChartUnit.Temperature && Value(detail, sample) is not null &&
+                (detail.Resource != ChartResource.SecondDisk || !string.IsNullOrWhiteSpace(resources.SecondaryDiskName)))
+                continue;
+            AddSeries(detail);
+        }
 
         double? TotalNetworkRate() => resources is { ReceiveBytesPerSecond: { } receive, SendBytesPerSecond: { } send }
             ? receive + send : resources.ReceiveBytesPerSecond ?? resources.SendBytesPerSecond;
@@ -218,7 +233,14 @@ public sealed partial class ResourceHistoryChart
         $"↓ {Rate(resources.ReceiveBytesPerSecond)}   ↑ {Rate(resources.SendBytesPerSecond)}" +
         (resources.NetworkPercent is { } utilization ? $"\n{Percent(utilization)} of link" : "");
 
-    private static string? DiskReadingRate(double? value) => value is { } rate ? Rate(rate) : null;
+    private string? WithTemperature(string? reading, double? celsius)
+    {
+        if (celsius is null) return reading;
+        var temperature = TemperatureDisplay.Format(celsius, TemperatureUnit);
+        return reading is null ? temperature : $"{reading} · {temperature}";
+    }
+
+    private static string? DiskReadingRate(double? value) => value is { } rate ? MainWindow.Rate(rate) : null;
 
     private static TextBlock Caption(string text) => new()
     {

@@ -55,7 +55,10 @@ public partial class MainWindow
         return sample is { IsGap: false } && readings?.Timestamp == sample.Timestamp ? readings : null;
     }
 
-    private static string CpuSpeed(CpuFrequencyReading? frequency) => frequency is null ? "—" : $"{frequency.Gigahertz:0.00} GHz";
+    private static string CpuSpeed(CpuFrequencyReading? frequency) => frequency is null ? "—" : CpuSpeed(frequency.Gigahertz);
+    internal static string CpuSpeed(double gigahertz) => $"{gigahertz:0.00} GHz";
+    internal static string MemorySubtitle(ResourceSample resources) =>
+        $"{Size(resources.UsedMemoryBytes)} / {Size(resources.TotalMemoryBytes)}";
     private static string GpuClock(double clockMhz) => $"{clockMhz:0.#} MHz";
     private string Temperature(double? celsius) => TemperatureDisplay.Format(celsius, _appearance.Temperature);
 

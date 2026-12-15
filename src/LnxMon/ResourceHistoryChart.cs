@@ -25,6 +25,7 @@ internal enum ChartResource
 public sealed partial class ResourceHistoryChart : Control
 {
     private IReadOnlyList<MonitorSample> _samples = [];
+    private (double X, bool Continues)[] _processorTimeline = [];
     private HistoryChartMode _mode;
     private MonitorSample? _selected;
     private ChartResource _visibleResources = ChartResource.All;
@@ -394,11 +395,29 @@ public sealed partial class ResourceHistoryChart : Control
         var tileHeight = height / rows;
         var sample = Selected ?? _samples[^1];
         var selected = SelectedIndex();
+        var plotWidth = tileWidth - 8;
+        if (plotWidth >= 4 && _samples.Count > plotWidth)
+            PrepareProcessorTimeline(plotWidth);
 
         for (var index = 0; index < count; index++)
         {
             var tile = new Rect(index % columns * tileWidth, index / columns * tileHeight, tileWidth, tileHeight);
             DrawProcessorTile(context, series[index], tile, grid, labels, sample, selected);
+        }
+    }
+
+    private void PrepareProcessorTimeline(double width)
+    {
+        if (_processorTimeline.Length < _samples.Count)
+            Array.Resize(ref _processorTimeline, Math.Max(_processorTimeline.Length * 2, _samples.Count));
+        _processorTimeline[0] = (X(0, width), false);
+        for (var index = 1; index < _samples.Count; index++)
+        {
+            var current = _samples[index];
+            var previous = _samples[index - 1];
+            _processorTimeline[index] = (X(index, width),
+                current.Timestamp - previous.Timestamp <= TimeSpan.FromSeconds(3) &&
+                HasSameProcessorCount(current, previous));
         }
     }
 
@@ -517,8 +536,20 @@ public sealed partial class ResourceHistoryChart : Control
 
     private (double Minimum, double Maximum) TemperatureRange(IEnumerable<Series> lines)
     {
-        var observed = lines.SelectMany(line => _samples.Select(sample => Value(line, sample))).ToArray();
-        return TemperatureDisplay.Bounds(observed.Min() ?? 0, observed.Max() ?? 100, TemperatureUnit);
+        var minimum = double.PositiveInfinity;
+        var maximum = double.NegativeInfinity;
+        foreach (var line in lines)
+        {
+            foreach (var sample in _samples)
+            {
+                if (Value(line, sample) is not { } reading) continue;
+                minimum = Math.Min(minimum, reading);
+                maximum = Math.Max(maximum, reading);
+            }
+        }
+        return double.IsPositiveInfinity(minimum)
+            ? TemperatureDisplay.Bounds(0, 100, TemperatureUnit)
+            : TemperatureDisplay.Bounds(minimum, maximum, TemperatureUnit);
     }
 
     private string RangeText(Pane pane)
@@ -790,15 +821,13 @@ public sealed partial class ResourceHistoryChart : Control
     {
         var brush = Brush(series.BrushKey);
         var geometry = new StreamGeometry();
-        var area = fillOnly ? new StreamGeometry() : null;
         using (var path = geometry.Open())
-        using (var fill = area?.Open())
-            TraceSeries(context, series, new Size(width, height), minimum, maximum, brush, path, fill);
+            TraceSeries(context, series, new Size(width, height), minimum, maximum, brush, path, fillOnly);
 
-        if (area is not null)
+        if (fillOnly)
         {
             using var opacity = context.PushOpacity(0.08);
-            context.DrawGeometry(brush, null, area);
+            context.DrawGeometry(brush, null, geometry);
             return;
         }
         var pattern = SeriesPattern(series.Resource);
@@ -819,10 +848,12 @@ public sealed partial class ResourceHistoryChart : Control
             ? SeriesPatterns.GetValueOrDefault(resource) : null;
 
     private void TraceSeries(DrawingContext context, Series series, Size plot, double minimum, double maximum,
-        IBrush brush, StreamGeometryContext path, StreamGeometryContext? fill)
+        IBrush brush, StreamGeometryContext path, bool fillOnly)
     {
         Point? previous = null;
         string? device = null;
+        var column = new ProcessorColumn();
+        var reduce = series.PerProcessor && _samples.Count > plot.Width;
         for (var i = 0; i < _samples.Count; i++)
         {
             var sample = _samples[i];
@@ -833,32 +864,83 @@ public sealed partial class ResourceHistoryChart : Control
                 continue;
             }
 
-            var point = new Point(X(i, plot.Width), Y((reading - minimum) / (maximum - minimum), plot.Height));
-            var currentDevice = series.ReadDevice(sample);
-            if (ContinuesSeries(series, i, previous, device, currentDevice))
-                path.LineTo(point);
-            else
-                BeginSegment(point);
-            fill?.LineTo(point);
+            var x = reduce ? _processorTimeline[i].X : X(i, plot.Width);
+            var point = new Point(x, Y((reading - minimum) / (maximum - minimum), plot.Height));
+            var currentDevice = reduce ? null : series.ReadDevice(sample);
+            var continues = reduce ? previous is not null && _processorTimeline[i].Continues
+                : ContinuesSeries(series, i, previous, device, currentDevice);
+            if (!continues)
+            {
+                EndSegment();
+                path.BeginFigure(fillOnly ? new Point(point.X, plot.Height) : point, fillOnly);
+                if (!fillOnly) context.DrawEllipse(brush, null, point, 1.25, 1.25);
+                else path.LineTo(point);
+            }
+            else if (reduce) column.Add(path, point);
+            else path.LineTo(point);
             previous = point;
             device = currentDevice;
         }
         EndSegment();
 
-        void BeginSegment(Point start)
-        {
-            EndSegment();
-            path.BeginFigure(start, false);
-            fill?.BeginFigure(new Point(start.X, plot.Height), true);
-            if (fill is null) context.DrawEllipse(brush, null, start, 1.25, 1.25);
-        }
-
         void EndSegment()
         {
             if (previous is not { } last) return;
-            path.EndFigure(false);
-            fill?.LineTo(new Point(last.X, plot.Height));
-            fill?.EndFigure(true);
+            column.Flush(path);
+            if (fillOnly) path.LineTo(new Point(last.X, plot.Height));
+            path.EndFigure(fillOnly);
+        }
+    }
+
+    // Keep each column's endpoints and extrema in sample order, within one continuous segment.
+    private struct ProcessorColumn
+    {
+        private Point _first, _last, _low, _high;
+        private int _count, _lowIndex, _highIndex;
+
+        public void Add(StreamGeometryContext path, Point point)
+        {
+            if (_count > 0 && (int)_last.X != (int)point.X) Flush(path);
+            if (_count == 0)
+            {
+                _first = _low = _high = point;
+                _lowIndex = _highIndex = 0;
+            }
+            if (point.Y < _low.Y)
+            {
+                _low = point;
+                _lowIndex = _count;
+            }
+            if (point.Y > _high.Y)
+            {
+                _high = point;
+                _highIndex = _count;
+            }
+            _last = point;
+            _count++;
+        }
+
+        public void Flush(StreamGeometryContext path)
+        {
+            if (_count == 0) return;
+            path.LineTo(_first);
+            if (_lowIndex < _highIndex)
+            {
+                WriteInterior(path, _low, _lowIndex);
+                WriteInterior(path, _high, _highIndex);
+            }
+            else
+            {
+                WriteInterior(path, _high, _highIndex);
+                WriteInterior(path, _low, _lowIndex);
+            }
+            if (_count > 1) path.LineTo(_last);
+            _count = 0;
+        }
+
+        private readonly void WriteInterior(StreamGeometryContext path, Point point, int index)
+        {
+            if (index > 0 && index < _count - 1) path.LineTo(point);
         }
     }
 

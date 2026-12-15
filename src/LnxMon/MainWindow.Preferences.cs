@@ -147,7 +147,12 @@ public partial class MainWindow
         var previousTemperature = _appearance.Temperature;
         _appearance = appearance.Normalize();
         LiveChart.TemperatureUnit = HistoryChart.TemperatureUnit = _appearance.Temperature;
-        if (previousTemperature != _appearance.Temperature) UpdateTrendMetricLabels();
+        if (previousTemperature != _appearance.Temperature)
+        {
+            UpdateTrendMetricLabels();
+            if (HistoryChart.Selected is { } selected)
+                HistorySnapshot.Content = HistoryChart.CreateInlineReading(selected);
+        }
         if (Application.Current is { } application)
             application.RequestedThemeVariant = _appearance.Variant;
         ApplyPalette();

@@ -365,11 +365,14 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
     {
         try
         {
-            var stat = File.ReadAllText(Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "stat"));
+            using var reader = OpenProcessFile(Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture), "stat"));
+            var stat = reader.ReadToEnd();
             var close = stat.LastIndexOf(')');
             if (close < 0) return null;
-            var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return fields.Length > 19 && long.TryParse(fields[19], CultureInfo.InvariantCulture, out var ticks)
+            var tail = stat.AsSpan(close + 1);
+            Span<Range> fields = stackalloc Range[21];
+            return tail.Split(fields, ' ', StringSplitOptions.RemoveEmptyEntries) > 19 &&
+                long.TryParse(tail[fields[19]], CultureInfo.InvariantCulture, out var ticks)
                 ? ticks * 1_000_000 / ticksPerSecond : null;
         }
         catch (IOException) { return null; }
@@ -479,7 +482,8 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
 
     private RawProcess? ParseProcess(string path, int pid, bool collectFileDescriptors)
     {
-        var stat = File.ReadAllText(Path.Combine(path, "stat"));
+        using var reader = OpenProcessFile(Path.Combine(path, "stat"));
+        var stat = reader.ReadToEnd();
         if (ParseProcessStat(stat) is not { } parsed) return null;
         var ioBytes = ReadProcessIoBytes(path);
         var executable = ReadProcessExecutable(path);
@@ -497,14 +501,16 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         var open = stat.IndexOf('(');
         var close = stat.LastIndexOf(')');
         if (open < 0 || close <= open) return null;
-        var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (fields.Length < 22 ||
-            !int.TryParse(fields[1], CultureInfo.InvariantCulture, out var parent) ||
-            !ulong.TryParse(fields[11], CultureInfo.InvariantCulture, out var user) ||
-            !ulong.TryParse(fields[12], CultureInfo.InvariantCulture, out var system) ||
-            !long.TryParse(fields[19], CultureInfo.InvariantCulture, out var start) ||
-            !long.TryParse(fields[21], CultureInfo.InvariantCulture, out var residentPages)) return null;
-        long? threads = long.TryParse(fields[17], CultureInfo.InvariantCulture, out var count) ? count : null;
+        var tail = stat.AsSpan(close + 1);
+        // Leave one slot for the unused fields after RSS.
+        Span<Range> fields = stackalloc Range[23];
+        if (tail.Split(fields, ' ', StringSplitOptions.RemoveEmptyEntries) < 22 ||
+            !int.TryParse(tail[fields[1]], CultureInfo.InvariantCulture, out var parent) ||
+            !ulong.TryParse(tail[fields[11]], CultureInfo.InvariantCulture, out var user) ||
+            !ulong.TryParse(tail[fields[12]], CultureInfo.InvariantCulture, out var system) ||
+            !long.TryParse(tail[fields[19]], CultureInfo.InvariantCulture, out var start) ||
+            !long.TryParse(tail[fields[21]], CultureInfo.InvariantCulture, out var residentPages)) return null;
+        long? threads = long.TryParse(tail[fields[17]], CultureInfo.InvariantCulture, out var count) ? count : null;
         return new ProcessStat(parent, stat[(open + 1)..close], start, user + system, residentPages, threads);
     }
 
@@ -516,7 +522,8 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         try
         {
             ulong? read = null, write = null;
-            foreach (var line in File.ReadLines(Path.Combine(path, "io")))
+            using var reader = OpenProcessFile(Path.Combine(path, "io"));
+            while (reader.ReadLine() is { } line)
             {
                 if (line.StartsWith("read_bytes:", StringComparison.Ordinal)) read = ParseCounter(line);
                 if (line.StartsWith("write_bytes:", StringComparison.Ordinal)) write = ParseCounter(line);
@@ -526,6 +533,10 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
     }
+
+    // These procfs files are small and StreamReader already buffers the reads.
+    private static StreamReader OpenProcessFile(string path) =>
+        new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1), bufferSize: 512);
 
     private static string ReadProcessExecutable(string path)
     {
@@ -585,12 +596,14 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
 
     private static RawCpu ParseCpu(string line)
     {
-        var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var counters = line.AsSpan();
+        Span<Range> fields = stackalloc Range[10];
+        var fieldCount = counters.Split(fields, ' ', StringSplitOptions.RemoveEmptyEntries);
         ulong total = 0, idle = 0, user = 0, kernel = 0;
         // guest and guest_nice are already included in user and nice.
-        for (var i = 1; i < fields.Length && i <= 8; i++)
+        for (var i = 1; i < fieldCount && i <= 8; i++)
         {
-            if (!ulong.TryParse(fields[i], CultureInfo.InvariantCulture, out var value)) return new RawCpu(0, 0);
+            if (!ulong.TryParse(counters[fields[i]], CultureInfo.InvariantCulture, out var value)) return new RawCpu(0, 0);
             total += value;
             if (i is 4 or 5) idle += value;
             if (i is 1 or 2) user += value;
@@ -599,6 +612,6 @@ internal sealed class LinuxProcReader(string procRoot, string sysRoot, long cloc
         return new RawCpu(total, idle, user, kernel);
     }
 
-    private static ulong? ParseCounter(string line) => ulong.TryParse(line[(line.IndexOf(':') + 1)..].Trim(),
+    private static ulong? ParseCounter(string line) => ulong.TryParse(line.AsSpan(line.IndexOf(':') + 1).Trim(),
         CultureInfo.InvariantCulture, out var value) ? value : null;
 }

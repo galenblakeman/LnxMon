@@ -244,6 +244,8 @@ public sealed class LinuxFrameSourceTests
         fixture.AddSocketDescriptors("/fixture/worker");
         using var source = fixture.CreateSource(() => new LinuxMonitoringOptions { CollectFileDescriptorCounts = true });
 
+        var stat = File.ReadAllText(Path.Combine(fixture.Proc, "42", "stat")).TrimEnd();
+        fixture.ReplaceProcessStat(stat + "  0 0 0\n");
         var complete = source.Capture(new SamplingOptions()).Full.Processes.Single();
         Assert.That(complete.HandleCount, Is.EqualTo(2));
         Assert.That(complete.ImagePath, Is.EqualTo("/fixture/worker"));
