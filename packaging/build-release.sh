@@ -46,6 +46,7 @@ install -d "$package/DEBIAN" "$package/usr/lib/lnxmon" "$package/usr/bin"
 dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
     "${desktop_properties[@]}" -p:LnxMonPackageManager=APT -o "$package/usr/lib/lnxmon"
 ln -s ../lib/lnxmon/LnxMon "$package/usr/bin/lnxmon"
+install -Dm644 packaging/lnxmon-collector.service "$package/usr/lib/systemd/user/lnxmon-collector.service"
 install -Dm644 "packaging/$desktop_id.desktop" "$package/usr/share/applications/$desktop_id.desktop"
 install -Dm644 src/LnxMon/Assets/LnxMon.png "$package/usr/share/icons/hicolor/256x256/apps/$desktop_id.png"
 cat > "$package/DEBIAN/control" <<CONTROL
@@ -55,6 +56,7 @@ Architecture: $architecture
 Maintainer: Galen Blakeman
 Section: utils
 Priority: optional
+Replaces: lnxmon-cli (<= $version)
 Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libice6, libsm6, libxext6
 Recommends: libvulkan1
 Homepage: https://github.com/galenblakeman/LnxMon
@@ -78,9 +80,6 @@ for host in Cli Mcp; do
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
         -o "$headless_package/usr/lib/$binary"
     ln -s "../lib/$binary/$binary" "$headless_package/usr/bin/$binary"
-    if [[ $host == Cli ]]; then
-        install -Dm644 packaging/lnxmon-collector.service "$headless_package/usr/lib/systemd/user/lnxmon-collector.service"
-    fi
     cat > "$headless_package/DEBIAN/control" <<CONTROL
 Package: $binary
 Version: $version

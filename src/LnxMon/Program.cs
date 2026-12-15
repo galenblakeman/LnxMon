@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Avalonia;
 using MonCore.Linux;
 using MonCore.Linux.PerformanceTests;
@@ -11,6 +12,7 @@ internal static class Program
     {
         if (args is [CpuStress.WorkerArgument, var duration] && int.TryParse(duration, out var seconds))
             return CpuStress.RunWorker(seconds);
+        if (args is ["--collect"]) return RunCollector();
 
         if (!OperatingSystem.IsLinux())
         {
@@ -41,6 +43,21 @@ internal static class Program
 
         using (lease) RunDesktop(toggle ? [] : args);
         return 0;
+    }
+
+    private static int RunCollector()
+    {
+        try
+        {
+            LinuxBackgroundCollection.RunUntilTerminatedAsync().GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+                                       or JsonException or PlatformNotSupportedException)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
     }
 
     private static void RunDesktop(string[] args) =>

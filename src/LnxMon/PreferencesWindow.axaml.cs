@@ -14,7 +14,7 @@ using static LnxMon.MainWindow;
 
 namespace LnxMon;
 
-internal enum PreferenceSection { General, Appearance, Devices, History, BackgroundCollection, HardwareSensors, ProcessTraffic, AutomaticCaptures, Updates }
+internal enum PreferenceSection { General, Appearance, Devices, History, HardwareSensors, ProcessTraffic, BackgroundCollection, AutomaticCaptures, Updates }
 internal enum StartupView { RememberLast, Full, Compact }
 
 internal sealed record MonitoredDevices(string? PrimaryDisk = null, string? SecondaryDisk = null, string? NetworkInterface = null,
@@ -137,7 +137,7 @@ public partial class PreferencesWindow : Window
                 RefreshPaletteLibrary(palette.Index, palette.Id, refreshPreview: false);
             PaintPreview();
         };
-        var pages = new[] { GeneralPage, AppearancePage, DevicesPage, HistoryPage, BackgroundPage, SensorsPage, TrafficPage, CapturePage, UpdatesPage };
+        var pages = new[] { GeneralPage, AppearancePage, DevicesPage, HistoryPage, SensorsPage, TrafficPage, BackgroundPage, CapturePage, UpdatesPage };
         Sections.SelectionChanged += (_, _) =>
         {
             for (var index = 0; index < pages.Length; index++)

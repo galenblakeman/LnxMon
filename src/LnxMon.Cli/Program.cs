@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using MonCore.Linux;
 using MonCore.Monitoring;
@@ -146,14 +145,7 @@ internal static class CliProgram
         if (args[0] == "collect")
         {
             if (args.Length != 1) throw new ArgumentException("collect takes no options.");
-            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Background collection requires Linux.");
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-            using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
-            {
-                context.Cancel = true;
-                stop.Cancel();
-            });
-            await LinuxBackgroundCollection.RunAsync(stop.Token);
+            await LinuxBackgroundCollection.RunUntilTerminatedAsync(token);
             return;
         }
         var command = args[0];

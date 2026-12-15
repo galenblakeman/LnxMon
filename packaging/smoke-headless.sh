@@ -22,7 +22,7 @@ for host in Cli Mcp; do
     test "$(find "$bundle" -mindepth 1 ! -path "$bundle/lnxmon-${host,,}" -print -quit)" = ""
     dpkg-deb -x "$output/LnxMon-$host-${version}_${architecture}.deb" "$stage/deb"
 done
-test -f "$stage/deb/usr/lib/systemd/user/lnxmon-collector.service"
+test ! -e "$stage/deb/usr/lib/systemd/user/lnxmon-collector.service"
 
 for layout in portable deb; do
     if [[ $layout == portable ]]; then

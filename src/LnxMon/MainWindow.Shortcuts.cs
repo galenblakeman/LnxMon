@@ -159,7 +159,7 @@ public partial class MainWindow
 
     private void SelectLiveChartSample(MonitorSample sample)
     {
-        if (_openedIncident is not null)
+        if (_openedIncident is not null || IsBackgroundChartSample(sample))
         {
             LiveChart.Selected = sample;
             return;

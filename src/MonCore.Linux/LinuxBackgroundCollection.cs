@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using MonCore.Monitoring;
 
@@ -6,17 +7,32 @@ namespace MonCore.Linux;
 
 public static class LinuxBackgroundCollection
 {
-    private static string DirectoryPath => LinuxUsageArchiveStore.StatePath("background");
-    public static string TrendPath => Path.Combine(DirectoryPath, "trends.json.gz");
-    private static string HealthPath => Path.Combine(DirectoryPath, "health.json");
+    internal static string StateDirectory => LinuxUsageArchiveStore.StatePath("background");
+    public static string TrendPath => Path.Combine(StateDirectory, "trends.json.gz");
+    private static string HealthPath => Path.Combine(StateDirectory, "health.json");
 
     public sealed record Health(DateTimeOffset? LastSample, DateTimeOffset? LastCheckpoint, string? Error);
 
-    public static async Task RunAsync(CancellationToken token)
+    public static async Task RunUntilTerminatedAsync(CancellationToken token = default)
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Background collection requires Linux.");
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+        {
+            context.Cancel = true;
+            stop.Cancel();
+        });
+        await RunAsync(stop.Token).ConfigureAwait(false);
+    }
+
+    private static async Task RunAsync(CancellationToken token)
     {
         using var lease = AcquireLease();
         File.Delete(HealthPath);
         RemoveAbandonedTrendWrites();
+        RemoveRecentFiles(temporaryOnly: true);
+        var recent = new LinuxRecentBackgroundRecorder(StateDirectory);
+        await recent.RestoreAsync().ConfigureAwait(false);
         ResourceTrendArchive archive;
         try { archive = await ResourceTrendArchive.LoadAsync(TrendPath, token).ConfigureAwait(false); }
         catch (Exception error) when (IsFileError(error) || error is JsonException)
@@ -34,13 +50,13 @@ public static class LinuxBackgroundCollection
         var lastSave = lastHealth;
         var dirty = false;
         Task<Health>? pending = null;
-        PublishHealth(health);
+        PublishHealth(health, recent.Error);
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 var sample = source.CaptureResources(options).Full;
-                if (sample.IsGap) archive.BreakContinuity();
+                recent.Record(sample.IntervalSeconds > 5 ? sample with { IsGap = true } : sample);
                 if (sample.IntervalSeconds is > 0 and <= 5 && !sample.IsGap)
                 {
                     archive.Add(sample);
@@ -67,7 +83,7 @@ public static class LinuxBackgroundCollection
                 }
                 if (Stopwatch.GetElapsedTime(lastHealth) >= TimeSpan.FromSeconds(8))
                 {
-                    PublishHealth(health);
+                    PublishHealth(health, recent.Error);
                     lastHealth = Stopwatch.GetTimestamp();
                 }
             }
@@ -82,7 +98,8 @@ public static class LinuxBackgroundCollection
                 dirty |= saved.Error is not null;
             }
             if (dirty) health = await SaveAsync(archive.Snapshot(), health).ConfigureAwait(false);
-            PublishHealth(health);
+            await recent.FlushAsync().ConfigureAwait(false);
+            PublishHealth(health, recent.Error);
         }
     }
 
@@ -102,18 +119,38 @@ public static class LinuxBackgroundCollection
 
     public static void Clear()
     {
-        if (!Directory.Exists(DirectoryPath)) return;
+        if (!Directory.Exists(StateDirectory)) return;
         using var lease = AcquireLease();
         RemoveAbandonedTrendWrites();
+        RemoveRecentFiles(temporaryOnly: false);
         foreach (var path in new[] { TrendPath, HealthPath, HealthPath + ".tmp" })
             File.Delete(path);
+    }
+
+    private static void RemoveRecentFiles(bool temporaryOnly)
+    {
+        var prefix = LinuxRecentBackgroundHistory.Prefix;
+        foreach (var path in Directory.EnumerateFiles(StateDirectory))
+        {
+            var name = Path.GetFileName(path);
+            if (!temporaryOnly && LinuxLiveHistoryStore.IsCheckpointName(name, prefix))
+            {
+                File.Delete(path);
+                continue;
+            }
+            var temporaryName = name.Split('.');
+            if (temporaryName is ["", var boot, "lnxincident", var id, "tmp"] &&
+                LinuxLiveHistoryStore.IsCheckpointName(boot + ".lnxincident", prefix) &&
+                Guid.TryParseExact(id, "N", out _))
+                File.Delete(path);
+        }
     }
 
     private static void RemoveAbandonedTrendWrites()
     {
         const string prefix = "trends.json.gz.";
         const string suffix = ".tmp";
-        foreach (var path in Directory.EnumerateFiles(DirectoryPath, prefix + "*" + suffix))
+        foreach (var path in Directory.EnumerateFiles(StateDirectory, prefix + "*" + suffix))
         {
             var name = Path.GetFileName(path);
             if (name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal) &&
@@ -129,12 +166,14 @@ public static class LinuxBackgroundCollection
         catch (Exception error) when (IsFileError(error) || error is JsonException) { return null; }
     }
 
-    private static void PublishHealth(Health health)
+    private static void PublishHealth(Health health, string? recentError = null)
     {
         try
         {
             var temporary = HealthPath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(health));
+            var error = health.Error is null ? recentError :
+                recentError is null ? health.Error : $"{health.Error} {recentError}";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(health with { Error = error }));
             File.Move(temporary, HealthPath, overwrite: true);
         }
         catch (Exception error) when (IsFileError(error))
@@ -146,8 +185,8 @@ public static class LinuxBackgroundCollection
     private static FileStream AcquireLease()
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Background collection requires Linux.");
-        Directory.CreateDirectory(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return new FileStream(Path.Combine(DirectoryPath, "writer.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        Directory.CreateDirectory(StateDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return new FileStream(Path.Combine(StateDirectory, "writer.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
 
     private static bool IsFileError(Exception error) =>

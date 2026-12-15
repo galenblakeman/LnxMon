@@ -12,7 +12,7 @@ public static class LinuxBackgroundService
         if (result.Error is { } error) return new(false, false, "", error);
         var properties = (result.Output ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (!properties.Contains("LoadState=loaded"))
-            return new(false, false, "", "Install the LnxMon CLI package to enable background collection.");
+            return new(false, false, "", "Install the LnxMon desktop Debian package to enable background collection.");
 
         const string activeKey = "ActiveState=";
         var activity = properties.FirstOrDefault(value => value.StartsWith(activeKey, StringComparison.Ordinal));

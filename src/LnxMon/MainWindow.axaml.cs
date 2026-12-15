@@ -274,8 +274,13 @@ public partial class MainWindow : Window
             _session.Record(sample);
             RecordChartSample(sample);
         }
+        _backgroundRestoredThrough = recovered.Count > 0 ? recovered[^1].Timestamp : DateTimeOffset.MinValue;
         ShowHistory();
         _session.Recorded += ShowLatest;
+        _session.LiveSampleRecorded += sample =>
+        {
+            if (!sample.IsGap) _backgroundLiveFrom ??= sample.Timestamp;
+        };
         _session.LiveSampleRecorded += RecordChartSample;
         _session.LiveSampleRecorded += RecordUsage;
         _session.LiveSampleRecorded += RecordServiceActivity;
@@ -290,6 +295,7 @@ public partial class MainWindow : Window
         var recovered = OperatingSystem.IsLinux() ? await LoadLinuxDesktopStateAsync() : [];
         if (_stopping.IsCancellationRequested) return;
         StartMonitoring(recovered);
+        if (OperatingSystem.IsLinux()) _ = LoadBackgroundChartAsync();
         _ = CheckUpdatesIfDueAsync();
         await Task.WhenAll(RefreshStartupAsync(), RefreshServicesAsync());
     }

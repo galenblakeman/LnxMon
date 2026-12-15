@@ -10,6 +10,11 @@ public partial class PreferencesWindow
     private bool _backgroundRefreshing;
     private string? _backgroundOperation;
 
+    internal event Action? BackgroundHistoryCleared;
+
+    private static bool HasBackgroundHistory => File.Exists(LinuxBackgroundCollection.TrendPath) ||
+        LinuxRecentBackgroundHistory.Exists;
+
     private void InitializeBackgroundPreferences()
     {
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -40,7 +45,7 @@ public partial class PreferencesWindow
                 CollectInBackground.IsChecked = state.Enabled;
             _backgroundState = state;
             CollectInBackground.IsEnabled = state.Available && !_backgroundBusy;
-            ClearBackgroundHistory.IsEnabled = File.Exists(LinuxBackgroundCollection.TrendPath) && !_backgroundBusy;
+            ClearBackgroundHistory.IsEnabled = HasBackgroundHistory && !_backgroundBusy;
 
             var fresh = health?.LastSample is { } reading &&
                 DateTimeOffset.UtcNow - reading is { TotalSeconds: >= 0 and <= 20 };
@@ -92,7 +97,12 @@ public partial class PreferencesWindow
                 "Clear background history", "Clear history",
                 "Delete all saved background history? If the collector is running, it will start a fresh archive.")) return;
         SetBackgroundBusy(true);
-        try { _backgroundOperation = await LinuxBackgroundService.ClearAsync() ?? "Background history cleared."; }
+        try
+        {
+            var error = await LinuxBackgroundService.ClearAsync();
+            _backgroundOperation = error ?? "Background history cleared.";
+            if (!LinuxRecentBackgroundHistory.Exists) BackgroundHistoryCleared?.Invoke();
+        }
         finally { SetBackgroundBusy(false); }
         await RefreshBackgroundStatusAsync();
     }
@@ -102,6 +112,6 @@ public partial class PreferencesWindow
         _backgroundBusy = busy;
         SaveButton.IsEnabled = CancelButton.IsEnabled = OpenBackgroundTrends.IsEnabled = !busy;
         CollectInBackground.IsEnabled = !busy && _backgroundState?.Available == true;
-        ClearBackgroundHistory.IsEnabled = !busy && File.Exists(LinuxBackgroundCollection.TrendPath);
+        ClearBackgroundHistory.IsEnabled = !busy && HasBackgroundHistory;
     }
 }

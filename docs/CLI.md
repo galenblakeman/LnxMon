@@ -148,6 +148,6 @@ Export kinds are `resources` and `processes`. Export writes the full saved incid
 
 ## Background collection
 
-The CLI Debian package installs the opt-in `lnxmon-collector.service` user unit. Enable it from desktop Preferences or run `systemctl --user enable --now lnxmon-collector.service`. Stop and disable it with `systemctl --user disable --now lnxmon-collector.service`. The service runs `lnxmon-cli collect` and writes to `lnxmon/background/trends.json.gz` under the service's XDG state directory. Configure the same `XDG_STATE_HOME` for the desktop and user manager if you override it. The default state directory is `~/.local/state`.
+The desktop Debian package installs the opt-in `lnxmon-collector.service` user unit. Enable it from desktop Preferences or run `systemctl --user enable --now lnxmon-collector.service`. Stop and disable it with `systemctl --user disable --now lnxmon-collector.service`. The service runs `lnxmon --collect` and writes to `lnxmon/background/trends.json.gz` under the service's XDG state directory. Configure the same `XDG_STATE_HOME` for the desktop and user manager if you override it. The default state directory is `~/.local/state`.
 
-To query the last hour of completed CPU trend minutes, run `lnxmon-cli history trends --hours 1 --metrics cpu --file PATH`. Only one collector can write to a state directory at a time.
+To query the last hour of completed CPU trend minutes, run `lnxmon-cli history trends --hours 1 --metrics cpu --file PATH`. Use `lnxmon-cli collect` to run a foreground collector from the CLI. Only one collector can write to a state directory at a time.

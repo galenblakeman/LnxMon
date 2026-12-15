@@ -13,7 +13,7 @@ namespace LnxMon;
 public enum MonitorIcon
 {
     None, Up, Down, Settings, History, Capture, Pause, Play, Stop, Information, Copy, More, Close,
-    Save, Open, Refresh, Export, Add, Edit, Check, Delete, Back, Pin, Expand, Network, Peak, StressTest, MemoryTest, DiskTest, NetworkTest
+    Save, Open, Refresh, Export, Add, Edit, Check, Delete, Back, Pin, Expand, Network, Peak, BackgroundCollection, StressTest, MemoryTest, DiskTest, NetworkTest
 }
 
 public sealed class MonitorButtonLabelExtension : MarkupExtension
@@ -51,6 +51,7 @@ internal static class MonitorButton
         [MonitorIcon.Back] = "M 7,3 L 2,8 7,13 M 2,8 L 14,8",
         [MonitorIcon.Pin] = "M 5,2 L 11,2 10,3 10,7 12,9 4,9 6,7 6,3 Z M 8,9 L 8,14",
         [MonitorIcon.Expand] = "M 1,6 L 1,1 6,1 M 10,1 L 15,1 15,6 M 15,10 L 15,15 10,15 M 6,15 L 1,15 1,10",
+        [MonitorIcon.BackgroundCollection] = "M 2,4 C 2,1 14,1 14,4 C 14,7 2,7 2,4 L 2,12 C 2,15 14,15 14,12 L 14,4 M 4,9 L 6,9 L 7,7 L 9,12 L 10,9 L 12,9",
         [MonitorIcon.Peak] = "M 1,13 L 7,3 11,10 13,7 16,13 Z",
         [MonitorIcon.StressTest] = "M 1,8 H 4 L 6,3 L 9,13 L 11,7 H 15",
         [MonitorIcon.MemoryTest] = "M 1,4 H 15 V 11 H 1 Z M 4,7 V 9 M 8,7 V 9 M 12,7 V 9 M 4,11 V 14 M 8,11 V 14 M 12,11 V 14",

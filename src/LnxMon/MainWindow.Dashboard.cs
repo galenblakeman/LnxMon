@@ -178,7 +178,7 @@ public partial class MainWindow
 
     private void SetChartPaused(bool paused)
     {
-        _pausedChartSamples = paused ? _chartSamples.ToArray() : null;
+        _pausedChartSamples = paused ? LiveChartSamples().ToArray() : null;
         MonitorButton.SetLabel(ChartPauseButton, paused ? MonitorIcon.Play : MonitorIcon.Pause, paused ? "Live" : "Pause");
         var label = paused ? "Return to live chart" : "Pause chart";
         AutomationProperties.SetName(ChartPauseButton, label);
@@ -290,7 +290,7 @@ public partial class MainWindow
     private void UpdateLiveChart()
     {
         if (!LiveChart.IsVisible || !LiveChartPanel.IsVisible) return;
-        IReadOnlyCollection<MonitorSample> samples = _pausedChartSamples is { } paused ? paused : _chartSamples;
+        IReadOnlyCollection<MonitorSample> samples = _pausedChartSamples is { } paused ? paused : LiveChartSamples();
         if (samples.Count == 0) return;
         var end = samples.Last().Timestamp;
         var cutoff = end.AddMinutes(-ChartRangeMinutes[_liveRangeIndex]);

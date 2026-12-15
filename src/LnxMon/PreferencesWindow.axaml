@@ -54,12 +54,6 @@
               <TextBlock Text="History" VerticalAlignment="Center" />
             </StackPanel>
           </ListBoxItem>
-          <ListBoxItem AutomationProperties.Name="Background Collection">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-              <TextBlock Text="Background Collection" VerticalAlignment="Center" TextWrapping="Wrap" />
-              <TextBlock Grid.Column="1" x:Name="BackgroundNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
-            </Grid>
-          </ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Hardware sensors">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
               <StackPanel Orientation="Horizontal" Spacing="9">
@@ -73,6 +67,15 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
               <ContentControl Content="{local:MonitorButtonLabel Icon=Network, Text=Process Traffic}" />
               <TextBlock Grid.Column="1" x:Name="TrafficNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
+            </Grid>
+          </ListBoxItem>
+          <ListBoxItem AutomationProperties.Name="Background Collection">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                <ContentControl VerticalAlignment="Center" Content="{local:MonitorButtonLabel Icon=BackgroundCollection}" />
+                <TextBlock Grid.Column="1" Text="Background Collection" VerticalAlignment="Center" TextWrapping="Wrap" />
+              </Grid>
+              <TextBlock Grid.Column="1" x:Name="BackgroundNavigationStatus" Opacity="0.75" FontSize="10" VerticalAlignment="Center" />
             </Grid>
           </ListBoxItem>
           <ListBoxItem AutomationProperties.Name="Automatic Captures">

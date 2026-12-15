@@ -34,6 +34,26 @@ desktop-file-validate "$stage"/package/usr/share/applications/*.desktop
 
 export XDG_STATE_HOME="$stage/state" XDG_CONFIG_HOME="$stage/config" XDG_DATA_HOME="$stage/data"
 export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$stage/dotnet"
+collector_unit="$stage/package/usr/lib/systemd/user/lnxmon-collector.service"
+grep -Fxq 'ExecStart=/usr/bin/lnxmon --collect' "$collector_unit"
+env -u DISPLAY -u WAYLAND_DISPLAY "$stage/package/usr/bin/lnxmon" --collect &
+app=$!
+archive="$XDG_STATE_HOME/lnxmon/background/trends.json.gz"
+for attempt in {1..40}; do
+    kill -0 "$app" 2>/dev/null || break
+    [[ ! -s "$archive" ]] || break
+    sleep .25
+done
+test -s "$archive"
+kill -TERM "$app"
+wait "$app"
+app=
+gzip -t "$archive"
+recent="$XDG_STATE_HOME/lnxmon/background/recent-$(cat /proc/sys/kernel/random/boot_id).lnxincident"
+test -s "$recent"
+gzip -t "$recent"
+echo "Desktop Debian collector checkpointed without a display or CLI package"
+
 for exe in "$stage/$bundle/LnxMon" "$stage/package/usr/bin/lnxmon"; do
     "$exe" &
     app=$!

@@ -51,6 +51,7 @@ public partial class MainWindow
         _preferencesWindow = window;
         InitializeUpdatePreferences(window);
         window.ClearTrendsRequested = () => ConfirmClearTrendsAsync(window);
+        window.BackgroundHistoryCleared += ClearBackgroundChart;
         window.ShowSection(section);
         window.DeviceDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestDeviceDiscovery();
         window.FanDiscoveryRequested += () => Volatile.Read(ref _linuxSource)?.RequestFanDiscovery();
