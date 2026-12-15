@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <PackageReference Include="MonCore" Version="[6.1.1-shared.2]" />
+    <PackageReference Include="MonCore.Headless" Version="[6.1.1-shared.2]" />
     <InternalsVisibleTo Include="MonCore.Linux.Tests" />
   </ItemGroup>
 </Project>

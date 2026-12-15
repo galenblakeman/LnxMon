@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using MonCore.Headless;
 using MonCore.Monitoring;
 
 namespace MonCore.Linux;
@@ -90,9 +91,10 @@ public static class LinuxLiveReports
             .ThenBy(process => process.ProcessId)
             .Take(limit).Select(process => ProjectProcess(process, grouped)).ToArray();
 
-    private static IEnumerable<ProcessUsage> ProcessRows(MonitorSample sample, bool grouped) =>
-        grouped ? ProcessRanking.Rank([sample], grouped: true, includeInactive: true,
-            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes : sample.Processes;
+    // Keep Linux name/PID filtering and per-sample sorts outside the shared grouping query.
+    public static IReadOnlyList<ProcessUsage> ProcessRows(MonitorSample sample, bool grouped) =>
+        grouped ? HeadlessQueries.ListProcesses([sample], ProcessSort.Cpu, "", 0,
+            ProcessIdentityPolicy.ExactPaths, grouped: true).Processes : sample.Processes;
 
     private static bool ProcessMatches(ProcessUsage process, string? filter) =>
         string.IsNullOrEmpty(filter) || process.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
@@ -117,10 +119,16 @@ public static class LinuxLiveReports
 
     public static LinuxProcessReading? FindProcess(MonitorSample sample, int pid, long? token, string? domain)
     {
-        var process = sample.Processes.FirstOrDefault(process => process.ProcessId == pid &&
-            (token is null || (process.Identity.StartToken == token &&
-                string.Equals(process.Identity.Domain.ToString(), domain, StringComparison.Ordinal))));
-        return process is null ? null : Process(process);
+        if (pid <= 0) return null;
+        ProcessLifetimeIdentity? expected = null;
+        if (token is { } start)
+        {
+            if (!Enum.TryParse<ProcessLifetimeDomain>(domain, out var parsed) || parsed.ToString() != domain)
+                return null;
+            expected = new ProcessLifetimeIdentity(pid, start, parsed);
+        }
+        var result = HeadlessQueries.GetProcessDetails(sample, pid, expected);
+        return result is { Status: LifetimeQueryStatus.Ok, Process: { } process } ? Process(process) : null;
     }
 
     public static object Resources(MonitorSample sample)

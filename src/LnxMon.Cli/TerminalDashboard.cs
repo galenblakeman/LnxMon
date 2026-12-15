@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using MonCore.Linux;
 using MonCore.Monitoring;
+using MonCore.Terminal;
 
 internal sealed class TerminalDashboard
 {
@@ -504,7 +505,7 @@ internal sealed class TerminalDashboard
         var width = _terminal.Width;
         if (width < 48 || height < 13)
         {
-            _terminal.Write("\u001b[H" + Clean("Resize terminal to 48 x 13 cells", Math.Max(1, width - 1)) + "\u001b[J");
+            _terminal.Write("\u001b[H" + TerminalText.Fit("Resize terminal to 48 x 13 cells", Math.Max(1, width - 1)) + "\u001b[J");
             return;
         }
         if (width < _lastDrawWidth && Selection.Horizontal == 0)
@@ -554,11 +555,11 @@ internal sealed class TerminalDashboard
         if (_selected is not null)
             status += $" {_selected.Sample.Timestamp.ToLocalTime():T}";
         var hostWidth = width - ProductName.Length - status.Length - 7;
-        var title = ProductName + (hostWidth > 0 ? " · " + Clean(HostName, hostWidth) : "") + " · ";
+        var title = ProductName + (hostWidth > 0 ? " · " + TerminalText.Fit(HostName, hostWidth) : "") + " · ";
         var color = !_expired && _selected is null && frame is { Sample.IsGap: false }
             ? ResourcePanels.Live : ResourcePanels.Held;
         return _panels.Style(title, ResourcePanels.Heading) +
-            _panels.Style(Clean(status, width - title.Length - 1), color);
+            _panels.Style(TerminalText.Fit(status, width - title.Length - 1), color);
     }
 
     private void DrawView(List<string> lines, Frame? frame, int height, int width)
@@ -577,7 +578,7 @@ internal sealed class TerminalDashboard
             var filter = _editing ? $"/{_query}_" :
                 string.IsNullOrEmpty(_filters[_tab]) ? "" : $"Filter: {_filters[_tab]}";
             lines.Add(_appsOnly[_tab]
-                ? StyleKeys("App Only |[A]|  ", 0, width - 1) + Clean(filter, width - 1 - "App Only [A]  ".Length)
+                ? StyleKeys("App Only |[A]|  ", 0, width - 1) + TerminalText.Fit(filter, width - 1 - "App Only [A]  ".Length)
                 : filter);
         }
         var rows = _tab switch
@@ -637,12 +638,12 @@ internal sealed class TerminalDashboard
         {
             var value = values[index];
             if (column.Width == 0) return value;
-            value = Clean(value, column.Width);
+            value = TerminalText.Fit(value, column.Width);
             return column.RightAligned ? value.PadLeft(column.Width) : value.PadRight(column.Width);
         }));
 
     private static string Slice(string text, int offset, int width) =>
-        offset >= text.Length ? "" : Clean(text.Substring(offset, Math.Min(width, text.Length - offset)), width);
+        offset >= text.Length ? "" : TerminalText.Fit(text.Substring(offset, Math.Min(width, text.Length - offset)), width);
 
     // Pipes mark shortcut spans in the dashboard's own text. Clip visible text before styling.
     private string StyleKeys(string text, int offset, int width)
@@ -666,15 +667,14 @@ internal sealed class TerminalDashboard
         while (lines.Count < height - 2) lines.Add("");
         lines.Add(StyleKeys(footer, 0, width - 1));
         _terminal.Write("\u001b[H" + string.Join("\n", lines.Select(line =>
-            (line.StartsWith("\u001b[", StringComparison.Ordinal) ? line : Clean(line, width - 1)) + "\u001b[K")) + "\u001b[J");
+            (line.StartsWith("\u001b[", StringComparison.Ordinal) ? line : TerminalText.Fit(line, width - 1)) + "\u001b[K")) + "\u001b[J");
     }
 
     private Row[] ProcessRows(MonitorSample sample, List<string> lines)
     {
         lines.Add($"{sample.Processes.Count} observed · {sample.UnavailableProcesses} unavailable · sort {Sorts[_sort]} · " +
             $"{(_group ? "grouped" : "individual")} · Top {(_top == 0 ? "All" : _top)}{(_pinnedOnly ? " · pinned only" : "")}");
-        var ranked = _group ? ProcessRanking.Rank([sample], grouped: true, includeInactive: true,
-            identityPolicy: ProcessIdentityPolicy.ExactPaths).Processes : sample.Processes;
+        var ranked = LinuxLiveReports.ProcessRows(sample, _group);
         var sorted = ranked.OrderByDescending(process => Sorts[_sort] switch
         {
             "memory" => process.WorkingSetBytes,
@@ -1005,7 +1005,4 @@ internal sealed class TerminalDashboard
     private static string Bytes(double? value) =>
         value is { } bytes ? bytes >= 1_048_576 ? $"{bytes / 1_048_576:F1} MiB" :
             bytes >= 1024 ? $"{bytes / 1024:F1} KiB" : $"{bytes:F0} B" : "—";
-
-    private static string Clean(string text, int width) =>
-        string.Concat(text.Take(width).Select(character => char.IsControl(character) ? ' ' : character));
 }

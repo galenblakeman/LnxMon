@@ -1,0 +1,61 @@
+{
+  "repository": "https://github.com/galenblakeman/WinMon",
+  "branch": "codex/shared-moncore-baseline",
+  "sourceCommit": "37d859f77c6311060f4e56adca882ec7a80b1cb9",
+  "sdk": "10.0.405",
+  "nuget": "7.9.1-rc.57119+13555f31c663b9fca05fc48a172e8be68c334d5c.13555f31c663b9fca05fc48a172e8be68c334d5c",
+  "powershell": "7.7.0",
+  "git": "git version 2.56.1.windows.2",
+  "buildPlatform": "Microsoft Windows 10.0.26300, X64",
+  "packages": [
+    {
+      "id": "MonCore",
+      "version": "6.1.1-shared.2",
+      "file": "MonCore.6.1.1-shared.2.nupkg",
+      "sourceCommit": "37d859f77c6311060f4e56adca882ec7a80b1cb9",
+      "targetFramework": "net10.0",
+      "dependencies": {},
+      "sha256": "569f6580af69c21dca4bb5c3bc3da212c8777d39d3bf6c9ff26ad6f1e74e5623",
+      "contentHash": "p2Teo8VefcmEGvkw0eNrFx/6iPLwyFTFoIexHmPKQuRMqxUK/r+ELgbApBc3OfUlTFsBEZAMYSGbqDn1qOrChA=="
+    },
+    {
+      "id": "MonCore.Headless",
+      "version": "6.1.1-shared.2",
+      "file": "MonCore.Headless.6.1.1-shared.2.nupkg",
+      "sourceCommit": "37d859f77c6311060f4e56adca882ec7a80b1cb9",
+      "targetFramework": "net10.0",
+      "dependencies": {
+        "MonCore": "[6.1.1-shared.2]"
+      },
+      "sha256": "c7ddd5a4cb6e9f4bd6768ed4d98f7b70c0a8d3479699fcccec8986985a0e3164",
+      "contentHash": "oqiJn0geoKxydWxcXGBkeN5awDCFZITQMzcFugx9Xop5/2M++Pg6BfJn6pVa8eHICwEFIFxr96dMxH4CX3a+5g=="
+    },
+    {
+      "id": "MonCore.Terminal",
+      "version": "6.1.1-shared.2",
+      "file": "MonCore.Terminal.6.1.1-shared.2.nupkg",
+      "sourceCommit": "37d859f77c6311060f4e56adca882ec7a80b1cb9",
+      "targetFramework": "net10.0",
+      "dependencies": {
+        "MonCore.Headless": "[6.1.1-shared.2]",
+        "Spectre.Console": "0.57.2",
+        "System.CommandLine": "2.0.15"
+      },
+      "sha256": "12b609482e119fc5baec5e8bcc40570e1baa4276c1c50010490e2073ad995029",
+      "contentHash": "OXKBd1LhhR2IoAJAtIT+9hveJLNjRIZQuArECAPjnR3d/Qi3UZBx1bqPxMNLcvS2zeQxPq60mU1Yd6y2e9CA7Q=="
+    },
+    {
+      "id": "MonCore.Mcp",
+      "version": "6.1.1-shared.2",
+      "file": "MonCore.Mcp.6.1.1-shared.2.nupkg",
+      "sourceCommit": "37d859f77c6311060f4e56adca882ec7a80b1cb9",
+      "targetFramework": "net10.0",
+      "dependencies": {
+        "ModelContextProtocol": "2.4.0",
+        "MonCore.Headless": "[6.1.1-shared.2]"
+      },
+      "sha256": "b7ef7556c478fe99264e86e37fcf8af24c47b3859caffd5234d0a622295e66f8",
+      "contentHash": "O2Xgnoa3dC4xbDouDTZuB5YJgvjgtLcXi01Oh/JxnHeLzA2JBHMIalkGtnODLmeEbBaqntfpFT11MynNysYnrA=="
+    }
+  ]
+}

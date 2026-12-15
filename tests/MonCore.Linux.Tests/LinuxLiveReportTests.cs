@@ -10,6 +10,22 @@ public sealed class LinuxLiveReportTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
 
+    [Test]
+    public void GroupedProcessQueryKeepsCaseDistinctPathsAndDoesNotSearchPrivatePaths()
+    {
+        var sample = Sample(0, 41, 1, "worker", 90) with
+        {
+            Processes =
+            [
+                new ProcessUsage(41, 1, "worker", 90, 10, 900) { ImagePath = "/Private/App" },
+                new ProcessUsage(42, 2, "worker", 10, 100, 100) { ImagePath = "/Private/app" }
+            ]
+        };
+        Assert.That(LinuxLiveReports.Processes(sample, "cpu", 5, grouped: true)
+            .Select(row => row.Pid), Is.EquivalentTo(new[] { 41, 42 }));
+        Assert.That(LinuxLiveReports.Processes(sample, "cpu", 5, "Private", grouped: true), Is.Empty);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void HardwareReportIncludesIdentifiersOnlyOnRequest(bool includeIdentifiers)
@@ -63,6 +79,8 @@ public sealed class LinuxLiveReportTests
         Assert.That(LinuxLiveReports.FindProcess(sample, 42, 100, domain)?.StartToken, Is.EqualTo(100));
         Assert.That(LinuxLiveReports.FindProcess(sample, 42, 101, domain), Is.Null);
         Assert.That(LinuxLiveReports.FindProcess(sample, 42, 100, ProcessLifetimeDomain.WindowsFileTime.ToString()), Is.Null);
+        Assert.That(LinuxLiveReports.FindProcess(sample, 42, 100, domain.ToLowerInvariant()), Is.Null);
+        Assert.That(LinuxLiveReports.FindProcess(sample, 42, 100, "0"), Is.Null);
         Assert.That(LinuxLiveReports.FindProcess(sample, 43, 100, domain), Is.Null);
     }
 

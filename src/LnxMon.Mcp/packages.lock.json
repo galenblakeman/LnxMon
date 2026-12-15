@@ -7,10 +7,19 @@
         "resolved": "6.1.1-shared.2",
         "contentHash": "p2Teo8VefcmEGvkw0eNrFx/6iPLwyFTFoIexHmPKQuRMqxUK/r+ELgbApBc3OfUlTFsBEZAMYSGbqDn1qOrChA=="
       },
+      "MonCore.Headless": {
+        "type": "Transitive",
+        "resolved": "6.1.1-shared.2",
+        "contentHash": "oqiJn0geoKxydWxcXGBkeN5awDCFZITQMzcFugx9Xop5/2M++Pg6BfJn6pVa8eHICwEFIFxr96dMxH4CX3a+5g==",
+        "dependencies": {
+          "MonCore": "[6.1.1-shared.2]"
+        }
+      },
       "moncore.linux": {
         "type": "Project",
         "dependencies": {
-          "MonCore": "[6.1.1-shared.2, 6.1.1-shared.2]"
+          "MonCore": "[6.1.1-shared.2, 6.1.1-shared.2]",
+          "MonCore.Headless": "[6.1.1-shared.2, 6.1.1-shared.2]"
         }
       }
     }

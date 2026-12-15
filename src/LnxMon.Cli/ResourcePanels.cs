@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using MonCore.Monitoring;
+using MonCore.Terminal;
 
 internal sealed class ResourcePanels(bool color, bool ascii)
 {
@@ -88,7 +89,7 @@ internal sealed class ResourcePanels(bool color, bool ascii)
             Math.Clamp(Math.Ceiling(observedMemory.Max()), low + 5, 100);
         var bounds = network ? $"0–{Value(scale, true)}" : $"{low:0}–{high:0}%";
         if (ascii) bounds = bounds.Replace('–', '-');
-        string Line(string text) => Style(Fit(text, width).PadRight(width), metric.Color);
+        string Line(string text) => Style(TerminalText.Fit(text, width).PadRight(width), metric.Color);
         return
         [
             Line(metric.Label),
@@ -135,9 +136,6 @@ internal sealed class ResourcePanels(bool color, bool ascii)
 
     private string DiskReadout(double? total, double? read, double? write, bool compact) =>
         compact ? $"R {Value(read, true)} W {Value(write, true)}" : $"I/O {Value(total, true)}";
-
-    private static string Fit(string text, int width) =>
-        string.Concat(text.Take(width).Select(character => char.IsControl(character) ? ' ' : character));
 
     private static (double? Primary, double? Secondary)[] Bins(Metric metric, MonitorSample selected,
         IReadOnlyList<MonitorSample> history, int width)
@@ -198,7 +196,7 @@ internal sealed class ResourcePanels(bool color, bool ascii)
 
     public string Style(string text, TerminalColor code, int? width = null)
     {
-        if (width is { } limit) text = Fit(text, limit);
+        if (width is { } limit) text = TerminalText.Fit(text, limit);
         return color ? $"\u001b[{(_trueColor ? code.Rgb : code.Indexed)}m{text}\u001b[0m" : text;
     }
 }
