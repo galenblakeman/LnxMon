@@ -1,18 +1,18 @@
 namespace LnxMon.PerformanceTests;
 
-internal static class VulkanWorker
+internal static class BundledWorker
 {
-    private static readonly Lazy<string> Executable = new(Extract);
-    public static string Path => Executable.Value;
+    public static readonly Lazy<string> Vulkan = new(() => Extract("VulkanWorker", "lnxmon-vulkan-worker"));
+    public static readonly Lazy<string> Disk = new(() => Extract("DiskWorker", "lnxmon-disk-worker"));
 
-    private static string Extract()
+    private static string Extract(string resourceName, string executable)
     {
         if (!OperatingSystem.IsLinux()) return "";
-        using var resource = typeof(VulkanWorker).Assembly.GetManifestResourceStream("LnxMon.VulkanWorker");
+        using var resource = typeof(BundledWorker).Assembly.GetManifestResourceStream($"LnxMon.{resourceName}");
         if (resource is null)
-            return System.IO.Path.Combine(AppContext.BaseDirectory, "lnxmon-vulkan-worker");
+            return System.IO.Path.Combine(AppContext.BaseDirectory, executable);
 
-        var directory = Directory.CreateTempSubdirectory("lnxmon-vulkan-");
+        var directory = Directory.CreateTempSubdirectory($"{executable}-");
         void Clean()
         {
             try { directory.Delete(recursive: true); }

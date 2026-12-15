@@ -1,4 +1,7 @@
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -10,7 +13,11 @@ namespace LnxMon.PerformanceTests;
 
 public partial class PerformanceTestsWindow : Window
 {
-    private static readonly string[] Names = ["CPU/GPU", "Memory", "Disk", "Network"];
+    private static readonly string[] Names =
+        ["CPU/GPU Stress Test", "Memory Speed Test", "Disk Speed Test", "Network Speed Test"];
+    private static readonly string[] ShortNames = ["CPU/GPU", "Memory", "Disk", "Network"];
+    private static readonly MonitorIcon[] PageIcons =
+        [MonitorIcon.StressTest, MonitorIcon.MemoryTest, MonitorIcon.DiskTest, MonitorIcon.NetworkTest];
     private readonly string?[] _results = new string?[Names.Length];
     private readonly BenchmarkSeries[][] _charts =
     [
@@ -21,9 +28,17 @@ public partial class PerformanceTestsWindow : Window
         [new("Download", "MonitorNetwork", null), new("Upload", "MonitorMemory", DashStyle.Dash)]
     ];
     private readonly string?[] _outcomes = new string?[Names.Length];
-    private readonly ListBoxItem[] _pages = Names.Select(name => new ListBoxItem { Content = name }).ToArray();
-    private readonly ComboBox _provider = new() { ItemsSource = new[] { "M-Lab NDT7", "Cloudflare HTTPS" }, SelectedIndex = 0 };
-    private readonly CheckBox _consent = new() { Content = "I agree to contact this provider and transfer test data" };
+    private readonly ListBoxItem[] _pages = Names.Select(_ => new ListBoxItem()).ToArray();
+    private readonly (string Label, string Value)[]?[] _readings = new (string, string)[]?[Names.Length];
+    private DiskPass[] _completedDiskPasses = [];
+    private int _displayedPage = -1;
+    private int _displayedAction = -2;
+    private readonly ComboBox _provider = new() { ItemsSource = new[] { "Automatic (M-Lab)", "Cloudflare" }, SelectedIndex = 0 };
+    private readonly CheckBox _consent = new()
+    {
+        Content = new TextBlock { Text = "I agree to contact this provider and transfer test data", TextWrapping = TextWrapping.Wrap }
+    };
+    private readonly TextBlock _networkServer = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _disclosure = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     private readonly StackPanel _networkSetup;
     private string _diskFolder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -69,9 +84,10 @@ public partial class PerformanceTestsWindow : Window
         foreach (var button in new[] { _cpuMode, _gpuMode, _combinedMode })
             button.IsCheckedChanged += (_, _) => RefreshPage();
 
-        var workload = new StackPanel
+        var workload = new WrapPanel
         {
-            Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 12,
+            Orientation = Orientation.Horizontal,
+            ItemSpacing = 12,
             Children = { _cpuMode, _gpuMode, _combinedMode }
         };
         _adapter.SelectionChanged += (_, _) => RefreshPage();
@@ -79,8 +95,8 @@ public partial class PerformanceTestsWindow : Window
         _stressSetup = new StackPanel
         {
             Spacing = 8,
-            Children = { new TextBlock { Text = "Workload" }, workload, _adapterField, Labeled("Duration (seconds)", _duration),
-                _useCpuLimit, _cpuLimit, _useGpuLimit, _gpuLimit, _gpuAvailability }
+            Children = { SectionTitle("Configuration"), new TextBlock { Text = "Workload" }, workload, _adapterField, Labeled("Duration (seconds)", _duration),
+                SectionTitle("Temperature limits"), _useCpuLimit, _cpuLimit, _useGpuLimit, _gpuLimit, _gpuAvailability }
         };
         var chooseFolder = new Button { Content = "Choose test folder…" };
         chooseFolder.Click += async (_, _) =>
@@ -93,22 +109,37 @@ public partial class PerformanceTestsWindow : Window
         _diskSetup = new StackPanel
         {
             Spacing = 8,
-            Children = { chooseFolder, _selectedFolder, Labeled("Test file size", _diskSize),
-                Labeled("Passes", _diskPasses), _diskBudget }
+            Children = { new WrapPanel { ItemSpacing = 18, LineSpacing = 8,
+                Children = {
+                    new StackPanel { Spacing = 4, MaxWidth = 220, Children = { SectionTitle("Drive"), chooseFolder, _selectedFolder } },
+                    new StackPanel { Spacing = 4, MaxWidth = 145, Children = { new TextBlock { Text = "Free space" }, _diskBudget } },
+                    Labeled("Test file size", _diskSize), Labeled("Passes", _diskPasses) } } }
         };
         _diskSize.SelectionChanged += (_, _) => RefreshPage();
         _diskPasses.SelectionChanged += (_, _) => RefreshPage();
-        _networkSetup = new StackPanel { Spacing = 8, Children = { _provider, _disclosure, _consent } };
+        _networkSetup = new StackPanel
+        {
+            Spacing = 8,
+            Children = { new WrapPanel { ItemSpacing = 24, LineSpacing = 8, Children = {
+                Labeled("Provider", _provider),
+                new StackPanel { Spacing = 4, MaxWidth = 230, Children = { new TextBlock { Text = "Tested against" }, _networkServer } }
+            } }, _disclosure, _consent }
+        };
         _provider.SelectionChanged += (_, _) =>
         {
             _consent.IsChecked = false;
+            _networkServer.Text = "—";
             _results[3] = _outcomes[3] = null;
             foreach (var series in _charts[3]) series.Points.Clear();
-            _pages[3].Content = Names[3];
+            _readings[3] = null;
+            SetSidebarStatus(3, null);
             RefreshPage();
         };
+        _networkServer.Text = "—";
         _consent.IsCheckedChanged += (_, _) => RefreshPage();
+        for (var page = 0; page < _pages.Length; page++) SetSidebarStatus(page, null);
         Navigation.ItemsSource = _pages;
+        PageTop.SizeChanged += (_, _) => PositionReadings();
         Navigation.SelectionChanged += (_, _) => RefreshPage();
         Run.Click += async (_, _) => await RunOrStopAsync();
         AddHandler(KeyDownEvent, OnRunShortcut, RoutingStrategies.Tunnel);
@@ -131,6 +162,11 @@ public partial class PerformanceTestsWindow : Window
     {
         var page = Navigation.SelectedIndex;
         if (page < 0) return;
+        if (_displayedPage != page)
+        {
+            _displayedPage = page;
+            PageScroll.Offset = default;
+        }
         Heading.Text = Names[page];
         Description.Text = page switch
         {
@@ -152,7 +188,14 @@ public partial class PerformanceTestsWindow : Window
             : "Cloudflare receives your public IP address and measurement traffic. See cloudflare.com/privacypolicy/.";
         _networkSetup.IsEnabled = _active != 3;
         var series = _charts[page];
-        LiveChart.IsVisible = ChartLegend.IsVisible = series.Any(line => line.Points.Count > 0);
+        ChartHeading.Text = page switch
+        {
+            0 => "Utilization over time", 1 => "Bandwidth by pass", 2 => "Throughput by pass",
+            _ => "Throughput over time"
+        };
+        ChartLegend.IsVisible = LiveChart.IsVisible = series.Any(line => line.Points.Count > 0);
+        ChartEmpty.IsVisible = !LiveChart.IsVisible;
+        ChartEmpty.Text = page < 2 ? "The chart starts with the test." : "Throughput appears when measurements are available.";
         var legend = string.Join(" · ", series.Select(line =>
             $"{line.Name} ({(line.Dash == null ? "solid" : line.Dash == DashStyle.Dash ? "dashed" : "dotted")})"));
         ChartLegend.Text = legend;
@@ -162,10 +205,16 @@ public partial class PerformanceTestsWindow : Window
         GpuChart.IsVisible = GpuLegend.IsVisible = page == 0 && _gpuPhases.Any(line => line.Points.Count > 0);
         GpuLegend.Text = "GPU throughput · Shader (solid) · Geometry (dashed) · Texture (dotted)";
         GpuChart.Update(_gpuPhases, "Seconds", "Frames/s");
-        Result.Text = _results[page];
+        UpdateReadings(page);
         Copy.IsEnabled = _results[page] is not null;
         Run.IsEnabled = _run is { } current ? !current.IsCancellationRequested : CanStart(page);
-        Run.Content = _active >= 0 ? $"Stop {Names[_active]} test" : "Start test";
+        if (_displayedAction != _active)
+        {
+            _displayedAction = _active;
+            var action = _active >= 0 ? $"Stop {ShortNames[_active]} test" : "Start test";
+            Run.Content = MonitorButton.Label(_active >= 0 ? MonitorIcon.Stop : MonitorIcon.Play, action);
+            AutomationProperties.SetName(Run, action);
+        }
         Status.Text = _active >= 0
             ? (_run!.IsCancellationRequested ? $"Stopping {Names[_active]}…" : _phase ?? $"Running {Names[_active]}…")
             : _outcomes[page];
@@ -184,13 +233,13 @@ public partial class PerformanceTestsWindow : Window
     {
         _selectedFolder.Text = _diskFolder;
         _diskReady = false;
-        if (!DiskBenchmark.IsAvailable)
-        {
-            _diskBudget.Text = "Install the fio storage benchmark package to run this test.";
-            return;
-        }
         try
         {
+            if (!File.Exists(BundledWorker.Disk.Value))
+            {
+                _diskBudget.Text = "The bundled disk test worker is unavailable in this build.";
+                return;
+            }
             var free = DiskBenchmark.AvailableSpace(_diskFolder);
             _diskReady = free >= (FileSizeMiB + 64L) * 1024 * 1024;
             _diskBudget.Text = $"{free / (1024d * 1024 * 1024):0.00} GiB available · " +
@@ -228,10 +277,13 @@ public partial class PerformanceTestsWindow : Window
         _active = page;
         _phase = null;
         _results[page] = null;
+        _readings[page] = null;
+        if (page == 2) _completedDiskPasses = [];
+        if (page == 3) _networkServer.Text = "—";
         foreach (var series in _charts[page]) series.Points.Clear();
         if (page == 0)
             foreach (var series in _gpuPhases) series.Points.Clear();
-        _pages[page].Content = $"{Names[page]} · Running";
+        SetSidebarStatus(page, "Running");
         RefreshPage();
         var outcome = "Completed";
         try
@@ -256,7 +308,7 @@ public partial class PerformanceTestsWindow : Window
         {
             if (_results[page] is { } result) _results[page] = $"{outcome}\n{result}";
             _outcomes[page] = outcome;
-            _pages[page].Content = $"{Names[page]} · {outcome.Split('.')[0]}";
+            SetSidebarStatus(page, outcome.Split(['.', '·'], 2)[0].TrimEnd());
             _run = null;
             _active = -1;
             RefreshPage();
@@ -270,7 +322,7 @@ public partial class PerformanceTestsWindow : Window
         VulkanAdapter[] adapters = [];
         try
         {
-            adapters = await GpuStress.DiscoverAsync(VulkanWorker.Path, CancellationToken.None);
+            adapters = await GpuStress.DiscoverAsync(BundledWorker.Vulkan.Value, CancellationToken.None);
             _gpuAvailability.Text = adapters.Length == 0 ? "No supported hardware Vulkan 1.3 adapter is available." : "";
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
@@ -298,14 +350,21 @@ public partial class PerformanceTestsWindow : Window
 
         void Show()
         {
-            _results[page] = $"Workload: {mode} v1\nElapsed: {elapsed:0.0} s";
+            var readings = new List<(string, string)> { ("Workload", $"{mode} v1"), ("Elapsed", $"{elapsed:0.0} s") };
             if (mode != "GPU")
-                _results[page] += $"\nCPU throughput: {Reading(cpuRate, "million iterations/s")}\n" +
-                    $"Peak CPU temperature: {Reading(peakCpu, "°C")}";
+            {
+                readings.Add(("CPU throughput", Reading(cpuRate, "million iterations/s")));
+                readings.Add(("Peak CPU temperature", Reading(peakCpu, "°C")));
+            }
             if (mode != "CPU")
-                _results[page] += $"\nAdapter: {adapter}\nPeak GPU temperature: {Reading(peakGpu, "°C")}\n" +
-                    $"Shader: {Reading(rates[0], "frames/s")}\nGeometry: {Reading(rates[1], "frames/s")}\n" +
-                    $"Texture: {Reading(rates[2], "frames/s")}";
+            {
+                readings.Add(("Adapter", adapter!.Name));
+                readings.Add(("Peak GPU temperature", Reading(peakGpu, "°C")));
+                readings.Add(("Shader", Reading(rates[0], "frames/s")));
+                readings.Add(("Geometry", Reading(rates[1], "frames/s")));
+                readings.Add(("Texture", Reading(rates[2], "frames/s")));
+            }
+            SetReadings(page, [.. readings]);
             RefreshPage();
         }
 
@@ -353,7 +412,7 @@ public partial class PerformanceTestsWindow : Window
         if (mode != "GPU")
             workloads.Add(Supervise(() => Task.Run(() => CpuStress.RunAsync(seconds, cpuLimit, cpuProgress, combined.Token))));
         if (mode != "CPU")
-            workloads.Add(Supervise(() => Task.Run(() => GpuStress.RunAsync(VulkanWorker.Path, adapter!, seconds, gpuLimit, gpuProgress, combined.Token))));
+            workloads.Add(Supervise(() => Task.Run(() => GpuStress.RunAsync(BundledWorker.Vulkan.Value, adapter!, seconds, gpuLimit, gpuProgress, combined.Token))));
         var all = Task.WhenAll(workloads);
         try { await all; }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && all.IsCanceled) { }
@@ -366,12 +425,15 @@ public partial class PerformanceTestsWindow : Window
     {
         var passes = new List<MemoryBandwidth>();
 
-        void ShowBandwidth()
+        void ShowBandwidth(double? latency = null)
         {
-            _results[page] = $"Completed bandwidth passes: {passes.Count}\n" +
-                $"Working set: 256 MiB per buffer\nRead: {Median(passes.Select(value => value.Read)):0.00} GB/s\n" +
-                $"Write: {Median(passes.Select(value => value.Write)):0.00} GB/s\n" +
-                $"Copy: {Median(passes.Select(value => value.Copy)):0.00} GB/s";
+            SetReadings(page,
+                ("Sequential read", Reading(Median(passes.Select(value => value.Read)), "GB/s")),
+                ("Sequential write", Reading(Median(passes.Select(value => value.Write)), "GB/s")),
+                ("Memory copy", Reading(Median(passes.Select(value => value.Copy)), "GB/s")),
+                ("Random-access latency", Reading(latency, "ns")),
+                ("Working set", "256 MiB per buffer"),
+                ("Completed bandwidth passes", passes.Count.ToString()));
         }
 
         var progress = new Progress<MemoryBandwidth>(sample =>
@@ -386,8 +448,7 @@ public partial class PerformanceTestsWindow : Window
         });
         var completed = await Task.Run(() => MemoryBenchmark.Run(progress, cancellation.Token));
         passes = completed.Select(pass => pass.Bandwidth).ToList();
-        ShowBandwidth();
-        _results[page] += $"\nLatency: {Median(completed.Select(pass => pass.Latency)):0.0} ns";
+        ShowBandwidth(Median(completed.Select(pass => pass.Latency)));
         return "Completed";
     }
 
@@ -400,11 +461,12 @@ public partial class PerformanceTestsWindow : Window
 
         void ShowPasses()
         {
-            _results[page] = $"Test folder: {folder}\nFile size: {size} MiB\nPasses: {passes.Count}/{count}\n" +
-                $"Median read: {Median(passes.Select(pass => pass.ReadRate)):0.00} MB/s\n" +
-                $"Median write: {Median(passes.Select(pass => pass.WriteRate)):0.00} MB/s\n" +
-                string.Join("\n", passes.Select((pass, index) =>
-                    $"Pass {index + 1}: {pass.ReadRate:0.00} MB/s read · {pass.WriteRate:0.00} MB/s write"));
+            _completedDiskPasses = [.. passes];
+            SetReadings(page, ("Test folder", folder), ("File size", $"{size} MiB"), ("Passes", $"{passes.Count}/{count}"),
+                ("Median read", Reading(Median(passes.Select(pass => pass.ReadRate)), "MB/s")),
+                ("Median write", Reading(Median(passes.Select(pass => pass.WriteRate)), "MB/s")));
+            _results[page] += "\n" + string.Join("\n", passes.Select((pass, index) =>
+                $"Pass {index + 1}: {pass.ReadRate:0.00} MB/s read · {pass.WriteRate:0.00} MB/s write"));
         }
 
         var progress = new Progress<DiskPass>(pass =>
@@ -416,7 +478,7 @@ public partial class PerformanceTestsWindow : Window
             ShowPasses();
             RefreshPage();
         });
-        var completed = await Task.Run(() => DiskBenchmark.RunAsync(folder, size, count, progress, cancellation.Token));
+        var completed = await Task.Run(() => DiskBenchmark.RunAsync(BundledWorker.Disk.Value, folder, size, count, progress, cancellation.Token));
         passes = completed.ToList();
         ShowPasses();
         return "Completed";
@@ -431,23 +493,23 @@ public partial class PerformanceTestsWindow : Window
         double? download = null;
         double? upload = null;
 
-        string Summary(double? latency = null, long? bytes = null) =>
-            $"Provider: {provider}\nServer: {server ?? "Unavailable"}\n" +
-            $"Download: {Reading(download, "Mbps")}\nUpload: {Reading(upload, "Mbps")}\n" +
-            $"{latencyLabel}: {Reading(latency, "ms")}\n" +
-            $"Transfer: {Reading(bytes / 1_000_000d, "MB")}";
+        void ShowNetwork(double? latency = null, long? bytes = null) =>
+            SetReadings(page, ("Provider", provider), ("Tested against", server ?? "Unavailable"),
+                ("Download", Reading(download, "Mbps")), ("Upload", Reading(upload, "Mbps")),
+                (latencyLabel, Reading(latency, "ms")), ("Transfer", Reading(bytes / 1_000_000d, "MB")));
 
         var progress = new Progress<SpeedTestUpdate>(update =>
         {
             if (_run != cancellation) return;
             server = update.Server ?? server;
+            _networkServer.Text = server ?? "—";
             if (update.Point is { } point)
                 _charts[page][point.Phase == SpeedTestPhase.Download ? 0 : 1].Points.Add(new(point.Seconds, point.Mbps));
             if (update.Mbps is { } rate)
             {
                 if (update.Phase == SpeedTestPhase.Download) download = rate;
                 if (update.Phase == SpeedTestPhase.Upload) upload = rate;
-                _results[page] = Summary();
+                ShowNetwork();
             }
             _phase = update.Phase switch
             {
@@ -463,7 +525,7 @@ public partial class PerformanceTestsWindow : Window
             : await Ndt7Client.RunAsync(progress, cancellation.Token);
         download = result.DownloadMbps;
         upload = result.UploadMbps;
-        _results[page] = Summary(result.LatencyMs, result.Bytes);
+        ShowNetwork(result.LatencyMs, result.Bytes);
         return result.Interrupted ? "Interrupted" : "Completed";
     }
 

@@ -22,7 +22,7 @@ bash src/LnxMon/PerformanceTests/Vulkan/build.sh src/LnxMon/bin/Debug/net10.0
 dotnet run --project src/LnxMon --no-restore
 ```
 
-The release embeds the worker so the portable archive still contains one executable. The worker needs the Vulkan loader and a hardware Vulkan 1.3 graphics driver. For a smoke check, run the worker with `--list` and confirm that software devices are excluded. From the desktop, verify that CPU and GPU samples continue when you switch to another test, that Stop owns the run slot through cleanup, and that Stop and close closes the window after the worker exits.
+A local Linux build embeds the disk worker automatically when `cc` is available. The release embeds both workers so the portable archive still contains one executable. The Vulkan worker needs the Vulkan loader and a hardware Vulkan 1.3 graphics driver. For a smoke check, run the Vulkan worker with `--list` and confirm that software devices are excluded. From the desktop, verify that CPU and GPU samples continue when you switch to another test, that Stop owns the run slot through cleanup, and that Stop and close closes the window after the worker exits.
 
 Collect line and branch coverage for the Linux core, CLI, and MCP server with
 the test suite. The Cobertura report lists `MonCore.Linux`, `lnxmon-cli`, and

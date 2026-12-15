@@ -1,6 +1,6 @@
 # LnxMon parity status
 
-Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Parity means supported Linux equivalents with explicit availability and native meanings. Performance Tests is available from the desktop Tools menu. Linux uses a Vulkan GPU worker and direct filesystem tests through fio. Hardware availability and benchmark scores depend on the platform and workload version. Internal performance checks remain part of verification.
+Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Parity means supported Linux equivalents with explicit availability and native meanings. Performance Tests is available from the desktop Tools menu. Linux uses a Vulkan GPU worker and a bundled Linux direct I/O worker. Hardware availability and benchmark scores depend on the platform and workload version. Internal performance checks remain part of verification.
 
 | Area | Current status | Next work |
 | --- | --- | --- |

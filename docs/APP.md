@@ -50,7 +50,7 @@ Open **Tools → Performance Tests…**. Select **CPU/GPU**, **Memory**, **Disk*
 | --- | --- |
 | CPU/GPU | CPU arithmetic throughput and optional offscreen Vulkan shader, geometry and texture throughput on one hardware Vulkan 1.3 adapter. CPU is the default. Optional temperature limits require an available sensor for the processor being tested. |
 | Memory | Single-threaded read, write and copy bandwidth and dependent-load latency. Two 256 MiB buffers require at least 2 GiB available to the process. |
-| Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. Install the `fio` storage benchmark package. Defaults are 256 MiB and three passes. |
+| Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. The bundled worker includes the write flush in the reported write time. Defaults are 256 MiB and three passes. |
 | Network | Download, upload and latency using M-Lab NDT7 or Cloudflare HTTPS after you accept the selected provider's disclosure. The two providers measure latency differently. |
 
 ## Customize the monitor

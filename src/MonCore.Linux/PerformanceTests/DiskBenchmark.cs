@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text.Json;
+using System.Globalization;
 
 namespace MonCore.Linux.PerformanceTests;
 
@@ -8,21 +8,13 @@ public sealed record DiskPass(double WriteRate, double ReadRate);
 public static class DiskBenchmark
 {
     private const long MiB = 1024 * 1024;
-    private static string? FindFio() =>
-        (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-            .Where(Path.IsPathFullyQualified)
-            .Select(directory => Path.Combine(directory, "fio"))
-            .FirstOrDefault(File.Exists);
-
-    public static bool IsAvailable => FindFio() is not null;
-
     public static long AvailableSpace(string folder)
     {
         if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder))
             throw new IOException("Choose an existing local folder.");
         var volume = new DriveInfo(folder);
         if (!IsLocalStorage(volume.DriveFormat))
-            throw new IOException("Choose a supported local filesystem.");
+            throw new IOException("The selected filesystem does not support this direct I/O test. Choose a folder on a supported local filesystem.");
         return volume.AvailableFreeSpace;
     }
 
@@ -30,11 +22,11 @@ public static class DiskBenchmark
         "ext2" or "ext3" or "ext4" or "btrfs" or "xfs" or "zfs" or "f2fs" or "vfat" or "exfat" or
         "ntfs" or "ntfs3" or "jfs" or "bcachefs" or "nilfs2" or "reiserfs";
 
-    public static async Task<DiskPass[]> RunAsync(string folder, int sizeMiB, int count,
+    public static async Task<DiskPass[]> RunAsync(string worker, string folder, int sizeMiB, int count,
         IProgress<DiskPass> progress, CancellationToken token)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-        var fio = FindFio() ?? throw new InvalidOperationException("Install the fio storage benchmark package.");
+        if (!File.Exists(worker)) throw new IOException("The bundled disk test worker is unavailable.");
         if (sizeMiB is not (256 or 1024 or 2048) || count is not (1 or 3 or 5))
             throw new ArgumentOutOfRangeException(nameof(sizeMiB), "Select a supported file size and pass count.");
         token.ThrowIfCancellationRequested();
@@ -51,11 +43,9 @@ public static class DiskBenchmark
             for (var index = 0; index < count; index++)
             {
                 token.ThrowIfCancellationRequested();
-                using (new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
-                var write = await MeasureAsync(fio, path, size, "write", token).ConfigureAwait(false);
-                var read = await MeasureAsync(fio, path, size, "read", token).ConfigureAwait(false);
-                File.Delete(file);
-                progress.Report(passes[index] = new(write, read));
+                var pass = await MeasureAsync(worker, path, sizeMiB, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                progress.Report(passes[index] = pass);
             }
             return passes;
         }
@@ -66,26 +56,19 @@ public static class DiskBenchmark
         }
     }
 
-    private static async Task<double> MeasureAsync(string fio, string directory, long bytes, string direction, CancellationToken token)
+    private static async Task<DiskPass> MeasureAsync(string worker, string directory, int sizeMiB, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var info = new ProcessStartInfo(fio)
+        var info = new ProcessStartInfo(worker)
         {
             WorkingDirectory = directory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            ArgumentList =
-            {
-                "--name=lnxmon", "--filename=test.bin", "--output-format=json", "--ioengine=psync",
-                "--direct=1", "--iodepth=1", "--bs=1m", $"--size={bytes}", $"--rw={direction}",
-                "--fallocate=none", "--refill_buffers=1", "--create_on_open=0"
-            }
+            ArgumentList = { sizeMiB.ToString(CultureInfo.InvariantCulture) }
         };
-        if (direction == "write") info.ArgumentList.Add("--end_fsync=1");
 
-        var started = Stopwatch.GetTimestamp();
-        using var process = Process.Start(info) ?? throw new IOException("Could not start fio.");
+        using var process = Process.Start(info) ?? throw new IOException("Could not start the disk test worker.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -101,20 +84,21 @@ public static class DiskBenchmark
             await process.WaitForExitAsync().ConfigureAwait(false);
             await Task.WhenAll(output, error).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            throw new TimeoutException("fio did not finish within five minutes.");
+            throw new TimeoutException("The disk test pass did not finish within five minutes.");
         }
 
-        var elapsed = Stopwatch.GetElapsedTime(started);
-        var detail = await error.ConfigureAwait(false);
-        var json = await output.ConfigureAwait(false);
+        var detail = (await error.ConfigureAwait(false)).Trim();
+        var sample = (await output.ConfigureAwait(false)).Trim();
         if (process.ExitCode != 0)
-            throw new IOException($"Direct {direction} failed. {detail.Trim()}");
+            throw new IOException(detail.Length > 0 ? detail : "The disk test worker did not complete.");
 
-        using var result = JsonDocument.Parse(json);
-        var job = result.RootElement.GetProperty("jobs")[0];
-        if (job.GetProperty("error").GetInt32() != 0 ||
-            job.GetProperty(direction).GetProperty("io_bytes").GetInt64() != bytes)
-            throw new IOException($"fio did not complete the requested direct {direction}.");
-        return bytes / elapsed.TotalSeconds / 1_000_000;
+        var values = sample.Split('\t');
+        if (values.Length != 2 || !ParseRate(values[0], out var write) || !ParseRate(values[1], out var read))
+            throw new IOException("The disk test worker returned invalid measurements.");
+        return new(write, read);
     }
+
+    private static bool ParseRate(string value, out double rate) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out rate) &&
+        double.IsFinite(rate) && rate > 0;
 }

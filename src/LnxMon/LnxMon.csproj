@@ -8,11 +8,31 @@
     <AvaloniaResource Include="Assets/LnxMon.png" />
     <EmbeddedResource Include="$(LnxMonVulkanWorker)" LogicalName="LnxMon.VulkanWorker"
                       Condition="'$(LnxMonVulkanWorker)' != ''" />
+    <EmbeddedResource Include="$(LnxMonDiskWorker)" LogicalName="LnxMon.DiskWorker"
+                      Condition="'$(LnxMonDiskWorker)' != ''" />
     <AssemblyMetadata Include="LnxMon.UpdateRepository" Value="$(LnxMonUpdateRepository)"
                       Condition="'$(LnxMonUpdateRepository)' != ''" />
     <AssemblyMetadata Include="LnxMon.PackageManager" Value="$(LnxMonPackageManager)"
                       Condition="'$(LnxMonPackageManager)' != ''" />
   </ItemGroup>
+  <Target Name="CompileLocalDiskWorker" Inputs="$(MSBuildProjectDirectory)/PerformanceTests/Disk/worker.c"
+          Outputs="$(IntermediateOutputPath)lnxmon-disk-worker">
+    <Exec Command="command -v cc" IgnoreExitCode="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ExitCode" PropertyName="DiskCompilerExitCode" />
+    </Exec>
+    <MakeDir Directories="$(IntermediateOutputPath)" Condition="'$(DiskCompilerExitCode)' == '0'" />
+    <Exec Condition="'$(DiskCompilerExitCode)' == '0'"
+          Command="cc -std=c11 -O2 -Wall -Wextra -Werror &quot;$(MSBuildProjectDirectory)/PerformanceTests/Disk/worker.c&quot; -o &quot;$(IntermediateOutputPath)lnxmon-disk-worker&quot;" />
+    <Warning Condition="'$(DiskCompilerExitCode)' != '0'"
+             Text="Disk Speed Test requires a C compiler (cc) when building LnxMon from source. Packaged releases already include the disk worker." />
+  </Target>
+  <Target Name="EmbedLocalDiskWorker" BeforeTargets="AssignTargetPaths" DependsOnTargets="CompileLocalDiskWorker"
+          Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$(DesignTimeBuild)' != 'true' And '$(LnxMonDiskWorker)' == '' And ('$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == '$(NETCoreSdkRuntimeIdentifier)')">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)lnxmon-disk-worker" LogicalName="LnxMon.DiskWorker"
+                        Condition="Exists('$(IntermediateOutputPath)lnxmon-disk-worker')" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />

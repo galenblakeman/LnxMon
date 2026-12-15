@@ -13,7 +13,7 @@ namespace LnxMon;
 public enum MonitorIcon
 {
     None, Up, Down, Settings, History, Capture, Pause, Play, Stop, Information, Copy, More, Close,
-    Save, Open, Refresh, Export, Add, Edit, Check, Delete, Back, Pin, Expand, Network, Peak
+    Save, Open, Refresh, Export, Add, Edit, Check, Delete, Back, Pin, Expand, Network, Peak, StressTest, MemoryTest, DiskTest, NetworkTest
 }
 
 public sealed class MonitorButtonLabelExtension : MarkupExtension
@@ -52,6 +52,10 @@ internal static class MonitorButton
         [MonitorIcon.Pin] = "M 5,2 L 11,2 10,3 10,7 12,9 4,9 6,7 6,3 Z M 8,9 L 8,14",
         [MonitorIcon.Expand] = "M 1,6 L 1,1 6,1 M 10,1 L 15,1 15,6 M 15,10 L 15,15 10,15 M 6,15 L 1,15 1,10",
         [MonitorIcon.Peak] = "M 1,13 L 7,3 11,10 13,7 16,13 Z",
+        [MonitorIcon.StressTest] = "M 1,8 H 4 L 6,3 L 9,13 L 11,7 H 15",
+        [MonitorIcon.MemoryTest] = "M 1,4 H 15 V 11 H 1 Z M 4,7 V 9 M 8,7 V 9 M 12,7 V 9 M 4,11 V 14 M 8,11 V 14 M 12,11 V 14",
+        [MonitorIcon.DiskTest] = "M 1,3 H 15 V 13 H 1 Z M 1,9 H 15 M 11,11 H 13",
+        [MonitorIcon.NetworkTest] = "M 2,12 V 14 M 6,9 V 14 M 10,6 V 14 M 14,3 V 14",
         [MonitorIcon.Network] = "M 2,4 L 14,4 14,11 2,11 Z M 5,11 L 5,14 M 11,11 L 11,14 M 4,14 L 12,14 M 5,7 L 5,8 M 8,7 L 8,8 M 11,7 L 11,8"
     }.ToDictionary(pair => pair.Key, pair => Geometry.Parse(pair.Value));
 

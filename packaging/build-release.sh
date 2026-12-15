@@ -27,7 +27,10 @@ trap 'rm -rf -- "$stage"' EXIT
 
 release_properties=(-p:LnxMonReleaseBuild=true -p:SelfContained=true)
 bash src/LnxMon/PerformanceTests/Vulkan/build.sh "$stage/vulkan"
-desktop_properties=(-p:LnxMonVulkanWorker="$stage/vulkan/lnxmon-vulkan-worker")
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror src/LnxMon/PerformanceTests/Disk/worker.c \
+    -o "$stage/lnxmon-disk-worker"
+desktop_properties=(-p:LnxMonVulkanWorker="$stage/vulkan/lnxmon-vulkan-worker"
+    -p:LnxMonDiskWorker="$stage/lnxmon-disk-worker")
 # Keep the same locked restore for folder and single-file publishes.
 portable_properties=(-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
     -p:EnableCompressionInSingleFile=false -p:DebugType=embedded -p:EnableSingleFileAnalyzer=false)
@@ -53,7 +56,7 @@ Maintainer: Galen Blakeman
 Section: utils
 Priority: optional
 Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libice6, libsm6, libxext6
-Recommends: fio, libvulkan1
+Recommends: libvulkan1
 Homepage: https://github.com/galenblakeman/LnxMon
 Description: Linux resource monitor
  Monitor CPU, memory, disks, networking and GPU activity in a desktop dashboard.
@@ -70,7 +73,7 @@ for host in Cli Mcp; do
     install -d "$headless_package/DEBIAN" "$headless_package/usr/lib/$binary" "$headless_package/usr/bin"
     dotnet restore "$project" --locked-mode "${release_properties[@]}"
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
-        "${portable_properties[@]}" "${desktop_properties[@]}" -o "$stage/$headless_bundle"
+        "${portable_properties[@]}" -o "$stage/$headless_bundle"
     tar -C "$stage" -czf "$output/$headless_bundle.tar.gz" "$headless_bundle"
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
         -o "$headless_package/usr/lib/$binary"

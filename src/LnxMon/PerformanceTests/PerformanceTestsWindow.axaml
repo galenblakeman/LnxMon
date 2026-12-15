@@ -1,26 +1,36 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:localButtons="using:LnxMon"
         xmlns:local="using:LnxMon.PerformanceTests"
         x:Class="LnxMon.PerformanceTests.PerformanceTestsWindow"
-        Classes="monitorDialog" Title="Performance Tests" Width="760" Height="540" MinWidth="420" MinHeight="340"
+        Classes="monitorDialog" Title="Performance Tests" Width="880" Height="620" MinWidth="480" MinHeight="340"
         WindowStartupLocation="CenterOwner">
-  <Grid RowDefinitions="*,Auto" ColumnDefinitions="165,*" Margin="16">
+  <Grid RowDefinitions="*,Auto" ColumnDefinitions="205,*" Margin="16">
     <ListBox x:Name="Navigation" AutomationProperties.Name="Performance tests" />
-    <ScrollViewer Grid.Column="1" Margin="16,0,0,0" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="PageScroll" Grid.Column="1" Margin="16,0,0,0" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Spacing="12">
-        <TextBlock x:Name="Heading" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock x:Name="Heading" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
         <TextBlock x:Name="Description" TextWrapping="Wrap" />
-        <ContentControl x:Name="Setup" />
+        <Grid x:Name="PageTop" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+          <ContentControl x:Name="Setup" Grid.ColumnSpan="2" />
+          <ContentControl x:Name="Readings" Grid.Row="1" Grid.ColumnSpan="2" />
+        </Grid>
+        <TextBlock x:Name="ChartHeading" FontWeight="SemiBold" />
         <TextBlock x:Name="ChartLegend" TextWrapping="Wrap" />
-        <local:BenchmarkChart x:Name="LiveChart" Height="190" IsHitTestVisible="False" />
+        <Border Background="{DynamicResource MonitorPlot}">
+          <Panel Height="185">
+            <local:BenchmarkChart x:Name="LiveChart" IsHitTestVisible="False" />
+            <TextBlock x:Name="ChartEmpty" Margin="12" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Panel>
+        </Border>
         <TextBlock x:Name="GpuLegend" TextWrapping="Wrap" />
         <local:BenchmarkChart x:Name="GpuChart" Height="155" IsHitTestVisible="False" />
-        <TextBlock x:Name="Result" TextWrapping="Wrap" />
+        <ContentControl x:Name="PassResults" />
       </StackPanel>
     </ScrollViewer>
     <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto" Margin="0,14,0,0">
       <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" />
-      <Button x:Name="Copy" Grid.Column="1" Classes="monitorControl" Content="Copy result" Margin="8,0" />
+      <Button x:Name="Copy" Grid.Column="1" Classes="monitorControl" Content="{localButtons:MonitorButtonLabel Icon=Copy, Text=Copy result}" AutomationProperties.Name="Copy result" Margin="8,0" />
       <Button x:Name="Run" Grid.Column="2" Classes="monitorControl" Content="Start test" />
     </Grid>
   </Grid>
