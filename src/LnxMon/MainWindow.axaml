@@ -144,6 +144,7 @@
           <MenuItem x:Name="HistoryMenu" HotKey="F7" Header="_History…" />
         </MenuItem>
         <MenuItem Header="_Tools">
+          <MenuItem x:Name="PerformanceTestsMenu" Header="_Performance Tests…" />
           <MenuItem x:Name="HardwareInfoMenu" HotKey="Ctrl+Shift+I" Header="_Hardware Info…" />
         </MenuItem>
         <MenuItem Header="_Help">

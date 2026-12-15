@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private LinuxLiveHistoryStore? _liveHistoryStore;
     private Task _historySaveTask = Task.CompletedTask;
     private long _lastHistorySave = Environment.TickCount64;
+    private PerformanceTests.PerformanceTestsWindow? _performanceTests;
     private bool _usageClosing;
     private bool _closingAfterUsageSave;
 
@@ -72,6 +73,7 @@ public partial class MainWindow : Window
         ExitMenu.Click += (_, _) => Close();
         HistoryMenu.Click += (_, _) => ShowHistoryWindow();
         PreferencesMenu.Click += async (_, _) => await OpenPreferencesAsync();
+        PerformanceTestsMenu.Click += (_, _) => ShowPerformanceTests();
         HardwareInfoMenu.Click += async (_, _) =>
             await new HardwareInfoWindow(() => _session?.LatestFull, _appearance.Temperature).ShowDialog(this);
         var version = typeof(MainWindow).Assembly.GetName().Version;
@@ -156,6 +158,21 @@ public partial class MainWindow : Window
 
     private void ToggleMaximized() => WindowState = WindowState == WindowState.Maximized
         ? WindowState.Normal : WindowState.Maximized;
+
+    private void ShowPerformanceTests()
+    {
+        if (_performanceTests is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        var window = new PerformanceTests.PerformanceTestsWindow();
+        window.Closed += (_, _) => _performanceTests = null;
+        _performanceTests = window;
+        window.Show(this);
+    }
 
     private async Task ShowGuideAsync()
     {

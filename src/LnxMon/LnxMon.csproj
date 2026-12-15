@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets/LnxMon.png" />
+    <EmbeddedResource Include="$(LnxMonVulkanWorker)" LogicalName="LnxMon.VulkanWorker"
+                      Condition="'$(LnxMonVulkanWorker)' != ''" />
     <AssemblyMetadata Include="LnxMon.UpdateRepository" Value="$(LnxMonUpdateRepository)"
                       Condition="'$(LnxMonUpdateRepository)' != ''" />
     <AssemblyMetadata Include="LnxMon.PackageManager" Value="$(LnxMonPackageManager)"

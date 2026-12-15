@@ -1,5 +1,6 @@
 using Avalonia;
 using MonCore.Linux;
+using MonCore.Linux.PerformanceTests;
 
 namespace LnxMon;
 
@@ -8,6 +9,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is [CpuStress.WorkerArgument, var duration] && int.TryParse(duration, out var seconds))
+            return CpuStress.RunWorker(seconds);
+
         if (!OperatingSystem.IsLinux())
         {
             RunDesktop(args);

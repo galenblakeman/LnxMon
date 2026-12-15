@@ -35,6 +35,10 @@ jobs:
           global-json-file: global.json
       - name: Run tests
         run: dotnet test LnxMon.slnx --configuration Release -p:RestoreLockedMode=true
+      - name: Install Vulkan worker build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev glslang-tools
       - name: Build release assets
         run: bash packaging/build-release.sh "${{ matrix.runtime }}"
       - name: Validate the desktop and package

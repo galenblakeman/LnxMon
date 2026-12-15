@@ -26,20 +26,22 @@ stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 
 release_properties=(-p:LnxMonReleaseBuild=true -p:SelfContained=true)
+bash src/LnxMon/PerformanceTests/Vulkan/build.sh "$stage/vulkan"
+desktop_properties=(-p:LnxMonVulkanWorker="$stage/vulkan/lnxmon-vulkan-worker")
 # Keep the same locked restore for folder and single-file publishes.
 portable_properties=(-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
     -p:EnableCompressionInSingleFile=false -p:DebugType=embedded -p:EnableSingleFileAnalyzer=false)
 dotnet restore "$project" --locked-mode "${release_properties[@]}"
 bundle="LnxMon-$version-$runtime"
 dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
-    "${portable_properties[@]}" -o "$stage/$bundle"
+    "${portable_properties[@]}" "${desktop_properties[@]}" -o "$stage/$bundle"
 tar -C "$stage" -czf "$output/$bundle.tar.gz" "$bundle"
 
 package="$stage/deb"
 desktop_id=io.github.galenblakeman.LnxMon
 install -d "$package/DEBIAN" "$package/usr/lib/lnxmon" "$package/usr/bin"
 dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
-    -p:LnxMonPackageManager=APT -o "$package/usr/lib/lnxmon"
+    "${desktop_properties[@]}" -p:LnxMonPackageManager=APT -o "$package/usr/lib/lnxmon"
 ln -s ../lib/lnxmon/LnxMon "$package/usr/bin/lnxmon"
 install -Dm644 "packaging/$desktop_id.desktop" "$package/usr/share/applications/$desktop_id.desktop"
 install -Dm644 src/LnxMon/Assets/LnxMon.png "$package/usr/share/icons/hicolor/256x256/apps/$desktop_id.png"
@@ -51,6 +53,7 @@ Maintainer: Galen Blakeman
 Section: utils
 Priority: optional
 Depends: libc6 (>= 2.35), libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3, libicu78 | libicu77 | libicu76 | libicu74 | libicu72 | libicu70, libfontconfig1, libx11-6, libx11-xcb1, libxcb1, libice6, libsm6, libxext6
+Recommends: fio, libvulkan1
 Homepage: https://github.com/galenblakeman/LnxMon
 Description: Linux resource monitor
  Monitor CPU, memory, disks, networking and GPU activity in a desktop dashboard.
@@ -67,7 +70,7 @@ for host in Cli Mcp; do
     install -d "$headless_package/DEBIAN" "$headless_package/usr/lib/$binary" "$headless_package/usr/bin"
     dotnet restore "$project" --locked-mode "${release_properties[@]}"
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
-        "${portable_properties[@]}" -o "$stage/$headless_bundle"
+        "${portable_properties[@]}" "${desktop_properties[@]}" -o "$stage/$headless_bundle"
     tar -C "$stage" -czf "$output/$headless_bundle.tar.gz" "$headless_bundle"
     dotnet publish "$project" --no-restore -c Release -r "$runtime" "${release_properties[@]}" \
         -o "$headless_package/usr/lib/$binary"

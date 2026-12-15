@@ -42,6 +42,17 @@ In **File → Preferences → Process Traffic**, select **Observe per-app networ
 - In **Report options**, choose the save location and cooldown. After saving the preferences and triggering a rule, use **History → Saved Incidents** to find and open the recording. This list also includes recently saved or opened incident files. Use **Open incident** to browse directly to another file.
 - Use **Export CSV** for the active view. Resource and process exports use the open incident when one is selected. Usage exports follow the selected period and date. Connections can export endpoints from an open incident when it contains endpoint observations. Trends exports the selected metric and range.
 
+## Run performance tests
+
+Open **Tools → Performance Tests…**. Select **CPU/GPU**, **Memory**, **Disk**, or **Network**. One test runs at a time. Switch pages while it runs, and use the named **Stop** button or **F5** to stop it from any page. Results stay in the window and **Copy result** copies the selected test's readings. Closing during a run offers **Stop and close**, which waits for cleanup.
+
+| Test | What it measures |
+| --- | --- |
+| CPU/GPU | CPU arithmetic throughput and optional offscreen Vulkan shader, geometry and texture throughput on one hardware Vulkan 1.3 adapter. CPU is the default. Optional temperature limits require an available sensor for the processor being tested. |
+| Memory | Single-threaded read, write and copy bandwidth and dependent-load latency. Two 256 MiB buffers require at least 2 GiB available to the process. |
+| Disk | Sequential direct reads and writes to a private temporary file in a writable folder on the filesystem you want to test. Install the `fio` storage benchmark package. Defaults are 256 MiB and three passes. |
+| Network | Download, upload and latency using M-Lab NDT7 or Cloudflare HTTPS after you accept the selected provider's disclosure. The two providers measure latency differently. |
+
 ## Customize the monitor
 
 Open **File → Preferences** to preview themes, chart palettes and gauge styles. **Custom palettes** can import and export MacMon and WinMon palette JSON. **Monitored devices** selects disks, network interface and supported graphics devices. Set the secondary disk to **None** to monitor one disk. **Hardware sensors** enables sensor sampling and lets you choose exposed CPU and GPU fan channels. Automatic uses an identified CPU fan or the monitored GPU’s default fan reading. A driver may report a target percentage or RPM. Open **Tools → Hardware Info** for a refreshable, copyable inventory.

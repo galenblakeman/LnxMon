@@ -15,6 +15,15 @@ dotnet run --project src/LnxMon --no-restore
 
 The desktop needs a Linux X11 or Wayland session. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
 
+The desktop release builds an architecture-specific Vulkan worker with a C11 compiler, `libvulkan-dev` and `glslang-tools`. For local testing, build it into the desktop output folder and then start the desktop:
+
+```sh
+bash src/LnxMon/PerformanceTests/Vulkan/build.sh src/LnxMon/bin/Debug/net10.0
+dotnet run --project src/LnxMon --no-restore
+```
+
+The release embeds the worker so the portable archive still contains one executable. The worker needs the Vulkan loader and a hardware Vulkan 1.3 graphics driver. For a smoke check, run the worker with `--list` and confirm that software devices are excluded. From the desktop, verify that CPU and GPU samples continue when you switch to another test, that Stop owns the run slot through cleanup, and that Stop and close closes the window after the worker exits.
+
 Collect line and branch coverage for the Linux core, CLI, and MCP server with
 the test suite. The Cobertura report lists `MonCore.Linux`, `lnxmon-cli`, and
 `lnxmon-mcp` separately.
