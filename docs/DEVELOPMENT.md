@@ -13,7 +13,7 @@ dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore
 dotnet run --project src/LnxMon --no-restore
 ```
 
-The desktop needs a Linux X11 or Wayland session. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
+Desktop checks use Linux X11. Native Wayland remains unverified. The collector requires mounted `/proc` and `/sys` filesystems. A Windows build is useful for compilation, but the desktop deliberately does not start Linux sampling there. Network access may be needed for the initial Avalonia and test-package restore. The pinned MonCore package is in `dependencies/packages`.
 
 The desktop release builds an architecture-specific Vulkan worker with a C11 compiler, `libvulkan-dev` and `glslang-tools`. For local testing, build it into the desktop output folder and then start the desktop:
 
@@ -32,6 +32,17 @@ the test suite. The Cobertura report lists `MonCore.Linux`, `lnxmon-cli`, and
 dotnet test tests/MonCore.Linux.Tests/MonCore.Linux.Tests.csproj --no-restore \
   --collect "Code Coverage;Format=Cobertura"
 ```
+
+## Desktop regression checks
+
+Run the [Avalonia harness](../tests/DesktopChecks/Program.cs) on an X11 desktop, before packaging. It opens real windows with temporary XDG directories. The standalone project is separate from the solution and the Linux core, CLI and MCP test count.
+
+```sh
+dotnet restore tests/DesktopChecks --locked-mode
+timeout 30s dotnet run --project tests/DesktopChecks --no-restore
+```
+
+In Dark and Light it checks both collapse buttons on first display, after collapse and after expansion. It also checks Preferences ownership with every combination of dashboard and History visibility. An independent window stands in for History so the dashboard can be hidden. The harness calls private dialog methods by reflection. Update the bindings when those methods change. Inspect rendered icons and plot labels separately on the desktop.
 
 ## Cut a release
 

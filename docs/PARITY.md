@@ -1,6 +1,12 @@
 # LnxMon parity status
 
-Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Parity means supported Linux equivalents with explicit availability and native meanings. Performance Tests is available from the desktop Tools menu. Linux uses a Vulkan GPU worker and a bundled Linux direct I/O worker. Hardware availability and benchmark scores depend on the platform and workload version. Internal performance checks remain part of verification.
+## Current status · December 14, 2026
+
+Local main at `76514b2` plus the [X11 follow-up](comparison/native-linux-followup-2026-12-14.md) changes builds **6.1.2** with Avalonia 12.1.4 and MonCore 6.0.2-macos.1. GitHub published [6.1.2](https://github.com/galenblakeman/LnxMon/releases/tag/v6.1.2) from the earlier tag at `944a946`. Later local changes include single-file portable builds, background collection and live chart backfill, and the desktop Performance Tests window.
+
+The dashboard now initializes both chevrons on first launch. Short Jobs plots separate the network scale from the traces and reduce tick density. The December 12 work covered Preferences ownership, Overview network readings, inventory context, inline History snapshots and saved Connections coverage. The [desktop checks](DEVELOPMENT.md#desktop-regression-checks) exercise both themes separately from the 380 Linux core, CLI and MCP tests. Audited locked restore and x64 packaging passed. Native Wayland, WSLg retesting, screen readers, physical hardware accuracy and broader distribution coverage remain open.
+
+The December 6 comparison targets (local WinMon 6.0.2 and MacMon 6.0.0) and earlier test counts below are historical. Parity means supported Linux equivalents with explicit availability and native meanings. Performance Tests is available from the desktop Tools menu. Linux uses a Vulkan GPU worker and a bundled Linux direct I/O worker. Hardware availability and benchmark scores depend on the platform and workload version. Internal performance checks remain part of verification.
 
 | Area | Current status | Next work |
 | --- | --- | --- |
@@ -10,7 +16,7 @@ Target references: local WinMon 6.0.2 and MacMon 6.0.0 on December 6, 2026. Pari
 | Linux activity | Process lifetime-aware observations, owned TCP/UDP endpoints, optional observed TCP traffic by verified owner, systemd service inventory and controls, XDG autostart, and systemd unit enablement | Broader startup inventory and TCP observation coverage. UDP byte attribution is unavailable |
 | Investigation | Bounded in-memory observations, portable incidents, 35-day Usage totals, same-boot checkpoints, seven-day resource trends, opt-in ICMP and automatic resource, executable and systemd service captures | Native acceptance of scoped rules, long holds and cooldowns |
 | Other hosts | Headless CLI and local stdio MCP with live and saved diagnostics, incident recording and comparison, threshold watches, terminal dashboard and CSV export. MCP uses the local systemd journal for crash and hang diagnosis | Portable journal evidence and Linux equivalents for sibling-specific diagnostic sources |
-| Distribution | Published stable 6.1.1 with separate self-contained desktop, CLI and MCP archives and Debian packages for x64 and ARM64, stable GitHub update feed and tag-driven draft workflow | Native acceptance across more distributions and hardware |
+| Distribution | Published stable 6.1.2 with separate self-contained desktop, CLI and MCP archives and Debian packages for x64 and ARM64, stable GitHub update feed and tag-driven draft workflow | Native acceptance across more distributions and hardware |
 
 The collector has deterministic procfs fixtures for baseline/rates, PID reuse, counter rollback, missing selected devices, two-disk selection and IPv4/IPv6 connection rows. Process presentation tests cover lifetime-aware individual pins and exact-path group pins. The Usage store test covers saved days, observed coverage and changed-boot lifetime reset; the incident test covers a saved Linux process lifetime and selected-moment round trip. XDG startup fixtures cover user override, desktop filtering, `TryExec` and unreadable entries; systemd 249 JSON fixtures cover live and installed unit parsing, templates, failure states and partial responses. Native Ubuntu/WSL checks cover procfs sampling, exact process-lifetime socket attribution and partial coverage. A Linux desktop build and WSLg visual checks covered live Processes, grouped selection/details/pinning, Connections, Services with an installed-only template, Startup and its refresh, device selection, the recent timeline and selected History, and Usage. Broader distribution, hardware, sleep/wake, permission and long-run acceptance remain outstanding.
 
@@ -32,7 +38,7 @@ executable and systemd service capture rules. [CLI](CLI.md) · [MCP](MCP.md) · 
 
 ## CLI interactive parity
 
-The terminal uses Linux collector data for colored resource gauges, gap-aware 60-second graphs, retained-observation navigation and six views. It supports monochrome and ASCII charts, per-view filters and sorts, executable grouping and lifetime-aware pins. CLI preferences and opt-in checkpoint/trend recordings use separate files from the desktop. Table, JSON and CSV reports remain scriptable. The release smoke checks terminal behavior through a pseudo-terminal.
+The terminal uses Linux collector data for colored resource gauges, gap-aware 60-second graphs, retained-observation navigation and five tabs (Processes, Services, Connections, Usage and Hardware). At 120 × 24 and above, watch shows secondary readings, chart ranges and separate receive/send graphs on a shared scale. Smaller terminals use compact gauges or numeric summaries. Numbered column headers indicate sort choices. It supports monochrome and ASCII charts, per-view filters and sorts, executable grouping and lifetime-aware pins. CLI preferences and opt-in checkpoint/trend recordings use separate files from the desktop. Table, JSON and CSV reports remain scriptable. The release smoke checks terminal behavior through a pseudo-terminal.
 
 The Linux Services tab shows direct verified systemd main-process readings. Native launchd worker accounting, macOS bundle filtering and crash reports are platform-specific workflows. Linux terminal traffic covers observed TCP sockets. Portable upgrades follow the download/extract workflow.
 
@@ -45,7 +51,7 @@ The verification matrix records the completed native checks and their limits.
 [December 12 follow-up](comparison/native-linux-followup-2026-12-12.md) ·
 [Published 6.1.1 release](https://github.com/galenblakeman/LnxMon/releases/tag/v6.1.1)
 
-## Native verification
+## Historical native verification · December 7
 
 Native Ubuntu X11 validation on December 7, 2026 used SDK 10.0.402 and the locked packages. At baseline 79f1573 the build had zero warnings and all 20 tests passed. The desktop saved 39 observations, reopened the file using the native picker at the saved moment, then displayed a different selected moment and its historical process details. A native close and reopen showed both recovered readings and new readings, with a gap at restart. The final locked restore and build succeeded with zero warnings and all 32 tests passed.
 
@@ -53,7 +59,7 @@ Live history checkpoints atomically save about every 30 seconds and at normal wi
 
 The pinned DLL exports `MonitorSession.Record`, `LiveSampleRecorded`, `IncidentRecording`, `ResourceTrendArchive`, `CaptureRules`, and the network probe models. Its package metadata declares [WinMon commit a731024](https://github.com/galenblakeman/WinMon/commit/a7310243843cfda59e19a331a1ce2619021f103c). The package hash matches the recorded MacMon pin. Live checkpoint recovery uses the portable incident codec and records compacted observations through `MonitorSession.Record`.
 
-## Trends, captures and export
+## Historical checks of trends, captures and export
 
 Trends shows one-minute observations for the last hour, 24 hours or seven days. It stores interval-weighted averages, minimums, maximums and observed coverage for CPU, memory, both disks and the selected interface. The plot breaks across missing minutes or device changes. The archive saves each minute and at normal close. The opt-in ICMP probe reports replies, timeouts and unavailable attempts without blocking collection. In native X11, probing `127.0.0.1` yielded two replies at 0 ms, and the saved minute was visible after closing and reopening the app. Seven-day aging, hostname resolution failures, remote ICMP filtering and suspend remain unverified on native hardware.
 

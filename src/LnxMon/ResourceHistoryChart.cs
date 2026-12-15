@@ -257,6 +257,13 @@ public sealed partial class ResourceHistoryChart : Control
     {
         var gutter = LabelGutter(panes, labels);
         var width = Bounds.Width - gutter - RightGutter(panes[0], labels);
+        // Short overlays have no clear space above the traces for the rate scale.
+        if (SeparateNetworkLegend && panes[0].Lines.Contains(Receive) && HasReadings(Receive))
+        {
+            var legend = Label(NetworkLegend(Maximum([Receive], ChartUnit.Throughput)), labels, 11);
+            width -= legend.Width + 8;
+            context.DrawText(legend, new Point(gutter + width + 8, (height - legend.Height) / 2));
+        }
         if (width < 60) return;
 
         StoreReadingPlot(panes, new Rect(gutter, 0, width, height));
@@ -553,7 +560,7 @@ public sealed partial class ResourceHistoryChart : Control
             _ => (0d, Maximum(group, group.Key))
         });
 
-    private static int PaneDivisions(double height) => height < 64 ? 2 : 4;
+    private static int PaneDivisions(double height) => height < 34 ? 1 : height < 64 ? 2 : 4;
 
     private static void DrawPaneGrid(DrawingContext context, Size size, Pen grid, bool side)
     {
@@ -664,11 +671,16 @@ public sealed partial class ResourceHistoryChart : Control
             context.DrawText(Label("No readings available", labels, 10), new Point(6, plot.Height / 2 - 6));
     }
 
+    private bool SeparateNetworkLegend => Mode == HistoryChartMode.Overview && Bounds.Height < 74 && Bounds.Width >= 360;
+
+    private static string NetworkLegend(double maximum) =>
+        $"Network max: {ChartAxes.Format(ChartUnit.Throughput, maximum)}";
+
     private void DrawOverviewNetworkLegend(DrawingContext context, Size plot,
         Dictionary<ChartUnit, (double Minimum, double Maximum)> scales, IBrush labels)
     {
-        if (Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network) && HasReadings(Receive))
-            DrawRightLabel(context, $"Network max: {ChartAxes.Format(ChartUnit.Throughput, network.Maximum)}", labels, plot.Width - 4, 2, 11);
+        if (!SeparateNetworkLegend && Mode == HistoryChartMode.Overview && scales.TryGetValue(ChartUnit.Throughput, out var network) && HasReadings(Receive))
+            DrawRightLabel(context, NetworkLegend(network.Maximum), labels, plot.Width - 4, 2, 11);
     }
 
     private bool ShowPaneLegend(Pane pane, Size plot) =>

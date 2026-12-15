@@ -86,6 +86,7 @@ public partial class MainWindow
         ChartPauseButton.Click += (_, _) => ToggleChartPause();
         ToggleChartPanel.Click += (_, _) => SetPanelCollapsed(chart: true, !_chartCollapsed);
         ToggleActivityPanel.Click += (_, _) => SetPanelCollapsed(chart: false, !_activityCollapsed);
+        ApplyDashboardPanels();
         SizeChanged += (_, _) => UpdateDashboardMinimumHeights();
         MainTabs.SelectionChanged += (_, args) =>
         {
